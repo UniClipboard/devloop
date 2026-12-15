@@ -1,5 +1,10 @@
 # Event and execution contracts
 
+**Dispatch.** The [production contract](dispatch.md) requires a pinned Operator
+and HookID. The relay supplies the matching Issue on each lease. The intake
+key is repository ID, issue number and intake. Coding generations and gates
+remain inside the target repository. Only the smoke variants use a fixed reply.
+
 **Implemented smoke subset.** See the [runbook](v1.md) for acceptance.
 The Go relay accepts a signed App or repository issues.labeled payload up to 1 MiB.
 A lease returns ID and Event. Event contains Version=1, Installation or HookID, Repository

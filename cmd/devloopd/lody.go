@@ -78,7 +78,13 @@ func create(ctx context.Context, c Config, r *Receipt) bool {
 		OK                                                           bool
 		SessionID, UserTurnID, WorkspaceID, MachineID, AgentConfigID string
 	}
-	if !cli(ctx, c, &x, "create", "--title", title(*r), "--machine", c.Machine, "--agent-config", c.Agent, "--prompt", prompt) || !x.OK || x.SessionID == "" || x.UserTurnID == "" || x.WorkspaceID != c.Workspace || x.MachineID != c.Machine || x.AgentConfigID != c.Agent {
+	args := []string{"--title", title(*r), "--machine", c.Machine, "--agent-config", c.Agent}
+	if c.Operator != 0 {
+		args = append(args, "--repo", c.Name, "--prompt", intakePrompt(c.Issue))
+	} else {
+		args = append(args, "--prompt", prompt)
+	}
+	if !cli(ctx, c, &x, "create", args...) || !x.OK || x.SessionID == "" || x.UserTurnID == "" || x.WorkspaceID != c.Workspace || x.MachineID != c.Machine || x.AgentConfigID != c.Agent {
 		return false
 	}
 	r.SessionID, r.UserTurnID = x.SessionID, x.UserTurnID

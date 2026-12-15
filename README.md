@@ -2,12 +2,15 @@
 
 An event-driven orchestrator for development tasks on GitHub. Its first executor is Lody.
 
-**Status — V1 smoke pilot.** A Go relay and one-shot worker run locally.
-Start with the [overnight runbook](docs/v1.md). Run `python3 e2e/run.py`
-to exercise the signed delivery path without a live agent. A [read-only replay](docs/v1.md#read-only-replay-of-a-real-issue-event)
-of a real GitHub label event completed one real Lody turn. A separate [repository webhook pilot](docs/v1.md#repository-webhook-pilot)
-passed with a temporary Cloudflare relay and an initially stopped consumer.
-The test resources were retired. GUI confirmation remains open.
+**Status — maintainer-triggered dispatch.** The [deployment guide](docs/dispatch.md)
+covers signed repository events, a durable Cloudflare inbox and a supervised
+local worker. The selected maintainer adds `devloop-dispatch` to one new issue.
+The worker starts a repository coordinator. The repository skill controls
+ownership, human decisions, coding workers and delivery. A bound session
+does not establish that an issue has shipped.
+
+Run `python3 e2e/run.py` for local acceptance. The [smoke pilot](docs/v1.md)
+remains available separately. Smoke mode never requests development work.
 
 ## What should happen
 

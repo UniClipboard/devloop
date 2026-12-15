@@ -4,20 +4,20 @@ const empty = status => new Response(null, {status});
 const bytes = value => new TextEncoder().encode(value);
 
 export class Inbox extends DurableObject {
-  // All operations on this one-shot slot are synchronous SQLite operations.
+  // One slot per issue in dispatch mode. Smoke uses the original single slot.
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.sql.exec("CREATE TABLE IF NOT EXISTS slot (id INTEGER PRIMARY KEY, delivery TEXT, received INTEGER, lease TEXT, expires INTEGER DEFAULT 0, ack INTEGER DEFAULT 0)");
   }
 
-  accept(delivery) {
-    this.sql.exec("INSERT OR IGNORE INTO slot(id,delivery,received) VALUES(1,?,unixepoch())",delivery);
+  accept(delivery, issue) {
+    this.sql.exec("INSERT OR IGNORE INTO slot(id,delivery,received) VALUES(?,?,unixepoch())",issue,delivery);
     return this.sql.exec("SELECT changes() AS n").one().n;
   }
 
   lease() {
-    return this.sql.exec("UPDATE slot SET lease=?, expires=unixepoch()+60 WHERE id=1 AND ack=0 AND expires<=unixepoch() RETURNING delivery, received, lease",crypto.randomUUID()).toArray()[0] ?? null;
+    return this.sql.exec("UPDATE slot SET lease=?, expires=unixepoch()+60 WHERE id=(SELECT id FROM slot WHERE ack=0 AND expires<=unixepoch() ORDER BY received,id LIMIT 1) RETURNING id, delivery, received, lease",crypto.randomUUID()).toArray()[0] ?? null;
   }
 
   acknowledge(id) {
@@ -40,10 +40,13 @@ async function receive(request, env, scope, inbox) {
   let p;
   try { p = JSON.parse(new TextDecoder().decode(body)); } catch { return empty(400); }
   if (p?.repository?.id !== scope.Repository || p.repository.full_name !== scope.Name || p.installation) return empty(403);
-  if (p.action !== "labeled" || p.issue?.number !== scope.Issue || p.issue.pull_request || p.label?.name !== scope.Label) return empty(204);
+  if (p.action !== "labeled" || !Number.isSafeInteger(p.issue?.number) || p.issue.number < 1 || p.issue.pull_request || p.label?.name !== scope.Label) return empty(204);
+  if (scope.Operator) {
+    if (p.sender?.id !== scope.Operator || p.issue.state !== "open") return empty(204);
+  } else if (p.issue.number !== scope.Issue) return empty(204);
   const id = h.get("X-GitHub-Delivery") ?? "";
   if (!/^[a-zA-Z0-9-]{1,80}$/.test(id)) return empty(400);
-  return empty(await inbox.accept(id) ? 202 : 204);
+  return empty(await inbox.accept(id,scope.Operator ? p.issue.number : 1) ? 202 : 204);
 }
 
 export default {
@@ -60,7 +63,7 @@ export default {
     if (path === "/v1/leases") {
       const row = await inbox.lease();
       if (!row) return empty(204);
-      return Response.json({ID:row.lease,Event:{...scope,Version:1,Delivery:row.delivery,Received:row.received}});
+      return Response.json({ID:row.lease,Event:{...scope,Issue:scope.Operator ? row.id : scope.Issue,Version:1,Delivery:row.delivery,Received:row.received}});
     }
     const match = path.match(/^\/v1\/leases\/([a-f0-9-]+)\/ack$/);
     if (!match) return empty(404);

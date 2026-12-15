@@ -55,6 +55,10 @@ func readLabelEvent(ctx context.Context, c Config) string {
 }
 
 func eligible(ctx context.Context, c Config) string {
+	return checkIssue(ctx, c, false)
+}
+
+func checkIssue(ctx context.Context, c Config, bound bool) string {
 	api := c.FixtureAPI
 	if api == "" {
 		api = "https://api.github.com"
@@ -73,15 +77,20 @@ func eligible(ctx context.Context, c Config) string {
 		return "repository_changed"
 	}
 	var issue struct {
-		Number int
-		State  string
-		PR     json.RawMessage `json:"pull_request"`
-		Labels []struct{ Name string }
+		Number    int
+		State     string
+		PR        json.RawMessage `json:"pull_request"`
+		Locked    bool
+		Assignees []json.RawMessage
+		Labels    []struct{ Name string }
 	}
 	if request(ctx, "GET", fmt.Sprintf("%s/issues/%d", repo, c.Issue), token, &issue) != 200 {
 		return "github_unavailable"
 	}
-	if issue.Number != c.Issue || issue.State != "open" || issue.PR != nil {
+	if bound && issue.Number == c.Issue && issue.PR == nil && issue.State == "closed" {
+		return "closed"
+	}
+	if issue.Number != c.Issue || issue.State != "open" || issue.PR != nil || (c.Operator != 0 && (issue.Locked || len(issue.Assignees) > 0)) {
 		return "issue_ineligible"
 	}
 	for _, label := range issue.Labels {

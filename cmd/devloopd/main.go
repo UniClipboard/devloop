@@ -18,6 +18,7 @@ import (
 )
 
 type Scope struct {
+	Operator     int64 `json:",omitempty"`
 	HookID       int64 `json:",omitempty"`
 	Installation int64
 	Repository   int64
@@ -55,9 +56,13 @@ func main() {
 	raw, err := os.ReadFile(*config)
 	mode := flag.Arg(0)
 	replay := mode == "replay"
+	dispatch := mode == "dispatch" || mode == "dispatch-fixture"
 	var c Config
-	if err != nil || json.Unmarshal(raw, &c) != nil || c.Repository <= 0 || c.Issue <= 0 || c.Label == "" || !regexp.MustCompile(`^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$`).MatchString(c.Name) || strings.HasSuffix(c.Name, "/.") || strings.HasSuffix(c.Name, "/..") || *state == "" || flag.NArg() != 1 {
+	if err != nil || json.Unmarshal(raw, &c) != nil || c.Repository <= 0 || (!dispatch && (c.Issue <= 0 || c.Operator != 0)) || c.Label == "" || !regexp.MustCompile(`^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$`).MatchString(c.Name) || strings.HasSuffix(c.Name, "/.") || strings.HasSuffix(c.Name, "/..") || *state == "" || flag.NArg() != 1 {
 		fail("invalid scope, state, mode or consumer credential")
+	}
+	if dispatch && (c.HookID <= 0 || c.Operator <= 0 || c.Issue != 0 || c.Label != "devloop-dispatch" || (mode == "dispatch" && (c.Name != "UniClipboard/UniClipboard" || !strings.HasPrefix(c.Relay, "https://")))) {
+		fail("invalid dispatch scope")
 	}
 	if replay {
 		if c.EventID <= 0 || c.HookID != 0 || c.Installation != 0 || c.Relay != "" || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GITHUB") != "" {
@@ -108,8 +113,8 @@ func main() {
 		}
 		return
 	}
-	fixture := mode == "fixture"
-	if (!replay && ((!fixture && mode != "live") || !validEndpoint(c.Relay, fixture))) || c.Workspace == "" || c.Agent == "" || c.Machine == "" || len(c.CLI) == 0 || !filepath.IsAbs(c.CLI[0]) || *report == "" || *budget <= 0 || *poll <= 0 {
+	fixture := mode == "fixture" || mode == "dispatch-fixture"
+	if (!replay && ((!fixture && !dispatch && mode != "live") || !validEndpoint(c.Relay, fixture))) || c.Workspace == "" || c.Agent == "" || c.Machine == "" || len(c.CLI) == 0 || !filepath.IsAbs(c.CLI[0]) || *report == "" || *budget <= 0 || *poll <= 0 {
 		fail("invalid worker profile")
 	}
 	if fixture {
@@ -119,7 +124,12 @@ func main() {
 	} else if c.FixtureAPI != "" || (c.Installation > 0 && os.Getenv("DEVLOOP_GITHUB") == "") || os.Getenv("LODY_SESSION_ID") != "" {
 		fail("live requires GitHub read access and a standalone environment")
 	}
-	code := run(db, c, mode, *report, *budget, *poll)
+	var code int
+	if dispatch {
+		code = dispatchLoop(db, c, *report, *budget, *poll)
+	} else {
+		code = run(db, c, mode, *report, *budget, *poll)
+	}
 	db.Close()
 	os.Exit(code)
 }

@@ -2,6 +2,13 @@
 
 ## Current state
 
+[Dispatch mode](dispatch.md) adds a maintainer-gated, one-at-a-time
+coordinator service. The hosted pilot reached a live repository coordinator
+with the expected delivery ID. Technical acceptance, actual merge and issue
+completion require separate evidence. No existing schedule was modified.
+
+## Smoke baseline
+
 The [V1 runbook](v1.md) defines the implemented pilot. The local rehearsal
 combines M0 persistence with the signed relay path from M2. It uses a fixed
 smoke task without a claim or coding action. A public issue event replay passed on a real local Lody agent.
@@ -13,9 +20,9 @@ before and after acknowledgement returned 204. One real session completed
 with the fixed reply. Restart and catalog refresh confirmed the original IDs.
 The test hook, label and Worker were removed. M1 still needs human GUI
 confirmation. Full host shutdown, login service startup, the GitHub App
-delivery path and production dispatch remain untested.
+delivery path and production integration remain outside the smoke test.
 
-Run `go vet ./...` and `python3 e2e/run.py`. Both passed locally with 14
+Run `go vet ./...` and `python3 e2e/run.py`. Both passed locally with 15
 synthetic scenarios. Read the generated receipt before attempting the
 [operator-selected live run](v1.md#arm-one-live-github-app-run). Preserve the first
 failure. Do not start a live session in default CI.

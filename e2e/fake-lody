@@ -25,7 +25,12 @@ if op == "list":
         ]
     data["sessions"] = sessions
 elif op == "create":
-    assert args[args.index("--prompt") + 1] == prompt
+    if mode == "dispatch":
+        assert args[args.index("--repo") + 1] == "example-org/demo"
+        assert "issue #42 " in args[args.index("--prompt") + 1]
+        assert "DEVLOOP_OK" not in args[args.index("--prompt") + 1]
+    else:
+        assert args[args.index("--prompt") + 1] == prompt
     assert args[args.index("--machine") + 1] == "machine"
     assert args[args.index("--agent-config") + 1] == "agent"
     with starts.open("a") as f:

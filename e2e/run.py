@@ -43,6 +43,34 @@ class GitHub(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_POST(self):
+        assert (
+            case == "dispatch"
+            and self.headers["Authorization"] == "Bearer " + env["DEVLOOP_CONSUMER"]
+        )
+        if self.path == "/v1/leases":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    dict(
+                        ID="lease",
+                        Event=dict(
+                            dispatch_scope,
+                            Issue=42,
+                            Version=1,
+                            Delivery="one",
+                            Received=1,
+                        ),
+                    )
+                ).encode()
+            )
+        elif self.path == "/v1/leases/lease/ack":
+            self.send_response(204)
+            self.end_headers()
+        else:
+            self.send_error(404)
+
     def do_GET(self):
         if self.path == "/repos/example-org/demo":
             obj = dict(id=202, full_name="example-org/demo")
@@ -53,7 +81,13 @@ class GitHub(http.server.BaseHTTPRequestHandler):
             obj = dict(
                 number=42,
                 state="closed" if case == "closed" else "open",
-                labels=[] if case == "removed" else [{"name": "ready"}],
+                labels=(
+                    []
+                    if case == "removed"
+                    else [
+                        {"name": "devloop-dispatch" if case == "dispatch" else "ready"}
+                    ]
+                ),
             )
         else:
             self.send_error(404)
@@ -139,7 +173,7 @@ def worker(budget="3s", report="report.json"):
             budget,
             "-poll",
             "40ms",
-            "fixture",
+            "dispatch-fixture" if case == "dispatch" else "fixture",
         ],
         env=env,
     )
@@ -251,7 +285,52 @@ def check(name, exit_code, starts, phase, reason):
             os.chdir(root)
 
 
+dispatch_scope = dict(
+    Repository=202,
+    Name="example-org/demo",
+    Operator=123,
+    HookID=303,
+    Label="devloop-dispatch",
+)
+
+
+def check_dispatch():
+    global case
+    case = "dispatch"
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        try:
+            Path("case").write_text(case)
+            url = "http://127.0.0.1:" + str(api.server_port)
+            profile = dict(
+                dispatch_scope,
+                Relay=url,
+                FixtureAPI=url,
+                Workspace="workspace",
+                Machine="machine",
+                Agent="agent",
+                CLI=[str(root / "e2e/fake-lody")],
+            )
+            Path("worker.json").write_text(json.dumps(profile))
+            for i in range(2):
+                assert worker("1s").wait(timeout=6) == 4
+                r = json.loads(Path("report.json").read_text())
+                assert (
+                    r["Mode"] == "dispatch-fixture"
+                    and r["Phase"] == "bound"
+                    and r["Acknowledged"]
+                )
+                assert r["Result"] == "unknown" and Path(
+                    "starts"
+                ).read_text().splitlines() == ["DevLoop [202:42:intake]"]
+            results.append(dict(case=case, exit=4, starts=1, after_restart=r))
+            print(case, "bound", 1)
+        finally:
+            os.chdir(root)
+
+
 try:
+    check_dispatch()
     check("repository_hook", 0, 1, "passed", "")
     check("normal", 0, 1, "passed", "")
     check("killed", 0, 1, "passed", "")
@@ -269,7 +348,7 @@ try:
 finally:
     api.shutdown()
     record = dict(
-        passed=len(results) == 14,
+        passed=len(results) == 15,
         scenarios=results,
         elapsed_seconds=round(time.monotonic() - start, 3),
         os=platform.platform(),
