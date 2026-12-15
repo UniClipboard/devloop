@@ -2,48 +2,15 @@
 
 ## Current state
 
-The repository started as a documentation-only design. No daemon, gateway,
-database, agent integration, tests or deployment have been implemented. We
-confirmed that a CLI-created Lody session appears in the desktop GUI and that
-its status can be queried. The [operator guide](lody.md) records that boundary.
+The [V1 runbook](v1.md) defines the implemented pilot. The local rehearsal
+combines M0 persistence with the signed relay path from M2. It uses a fixed
+smoke task without a claim or coding action. The live M1 and M2 gates remain
+open. No production adapter, hosted deployment or schedule change is included.
 
-The next contributor can start here without access to the original conversation.
-First inspect the current tree and recent commits. Update this status as actual
-milestones land.
-
-## First change to make
-
-**Prove one local delivery produces one durable execution.** Work in this
-repository. Use the [event](../examples/ready.json), [expected launch](../examples/launch.json)
-and [receipt shape](../examples/receipt.json). No live account is needed.
-
-1. List failure cases from the matrix below. Define a temporary directory,
-   isolated database and a fake CLI executable that counts starts and returns
-   synthetic session metadata. Prevent accidental use of real credentials.
-2. Initialize a Go module at `github.com/UniClipboard/devloop`. Choose and
-   document a maintained SQLite driver for the intended platforms. Keep the
-   first program small. A suggested entry is `cmd/devloopd`.
-3. Add a local replay command. Read a normalized event from a file. Resolve
-   only repository 202 and issue 42 through a fixture policy. Simulate a
-   confirmed claim at revision 7, generation 3. Refuse every other target.
-4. Persist the event and unique execution reservation. Invoke the fixture CLI
-   as a subprocess. Persist the returned binding, observe its turn, and emit
-   a redacted machine-readable receipt. Leave GUI verification unknown in CI.
-5. Repeat the delivery and restart the process with the same database. Assert
-   one start across runs. Inject a lost create response after the fake CLI
-   records a session. Recover by observation or pause without another start.
-6. Commit a repeatable end-to-end runner and document the actual command,
-   artifact path and expected exit codes. Keep generated state out of Git.
-
-Suggested interface for that first change, **not available yet**:
-
-```bash
-go run ./cmd/devloopd replay --event examples/ready.json \
-  --state ./tmp/replay.sqlite --profile fixture
-```
-
-No plugin framework, cloud account, web dashboard, remote execution protocol,
-parallel worker pool or second executor is needed for this change.
+Run `go vet ./...` and `python3 e2e/run.py`. Both passed locally with 13
+synthetic scenarios. Read the generated receipt before attempting the
+[operator-selected live run](v1.md#arm-one-live-run). Preserve the first
+failure. Do not start a live session in default CI.
 
 ## Milestone sequence
 
@@ -56,7 +23,7 @@ parallel worker pool or second executor is needed for this change.
 | M4 | Authorized pilot and schedule replacement | One confirmed claim, one isolated session, verified evidence, documented rollback and no competing dispatcher |
 | Later | CI continuation, other executors and additional machines | Each addition passes the same end-to-end contract with its own failure scenarios |
 
-For M2, configure a dedicated GitHub App installation or webhook in an authorized
+For M2, configure a dedicated GitHub App installation in an authorized
 test repository. Select only issue events initially. Bind one numeric repository
 ID and one issue in operator configuration. Deliver a real label event, then
 redeliver it. Save the delivery IDs and sanitized result. Do not enable repository

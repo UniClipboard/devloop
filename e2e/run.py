@@ -1,0 +1,279 @@
+"""Exercise the compiled relay and worker using loopback services only."""
+
+import hashlib
+import hmac
+import http.server
+import json
+import os
+import platform
+import secrets
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+if not __debug__:
+    raise RuntimeError("Assertions required")
+root = Path(__file__).resolve().parents[1]
+os.chdir(root)
+start = time.monotonic()
+out = (
+    root
+    / "artifacts/e2e"
+    / (time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3))
+)
+out.mkdir(parents=True)
+binary = out / "devloopd"
+subprocess.run(["go", "build", "-o", binary, "./cmd/devloopd"], check=True)
+scope = dict(
+    Installation=101, Repository=202, Name="example-org/demo", Issue=42, Label="ready"
+)
+env = dict(PATH=os.environ["PATH"], DEVLOOP_CONSUMER=secrets.token_hex(24))
+secret = secrets.token_hex(24)
+results = []
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class GitHub(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path == "/repos/example-org/demo":
+            obj = dict(id=202, full_name="example-org/demo")
+        elif self.path == "/repos/example-org/demo/issues/42":
+            if case == "offline_api":
+                self.send_error(503)
+                return
+            obj = dict(
+                number=42,
+                state="closed" if case == "closed" else "open",
+                labels=[] if case == "removed" else [{"name": "ready"}],
+            )
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(obj).encode())
+
+
+api = http.server.HTTPServer(("127.0.0.1", 0), GitHub)
+threading.Thread(target=api.serve_forever, daemon=True).start()
+
+
+def post(path, body=b"", headers=None):
+    req = urllib.request.Request(base + path, body, headers or {})
+    try:
+        with opener.open(req, timeout=3) as res:
+            return res.status, res.read()
+    except urllib.error.HTTPError as err:
+        return err.code, b""
+
+
+def launch():
+    proc = subprocess.Popen(
+        [
+            binary,
+            "-config",
+            "relay.json",
+            "-state",
+            "relay.db",
+            "-listen",
+            addr,
+            "relay",
+        ],
+        env=dict(env, DEVLOOP_WEBHOOK=secret),
+    )
+    for _ in range(100):
+        try:
+            assert post("/v1/leases")[0] == 401
+            return proc
+        except urllib.error.URLError:
+            time.sleep(0.02)
+    proc.kill()
+    raise RuntimeError("relay unavailable")
+
+
+def deliver(delivery="one", valid=True, **fields):
+    event = dict(
+        installation=dict(id=101),
+        repository=dict(id=202, full_name=scope["Name"]),
+        issue=dict(number=42),
+        action="labeled",
+        label=dict(name="ready"),
+    )
+    event.update(fields)
+    raw = json.dumps(event).encode()
+    sig = hmac.new(secret.encode(), raw, "sha256").hexdigest() if valid else "invalid"
+    return post(
+        "/github/webhook",
+        raw,
+        {
+            "X-GitHub-Event": "issues",
+            "X-GitHub-Delivery": delivery,
+            "X-Hub-Signature-256": "sha256=" + sig,
+        },
+    )[0]
+
+
+def worker(budget="3s", report="report.json"):
+    return subprocess.Popen(
+        [
+            binary,
+            "-config",
+            "worker.json",
+            "-state",
+            "worker.db",
+            "-report",
+            report,
+            "-budget",
+            budget,
+            "-poll",
+            "40ms",
+            "fixture",
+        ],
+        env=env,
+    )
+
+
+def check(name, exit_code, starts, phase, reason):
+    global case, base, addr
+    case = name
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            addr = "127.0.0.1:" + str(sock.getsockname()[1])
+        base = "http://" + addr
+        Path("case").write_text(case)
+        Path("relay.json").write_text(json.dumps(scope))
+        profile = dict(
+            scope,
+            Relay=base,
+            Workspace="workspace",
+            Machine="machine",
+            Agent="agent",
+            CLI=[str(root / "e2e/fake-lody")],
+            FixtureAPI="http://127.0.0.1:" + str(api.server_port),
+        )
+        Path("worker.json").write_text(json.dumps(profile))
+        relay = launch()
+        try:
+            if case == "ignored":
+                assert deliver(valid=False) == 401
+                assert deliver(installation={"id": 102}) == 403
+                assert (
+                    deliver(repository={"id": 203, "full_name": scope["Name"]}) == 403
+                )
+                assert deliver(issue={"number": 43}) == 204
+                assert deliver(issue={"number": 42, "pull_request": {}}) == 204
+                assert deliver(action="closed") == 204
+                assert deliver(label={"name": "other"}) == 204
+            else:
+                assert deliver() == 202
+                assert deliver() == 202
+                with sqlite3.connect("relay.db") as db:
+                    assert db.execute("select count(*) from inbox").fetchone() == (1,)
+                relay.terminate()
+                relay.wait()
+                relay = launch()
+            if case == "killed":
+                Path("case").write_text("waiting")
+                proc = worker("10s")
+                for _ in range(200):
+                    report = Path("report.json")
+                    if (
+                        report.exists()
+                        and json.loads(report.read_text())["Phase"] == "bound"
+                    ):
+                        break
+                    time.sleep(0.02)
+                proc.kill()
+                proc.wait()
+                assert json.loads(report.read_text())["Phase"] == "bound"
+                Path("case").write_text("normal")
+            if case == "race":
+                assert deliver("two") == 202
+                procs = [worker(report=f"race{i}.json") for i in range(2)]
+                codes = [p.wait(timeout=8) for p in procs]
+                assert 0 in codes, codes
+            budget = "900ms" if exit_code == 4 else "4s"
+            for i in range(2):
+                code = worker(budget).wait(timeout=8)
+                receipt = json.loads(Path("report.json").read_text())
+                actual = (
+                    len(Path("starts").read_text().splitlines())
+                    if Path("starts").exists()
+                    else 0
+                )
+                assert (code, actual, receipt["Phase"]) == (exit_code, starts, phase), (
+                    name,
+                    code,
+                    actual,
+                    receipt,
+                )
+                assert (
+                    receipt["Reason"].startswith(reason) and receipt["GUI"] is None
+                ), receipt
+                if exit_code == 0:
+                    assert (
+                        receipt["Reply"]
+                        and receipt["Matches"] == 1
+                        and receipt["Result"] == "passed"
+                    )
+                else:
+                    assert receipt["Result"] != "passed"
+                if i == 0 and case != "ignored":
+                    assert deliver("two") == 202
+            results.append(
+                dict(case=name, exit=code, starts=actual, after_restart=receipt)
+            )
+            print(name, phase, actual)
+        finally:
+            relay.terminate()
+            relay.wait()
+            os.chdir(root)
+
+
+try:
+    check("normal", 0, 1, "passed", "")
+    check("killed", 0, 1, "passed", "")
+    check("ignored", 4, 0, "idle", "deadline_")
+    check("race", 0, 1, "passed", "")
+    check("closed", 3, 0, "stopped", "issue_ineligible")
+    check("removed", 3, 0, "stopped", "label_removed")
+    check("offline_api", 4, 0, "pending", "deadline_")
+    check("lost", 3, 1, "starting", "create_uncertain")
+    check("wrong_machine", 3, 1, "starting", "create_uncertain")
+    check("extra", 3, 1, "stopped", "different_turn")
+    check("wrong", 3, 1, "stopped", "wrong_reply")
+    check("waiting", 4, 1, "bound", "deadline_")
+    check("unfinished", 4, 1, "bound", "deadline_")
+finally:
+    api.shutdown()
+    record = dict(
+        passed=len(results) == 13,
+        scenarios=results,
+        elapsed_seconds=round(time.monotonic() - start, 3),
+        os=platform.platform(),
+        live="not_run",
+        gui="not_run",
+        head=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        sha256={
+            p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in [
+                binary,
+                root / "e2e/fake-lody",
+                root / "e2e/run.py",
+                *sorted(root.glob("cmd/devloopd/*.go")),
+            ]
+        },
+    )
+    (out / "receipt.json").write_text(json.dumps(record, indent=2) + "\n")
+    print(out / "receipt.json")

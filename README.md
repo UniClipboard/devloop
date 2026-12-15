@@ -2,9 +2,10 @@
 
 An event-driven orchestrator for development tasks on GitHub. Its first executor is Lody.
 
-**Status — design v0.1.** This repository contains the initial specification, examples
-and implementation plan. There is no installable daemon or hosted service yet.
-The [Lody smoke test](docs/lody.md#reproduce-the-smoke-test) works independently today.
+**Status — V1 smoke pilot.** A Go relay and one-shot worker run locally.
+Start with the [overnight runbook](docs/v1.md). Run `python3 e2e/run.py`
+to exercise the signed delivery path without a live agent. Real GitHub and
+Lody acceptance is pending. No hosted service is deployed.
 
 ## What should happen
 
@@ -47,9 +48,8 @@ creates one visible Lody session that returns a fixed receipt. Cover redelivery,
 restart and loss of the create response. No code changes, production claims,
 PRs, merges or releases are needed to prove this milestone.
 
-The initial target is one machine and one active execution. Go and SQLite are
-the proposed local stack. A Cloudflare Worker with durable storage is the first
-hosted option to evaluate. The relay must work while the machine is offline.
+The pilot uses one machine, one active execution and SQLite on each host.
+Run the Go relay behind HTTPS. The relay must work while the machine is offline.
 The local daemon initiates outbound connections. No public workstation port is required.
 
 ## Project boundaries

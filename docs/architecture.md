@@ -1,5 +1,8 @@
 # Architecture
 
+The [V1 pilot](v1.md) uses a Go relay with SQLite and a single smoke slot.
+The production claim sequence and hosted alternatives below remain proposals.
+
 **Proposed design.** The first release should answer one operational question
 after a crash. Which confirmed piece of work, if any, owns this agent session?
 
