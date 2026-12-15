@@ -34,6 +34,26 @@ func request(ctx context.Context, method, endpoint, token string, out any) int {
 	return resp.StatusCode
 }
 
+func readLabelEvent(ctx context.Context, c Config) string {
+	var event struct {
+		ID    int64
+		Event string
+		Label struct{ Name string }
+		Issue struct {
+			Number        int
+			RepositoryURL string `json:"repository_url"`
+		}
+	}
+	repo := "https://api.github.com/repos/" + c.Name
+	if request(ctx, "GET", fmt.Sprintf("%s/issues/events/%d", repo, c.EventID), "", &event) != 200 {
+		return "event_unavailable"
+	}
+	if event.ID != c.EventID || event.Event != "labeled" || event.Label.Name != c.Label || event.Issue.Number != c.Issue || event.Issue.RepositoryURL != repo {
+		return "event_mismatch"
+	}
+	return ""
+}
+
 func eligible(ctx context.Context, c Config) string {
 	api := c.FixtureAPI
 	if api == "" {
@@ -141,6 +161,25 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 	for ctx.Err() == nil {
 		switch r.Phase {
 		case "idle":
+			if mode == "replay" {
+				reason := readLabelEvent(ctx, c)
+				if reason == "event_unavailable" {
+					r.Reason = reason
+					break
+				}
+				r.Delivery = fmt.Sprintf("github-event-%d", c.EventID)
+				r.Received = time.Now().Unix()
+				if reason != "" {
+					if !save("stopped", reason, "blocked") {
+						return 2
+					}
+					return 3
+				}
+				if !save("pending", "", "unknown") {
+					return 2
+				}
+				continue
+			}
 			var l Lease
 			code := request(ctx, "POST", c.Relay+"/v1/leases", token, &l)
 			if code == 200 {

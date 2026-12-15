@@ -26,6 +26,7 @@ type Scope struct {
 }
 
 type Config struct {
+	EventID int64 `json:",omitempty"`
 	Scope
 	Relay, Workspace, Machine, Agent string
 	CLI                              []string
@@ -51,11 +52,19 @@ func main() {
 	flag.Parse()
 	fail := func(reason string) { fmt.Fprintln(os.Stderr, reason); os.Exit(2) }
 	raw, err := os.ReadFile(*config)
+	mode := flag.Arg(0)
+	replay := mode == "replay"
 	var c Config
-	if err != nil || json.Unmarshal(raw, &c) != nil || c.Installation <= 0 || c.Repository <= 0 || c.Issue <= 0 || c.Label == "" || !regexp.MustCompile(`^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$`).MatchString(c.Name) || strings.HasSuffix(c.Name, "/.") || strings.HasSuffix(c.Name, "/..") || len(os.Getenv("DEVLOOP_CONSUMER")) < 32 || *state == "" || flag.NArg() != 1 {
+	if err != nil || json.Unmarshal(raw, &c) != nil || c.Repository <= 0 || c.Issue <= 0 || c.Label == "" || !regexp.MustCompile(`^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$`).MatchString(c.Name) || strings.HasSuffix(c.Name, "/.") || strings.HasSuffix(c.Name, "/..") || *state == "" || flag.NArg() != 1 {
 		fail("invalid scope, state, mode or consumer credential")
 	}
-	mode := flag.Arg(0)
+	if replay {
+		if c.EventID <= 0 || c.Installation != 0 || c.Relay != "" || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GITHUB") != "" {
+			fail("replay requires one public event and no relay or GitHub credential")
+		}
+	} else if c.EventID != 0 || c.Installation <= 0 || len(os.Getenv("DEVLOOP_CONSUMER")) < 32 {
+		fail("invalid installation or consumer credential")
+	}
 	path, err := filepath.Abs(*state)
 	if err != nil {
 		fail("invalid state path")
@@ -95,14 +104,14 @@ func main() {
 		return
 	}
 	fixture := mode == "fixture"
-	if (!fixture && mode != "live") || !validEndpoint(c.Relay, fixture) || c.Workspace == "" || c.Agent == "" || c.Machine == "" || len(c.CLI) == 0 || !filepath.IsAbs(c.CLI[0]) || *report == "" || *budget <= 0 || *poll <= 0 {
+	if (!replay && ((!fixture && mode != "live") || !validEndpoint(c.Relay, fixture))) || c.Workspace == "" || c.Agent == "" || c.Machine == "" || len(c.CLI) == 0 || !filepath.IsAbs(c.CLI[0]) || *report == "" || *budget <= 0 || *poll <= 0 {
 		fail("invalid worker profile")
 	}
 	if fixture {
 		if !validEndpoint(c.FixtureAPI, true) || os.Getenv("DEVLOOP_GITHUB") != "" || filepath.Base(c.CLI[0]) != "fake-lody" {
 			fail("fixture requires isolated loopback services and fake-lody")
 		}
-	} else if c.FixtureAPI != "" || os.Getenv("DEVLOOP_GITHUB") == "" || os.Getenv("LODY_SESSION_ID") != "" {
+	} else if c.FixtureAPI != "" || (!replay && os.Getenv("DEVLOOP_GITHUB") == "") || os.Getenv("LODY_SESSION_ID") != "" {
 		fail("live requires GitHub read access and a standalone environment")
 	}
 	code := run(db, c, mode, *report, *budget, *poll)

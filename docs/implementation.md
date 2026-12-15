@@ -4,8 +4,8 @@
 
 The [V1 runbook](v1.md) defines the implemented pilot. The local rehearsal
 combines M0 persistence with the signed relay path from M2. It uses a fixed
-smoke task without a claim or coding action. The live M1 and M2 gates remain
-open. No production adapter, hosted deployment or schedule change is included.
+smoke task without a claim or coding action. A public issue event replay passed on a real local Lody agent.
+M1 still needs GUI confirmation and M2 needs live signed delivery. No production adapter, hosted deployment or schedule change is included.
 
 Run `go vet ./...` and `python3 e2e/run.py`. Both passed locally with 13
 synthetic scenarios. Read the generated receipt before attempting the

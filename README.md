@@ -4,8 +4,9 @@ An event-driven orchestrator for development tasks on GitHub. Its first executor
 
 **Status — V1 smoke pilot.** A Go relay and one-shot worker run locally.
 Start with the [overnight runbook](docs/v1.md). Run `python3 e2e/run.py`
-to exercise the signed delivery path without a live agent. Real GitHub and
-Lody acceptance is pending. No hosted service is deployed.
+to exercise the signed delivery path without a live agent. A [read-only replay](docs/v1.md#read-only-replay-of-a-real-issue-event)
+of a real GitHub label event completed one real Lody turn. Live webhook
+delivery and GUI confirmation remain open. No hosted service is deployed.
 
 ## What should happen
 

@@ -38,7 +38,9 @@ func cli(ctx context.Context, c Config, out any, op string, opts ...string) bool
 	cmd.WaitDelay = time.Second
 	cmd.Env = []string{}
 	for _, v := range os.Environ() {
-		if !strings.HasPrefix(v, "DEVLOOP_") && !strings.HasPrefix(v, "LODY_") {
+		name, _, _ := strings.Cut(v, "=")
+		endpoint := c.FixtureAPI == "" && (name == "LODY_AUTH_URL" || name == "LODY_AUTH_SITE_URL" || name == "LODY_SERVER_URL")
+		if endpoint || (!strings.HasPrefix(v, "DEVLOOP_") && !strings.HasPrefix(v, "LODY_")) {
 			cmd.Env = append(cmd.Env, v)
 		}
 	}
