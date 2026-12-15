@@ -50,6 +50,7 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8765", "relay loopback address")
 	report := flag.String("report", "", "worker receipt path")
 	budget := flag.Duration("budget", 8*time.Hour, "worker wait limit")
+	parallel := flag.Int("max-parallel", 4, "maximum concurrent issue admissions")
 	poll := flag.Duration("poll", 15*time.Second, "worker interval")
 	flag.Parse()
 	fail := func(reason string) { fmt.Fprintln(os.Stderr, reason); os.Exit(2) }
@@ -126,7 +127,10 @@ func main() {
 	}
 	var code int
 	if dispatch {
-		code = dispatchLoop(db, c, *report, *budget, *poll)
+		if *parallel < 1 {
+			fail("max-parallel must be positive")
+		}
+		code = dispatchLoop(db, c, *report, *budget, *poll, *parallel)
 	} else {
 		code = run(db, c, mode, *report, *budget, *poll)
 	}

@@ -4,8 +4,8 @@ An event-driven orchestrator for development tasks on GitHub. Its first executor
 
 **Status — maintainer-triggered dispatch.** The [deployment guide](docs/dispatch.md)
 covers signed repository events, a durable Cloudflare inbox and a supervised
-local worker. The selected maintainer adds `devloop-dispatch` to one new issue.
-The worker starts a repository coordinator. The repository skill controls
+local worker. The selected maintainer adds `devloop-dispatch` to each selected issue.
+The worker admits up to four issues by default. Each eligible issue gets its own repository coordinator. The repository skill controls
 ownership, human decisions, coding workers and delivery. A bound session
 does not establish that an issue has shipped.
 
@@ -53,7 +53,7 @@ creates one visible Lody session that returns a fixed receipt. Cover redelivery,
 restart and loss of the create response. No code changes, production claims,
 PRs, merges or releases are needed to prove this milestone.
 
-The pilot uses one machine, one active execution and SQLite on each host.
+The smoke pilot uses one machine, one active execution and SQLite on each host.
 Run the Go relay behind HTTPS. The relay must work while the machine is offline.
 The local daemon initiates outbound connections. No public workstation port is required.
 

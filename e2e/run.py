@@ -49,6 +49,10 @@ class GitHub(http.server.BaseHTTPRequestHandler):
             and self.headers["Authorization"] == "Bearer " + env["DEVLOOP_CONSUMER"]
         )
         if self.path == "/v1/leases":
+            if not deliveries:
+                self.send_response(204)
+                self.end_headers()
+                return
             self.send_response(200)
             self.end_headers()
             self.wfile.write(
@@ -57,7 +61,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
                         ID="lease",
                         Event=dict(
                             dispatch_scope,
-                            Issue=42,
+                            Issue=deliveries[0],
                             Version=1,
                             Delivery="one",
                             Received=1,
@@ -66,6 +70,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
                 ).encode()
             )
         elif self.path == "/v1/leases/lease/ack":
+            deliveries.pop(0)
             self.send_response(204)
             self.end_headers()
         else:
@@ -74,13 +79,17 @@ class GitHub(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/repos/example-org/demo":
             obj = dict(id=202, full_name="example-org/demo")
-        elif self.path == "/repos/example-org/demo/issues/42":
+        elif self.path == "/scan":
+            obj = [dict(number=n, revision=0, actions=["create"]) for n in offered]
+        elif self.path.startswith("/repos/example-org/demo/issues/"):
+            n = int(self.path.split("/")[-1])
             if case == "offline_api":
                 self.send_error(503)
                 return
             obj = dict(
-                number=42,
-                state="closed" if case == "closed" else "open",
+                number=n,
+                repository_url=f"http://127.0.0.1:{api.server_port}/repos/example-org/demo",
+                state="closed" if case == "closed" or n in closed else "open",
                 labels=(
                     []
                     if case == "removed"
@@ -89,6 +98,8 @@ class GitHub(http.server.BaseHTTPRequestHandler):
                     ]
                 ),
             )
+            if n in holds:
+                obj["labels"].append(dict(name=holds[n]))
         else:
             self.send_error(404)
             return
@@ -159,7 +170,7 @@ def deliver(delivery="one", valid=True, hook="303", **fields):
     )[0]
 
 
-def worker(budget="3s", report="report.json"):
+def worker(budget="3s", report="report.json", flags=()):
     return subprocess.Popen(
         [
             binary,
@@ -173,6 +184,7 @@ def worker(budget="3s", report="report.json"):
             budget,
             "-poll",
             "40ms",
+            *flags,
             "dispatch-fixture" if case == "dispatch" else "fixture",
         ],
         env=env,
@@ -294,6 +306,12 @@ dispatch_scope = dict(
 )
 
 
+deliveries = [42]
+offered = set(range(42, 49))
+holds = {}
+closed = set()
+
+
 def check_dispatch():
     global case
     case = "dispatch"
@@ -323,8 +341,50 @@ def check_dispatch():
                 assert r["Result"] == "unknown" and Path(
                     "starts"
                 ).read_text().splitlines() == ["DevLoop [202:42:intake]"]
-            results.append(dict(case=case, exit=4, starts=1, after_restart=r))
-            print(case, "bound", 1)
+            with sqlite3.connect("worker.db") as db:
+                db.execute(
+                    "CREATE UNIQUE INDEX active ON intake((1)) WHERE phase IN ('pending','starting','bound')"
+                )
+            snapshots = []
+
+            def verify(expected, flags=()):
+                assert worker("2s", flags=flags).wait(timeout=8) == 4
+                with sqlite3.connect("worker.db") as db:
+                    rows = {
+                        n: json.loads(raw)
+                        for n, raw in db.execute("SELECT issue, receipt FROM intake")
+                    }
+                assert {n: t["Phase"] for n, t in rows.items()} == expected, rows
+                sessions = [r["SessionID"] for r in rows.values() if r.get("SessionID")]
+                assert (
+                    len(set(sessions))
+                    == len(sessions)
+                    == len(Path("starts").read_text().splitlines())
+                )
+                assert rows[42]["SessionID"] == "session-42"
+                for n, t in rows.items():
+                    assert json.loads(Path(f"report-{n}.json").read_text()) == t
+                snapshots.append(rows)
+
+            deliveries.extend([42, 41, 43, 44, 45, 46, 47])
+            phases = {n: "pending" for n in range(41, 48)}
+            phases.update({42: "bound", 43: "bound"})
+            verify(phases, ["-max-parallel", "2"])
+            phases.update({44: "bound", 45: "bound"})
+            verify(phases)
+            holds.update({42: "blocked:decision", 43: "status:planning"})
+            phases.update({42: "waiting", 43: "waiting", 46: "bound", 47: "bound"})
+            verify(phases)
+            holds.clear()
+            offered.add(41)
+            phases.update({42: "bound", 43: "bound"})
+            verify(phases)
+            closed.update([44, 45, 46])
+            phases.update({44: "closed", 45: "closed", 46: "closed", 41: "bound"})
+            verify(phases)
+            closed.clear()
+            results.append(dict(case=case, exit=4, starts=7, snapshots=snapshots))
+            print(case, "parallel admission passed")
         finally:
             os.chdir(root)
 
