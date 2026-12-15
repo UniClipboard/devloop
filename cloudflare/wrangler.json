@@ -1,0 +1,10 @@
+{
+  "name": "devloop-smoke-example",
+  "main": "relay.js",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {"bindings": [{"name":"INBOX","class_name":"Inbox"}]},
+  "migrations": [{"tag":"v1","new_sqlite_classes":["Inbox"]}],
+  "vars": {"SCOPE":{"Repository":202,"Name":"example-org/demo","Issue":42,"Label":"demo-smoke","HookID":0}}
+}

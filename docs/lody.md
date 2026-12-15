@@ -17,6 +17,17 @@ a clean terminal without parent context, explicit remote machine selection,
 repository worktree provisioning or automated turn completion. Verify these
 separately. No Lody MCP call is required for the CLI smoke test.
 
+## Standalone worker replay
+
+A subsequent read-only GitHub event replay used a clean child environment
+with the signed-in OS account, explicit IDs and the installed Node CLI.
+The bundled CLI required LODY_AUTH_URL. The worker also forwards
+LODY_AUTH_SITE_URL and LODY_SERVER_URL when configured. No parent session
+variables were present. The exact reply completed and a fresh catalog read
+after worker restart found the same single session and handled user ID.
+This check did not cover an OS login service, webhook delivery or a human
+GUI inspection. See the [replay procedure](v1.md#read-only-replay-of-a-real-issue-event).
+
 ## Reproduce the smoke test
 
 Use a normal terminal outside Lody, in the same signed-in OS account as the

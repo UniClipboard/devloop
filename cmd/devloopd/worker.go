@@ -1,0 +1,288 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+func request(ctx context.Context, method, endpoint, token string, out any) int {
+	r, e := http.NewRequestWithContext(ctx, method, endpoint, nil)
+	if e != nil {
+		return 0
+	}
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, e := client.Do(r)
+	if e != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 200 && out != nil {
+		b, e := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		if e != nil || len(b) >= 2<<20 || json.Unmarshal(b, out) != nil {
+			return 0
+		}
+	}
+	return resp.StatusCode
+}
+
+func readLabelEvent(ctx context.Context, c Config) string {
+	var event struct {
+		ID    int64
+		Event string
+		Label struct{ Name string }
+		Issue struct {
+			Number        int
+			RepositoryURL string `json:"repository_url"`
+		}
+	}
+	repo := "https://api.github.com/repos/" + c.Name
+	if request(ctx, "GET", fmt.Sprintf("%s/issues/events/%d", repo, c.EventID), "", &event) != 200 {
+		return "event_unavailable"
+	}
+	if event.ID != c.EventID || event.Event != "labeled" || event.Label.Name != c.Label || event.Issue.Number != c.Issue || event.Issue.RepositoryURL != repo {
+		return "event_mismatch"
+	}
+	return ""
+}
+
+func eligible(ctx context.Context, c Config) string {
+	return checkIssue(ctx, c, false)
+}
+
+func checkIssue(ctx context.Context, c Config, bound bool) string {
+	api := c.FixtureAPI
+	if api == "" {
+		api = "https://api.github.com"
+	}
+	repo := api + "/repos/" + c.Name
+	token := os.Getenv("DEVLOOP_GITHUB")
+	var target struct {
+		ID       int64
+		Name     string `json:"full_name"`
+		Archived bool
+	}
+	if request(ctx, "GET", repo, token, &target) != 200 {
+		return "github_unavailable"
+	}
+	if target.ID != c.Repository || target.Name != c.Name || target.Archived {
+		return "repository_changed"
+	}
+	var issue struct {
+		Number    int
+		State     string
+		PR        json.RawMessage `json:"pull_request"`
+		Locked    bool
+		Assignees []json.RawMessage
+		Labels    []struct{ Name string }
+	}
+	if request(ctx, "GET", fmt.Sprintf("%s/issues/%d", repo, c.Issue), token, &issue) != 200 {
+		return "github_unavailable"
+	}
+	if bound && issue.Number == c.Issue && issue.PR == nil && issue.State == "closed" {
+		return "closed"
+	}
+	if issue.Number != c.Issue || issue.State != "open" || issue.PR != nil || (c.Operator != 0 && (issue.Locked || len(issue.Assignees) > 0)) {
+		return "issue_ineligible"
+	}
+	for _, label := range issue.Labels {
+		if label.Name == c.Label {
+			return ""
+		}
+	}
+	return "label_removed"
+}
+
+type Receipt struct {
+	Mode, Key, Delivery, Phase, Reason, Result string
+	Received                                   int64
+	Acknowledged                               bool
+	SessionID, UserTurnID                      string
+	Matches                                    *int
+	Reply                                      bool
+	GUI                                        *bool
+	Tokens                                     *int
+	Updated                                    time.Time
+}
+
+func writeReport(path string, r Receipt) error {
+	r.Updated = time.Now().UTC()
+	f, e := os.CreateTemp(filepath.Dir(path), ".receipt-*")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(f.Name())
+	e = json.NewEncoder(f).Encode(r)
+	if closeErr := f.Close(); e != nil {
+		return e
+	} else if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path)
+}
+
+func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) int {
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS execution(id INTEGER PRIMARY KEY CHECK(id=1), phase TEXT, receipt TEXT)")
+	if err != nil {
+		return 2
+	}
+	r := Receipt{Mode: mode, Key: fmt.Sprintf("%d:%d:1:smoke:initial", c.Repository, c.Issue), Phase: "idle", Result: "unknown"}
+	if c.HookID > 0 {
+		r.Key = fmt.Sprintf("%d:%d:1:smoke:hook-%d", c.Repository, c.Issue, c.HookID)
+	}
+	var raw string
+	err = db.QueryRow("SELECT receipt FROM execution WHERE id=1").Scan(&raw)
+	if err == nil {
+		if json.Unmarshal([]byte(raw), &r) != nil {
+			return 2
+		}
+	} else if err != sql.ErrNoRows {
+		return 2
+	}
+	save := func(next, reason, result string) bool {
+		prev := r.Phase
+		r.Phase, r.Reason, r.Result = next, reason, result
+		b, _ := json.Marshal(r)
+		var res sql.Result
+		var e error
+		if prev == "idle" {
+			res, e = db.Exec("INSERT OR IGNORE INTO execution VALUES(1,?,?)", next, string(b))
+		} else {
+			res, e = db.Exec("UPDATE execution SET phase=?,receipt=? WHERE id=1 AND phase=?", next, string(b), prev)
+		}
+		if e != nil {
+			return false
+		}
+		n, _ := res.RowsAffected()
+		return n == 1 && writeReport(path, r) == nil
+	}
+	token := os.Getenv("DEVLOOP_CONSUMER")
+	if writeReport(path, r) != nil {
+		return 2
+	}
+	for ctx.Err() == nil {
+		switch r.Phase {
+		case "idle":
+			if mode == "replay" {
+				reason := readLabelEvent(ctx, c)
+				if reason == "event_unavailable" {
+					r.Reason = reason
+					break
+				}
+				r.Delivery = fmt.Sprintf("github-event-%d", c.EventID)
+				r.Received = time.Now().Unix()
+				if reason != "" {
+					if !save("stopped", reason, "blocked") {
+						return 2
+					}
+					return 3
+				}
+				if !save("pending", "", "unknown") {
+					return 2
+				}
+				continue
+			}
+			var l Lease
+			code := request(ctx, "POST", c.Relay+"/v1/leases", token, &l)
+			if code == 200 {
+				if l.Event.Version != 1 || l.Event.Scope != c.Scope || l.Event.Delivery == "" || l.ID == "" || l.Event.Received <= 0 {
+					return 2
+				}
+				r.Delivery, r.Received = l.Event.Delivery, l.Event.Received
+				if !save("pending", "", "unknown") {
+					return 2
+				}
+				r.Acknowledged = request(ctx, "POST", c.Relay+"/v1/leases/"+l.ID+"/ack", token, nil) == 204
+				if !save("pending", "", "unknown") {
+					return 2
+				}
+				continue
+			}
+			if code == 204 {
+				r.Reason = "no_event"
+			} else {
+				r.Reason = "relay_unavailable"
+			}
+		case "pending":
+			count, ok := matches(ctx, c, r)
+			if !ok {
+				r.Reason = "catalog_unavailable"
+				break
+			}
+			if count != 0 {
+				r.Matches = &count
+				if !save("stopped", "existing_session", "blocked") {
+					return 2
+				}
+				return 3
+			}
+			reason := eligible(ctx, c)
+			if reason == "github_unavailable" {
+				r.Reason = reason
+				break
+			}
+			if reason != "" {
+				if !save("stopped", reason, "blocked") {
+					return 2
+				}
+				return 3
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			if !save("starting", "create_uncertain", "unknown") {
+				return 2
+			}
+			if !create(ctx, c, &r) {
+				return 3
+			}
+			if !save("bound", "", "unknown") {
+				return 2
+			}
+			continue
+		case "starting", "stopped":
+			return 3
+		case "passed":
+			return 0
+		case "bound":
+			result, reason := observe(ctx, c, &r)
+			if result == "passed" {
+				if !save("passed", "", "passed") {
+					return 2
+				}
+				return 0
+			}
+			if result != "unknown" {
+				if !save("stopped", reason, result) {
+					return 2
+				}
+				return 3
+			}
+			r.Reason = reason
+		default:
+			return 2
+		}
+		if writeReport(path, r) != nil {
+			return 2
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(poll):
+		}
+	}
+	r.Reason = "deadline_" + r.Reason
+	if writeReport(path, r) != nil {
+		return 2
+	}
+	return 4
+}

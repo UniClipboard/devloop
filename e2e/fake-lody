@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+assert args[0] == "session" and "--json" in args
+assert args[args.index("--workspace") + 1] == "workspace"
+assert not any(k.startswith(("DEVLOOP_", "LODY_")) for k in os.environ)
+op = args[1]
+mode = Path("case").read_text()
+starts = Path("starts")
+prompt = (
+    "Visibility test only. Reply with DEVLOOP_OK. Do not use tools or change files."
+)
+identity = dict(machineId="machine", agentConfigId="agent")
+data = dict(ok=True, workspaceId="workspace", sessionId="session")
+if op == "list":
+    sessions = []
+    if starts.exists():
+        sessions = [
+            dict(id="session", title=t, **identity)
+            for t in starts.read_text().splitlines()
+        ]
+    data["sessions"] = sessions
+elif op == "create":
+    if mode == "dispatch":
+        assert args[args.index("--repo") + 1] == "example-org/demo"
+        assert "issue #42 " in args[args.index("--prompt") + 1]
+        assert "DEVLOOP_OK" not in args[args.index("--prompt") + 1]
+    else:
+        assert args[args.index("--prompt") + 1] == prompt
+    assert args[args.index("--machine") + 1] == "machine"
+    assert args[args.index("--agent-config") + 1] == "agent"
+    with starts.open("a") as f:
+        f.write(args[args.index("--title") + 1] + "\n")
+    if mode == "lost":
+        sys.exit(1)
+    data.update(userTurnId="turn", **identity)
+    if mode == "wrong_machine":
+        data["machineId"] = "other"
+elif op == "status":
+    assert args[2] == "session"
+    data.update(
+        workspace={"id": "workspace"},
+        agent={"agentConfigId": "agent"},
+        machineId="machine",
+        latestUserMsgId="other" if mode == "extra" else "turn",
+        lastHandledUserMsgId="" if mode == "waiting" else "turn",
+    )
+elif op == "history":
+    assert args[2] == "session"
+    data.update(
+        total=2,
+        entries=[
+            dict(role="user", id="turn", text=prompt),
+            dict(
+                role="assistant",
+                text="NO" if mode == "wrong" else "DEVLOOP_OK",
+                completedAt=None if mode == "unfinished" else "2026-01-02T03:04:05Z",
+            ),
+        ],
+    )
+else:
+    raise ValueError(op)
+print(json.dumps(data))

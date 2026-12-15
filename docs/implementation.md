@@ -2,48 +2,30 @@
 
 ## Current state
 
-The repository started as a documentation-only design. No daemon, gateway,
-database, agent integration, tests or deployment have been implemented. We
-confirmed that a CLI-created Lody session appears in the desktop GUI and that
-its status can be queried. The [operator guide](lody.md) records that boundary.
+[Dispatch mode](dispatch.md) adds a maintainer-gated, one-at-a-time
+coordinator service. The hosted pilot reached a live repository coordinator
+with the expected delivery ID. Technical acceptance, actual merge and issue
+completion require separate evidence. No existing schedule was modified.
 
-The next contributor can start here without access to the original conversation.
-First inspect the current tree and recent commits. Update this status as actual
-milestones land.
+## Smoke baseline
 
-## First change to make
+The [V1 runbook](v1.md) defines the implemented pilot. The local rehearsal
+combines M0 persistence with the signed relay path from M2. It uses a fixed
+smoke task without a claim or coding action. A public issue event replay passed on a real local Lody agent.
+A separate signed repository webhook passed through a temporary Cloudflare
+Worker with SQLite-backed Durable Object storage. The local consumer was
+stopped at delivery. The first automatic ping returned 503 before hook binding.
+A second ping returned 204. The label delivery returned 202. Redeliveries
+before and after acknowledgement returned 204. One real session completed
+with the fixed reply. Restart and catalog refresh confirmed the original IDs.
+The test hook, label and Worker were removed. M1 still needs human GUI
+confirmation. Full host shutdown, login service startup, the GitHub App
+delivery path and production integration remain outside the smoke test.
 
-**Prove one local delivery produces one durable execution.** Work in this
-repository. Use the [event](../examples/ready.json), [expected launch](../examples/launch.json)
-and [receipt shape](../examples/receipt.json). No live account is needed.
-
-1. List failure cases from the matrix below. Define a temporary directory,
-   isolated database and a fake CLI executable that counts starts and returns
-   synthetic session metadata. Prevent accidental use of real credentials.
-2. Initialize a Go module at `github.com/UniClipboard/devloop`. Choose and
-   document a maintained SQLite driver for the intended platforms. Keep the
-   first program small. A suggested entry is `cmd/devloopd`.
-3. Add a local replay command. Read a normalized event from a file. Resolve
-   only repository 202 and issue 42 through a fixture policy. Simulate a
-   confirmed claim at revision 7, generation 3. Refuse every other target.
-4. Persist the event and unique execution reservation. Invoke the fixture CLI
-   as a subprocess. Persist the returned binding, observe its turn, and emit
-   a redacted machine-readable receipt. Leave GUI verification unknown in CI.
-5. Repeat the delivery and restart the process with the same database. Assert
-   one start across runs. Inject a lost create response after the fake CLI
-   records a session. Recover by observation or pause without another start.
-6. Commit a repeatable end-to-end runner and document the actual command,
-   artifact path and expected exit codes. Keep generated state out of Git.
-
-Suggested interface for that first change, **not available yet**:
-
-```bash
-go run ./cmd/devloopd replay --event examples/ready.json \
-  --state ./tmp/replay.sqlite --profile fixture
-```
-
-No plugin framework, cloud account, web dashboard, remote execution protocol,
-parallel worker pool or second executor is needed for this change.
+Run `go vet ./...` and `python3 e2e/run.py`. Both passed locally with 15
+synthetic scenarios. Read the generated receipt before attempting the
+[operator-selected live run](v1.md#arm-one-live-github-app-run). Preserve the first
+failure. Do not start a live session in default CI.
 
 ## Milestone sequence
 
@@ -56,7 +38,7 @@ parallel worker pool or second executor is needed for this change.
 | M4 | Authorized pilot and schedule replacement | One confirmed claim, one isolated session, verified evidence, documented rollback and no competing dispatcher |
 | Later | CI continuation, other executors and additional machines | Each addition passes the same end-to-end contract with its own failure scenarios |
 
-For M2, configure a dedicated GitHub App installation or webhook in an authorized
+For the App variant of M2, configure a dedicated GitHub App installation in an authorized
 test repository. Select only issue events initially. Bind one numeric repository
 ID and one issue in operator configuration. Deliver a real label event, then
 redeliver it. Save the delivery IDs and sanitized result. Do not enable repository
