@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -62,8 +63,12 @@ func serve(db *sql.DB, s Scope, addr string) error {
 			Action string
 		}
 		id := r.Header.Get("X-GitHub-Delivery")
-		if json.Unmarshal(body, &p) != nil || !regexp.MustCompile(`^[a-zA-Z0-9-]{1,80}$`).MatchString(id) || p.Installation.ID == 0 || p.Repository.ID == 0 || p.Issue.Number == 0 || p.Action == "" {
+		if json.Unmarshal(body, &p) != nil || !regexp.MustCompile(`^[a-zA-Z0-9-]{1,80}$`).MatchString(id) || p.Repository.ID == 0 || p.Issue.Number == 0 || p.Action == "" {
 			w.WriteHeader(400)
+			return
+		}
+		if s.HookID > 0 && r.Header.Get("X-GitHub-Hook-ID") != strconv.FormatInt(s.HookID, 10) {
+			w.WriteHeader(403)
 			return
 		}
 		if p.Installation.ID != s.Installation || p.Repository.ID != s.Repository || p.Repository.Name != s.Name {

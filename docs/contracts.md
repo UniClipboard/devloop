@@ -1,11 +1,13 @@
 # Event and execution contracts
 
 **Implemented smoke subset.** See the [runbook](v1.md) for acceptance.
-The Go relay accepts a signed GitHub App issues.labeled payload up to 1 MiB.
-A lease returns ID and Event. Event contains Version=1, Installation, Repository
+The Go relay accepts a signed App or repository issues.labeled payload up to 1 MiB.
+A lease returns ID and Event. Event contains Version=1, Installation or HookID, Repository
 (numeric ID), Name, Issue, Label, Delivery and Received (Unix seconds).
 The relay fixes the action and scope before enqueueing. The worker compares
-the scope with its own profile. The single smoke key uses generation 1 and
+the scope with its own profile. A repository hook requires the configured X-GitHub-Hook-ID, its own HMAC
+secret and no App installation. It uses candidate hook-<id>. Never rotate
+hooks to retry an uncertain start. The smoke key uses generation 1 and
 action smoke without a claim. The worker receipt uses the fields documented
 in the runbook. The production claim and coding examples below are future work.
 

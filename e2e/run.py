@@ -100,7 +100,7 @@ def launch():
     raise RuntimeError("relay unavailable")
 
 
-def deliver(delivery="one", valid=True, **fields):
+def deliver(delivery="one", valid=True, hook="303", **fields):
     event = dict(
         installation=dict(id=101),
         repository=dict(id=202, full_name=scope["Name"]),
@@ -108,6 +108,8 @@ def deliver(delivery="one", valid=True, **fields):
         action="labeled",
         label=dict(name="ready"),
     )
+    if case == "repository_hook":
+        del event["installation"]
     event.update(fields)
     raw = json.dumps(event).encode()
     sig = hmac.new(secret.encode(), raw, "sha256").hexdigest() if valid else "invalid"
@@ -116,6 +118,7 @@ def deliver(delivery="one", valid=True, **fields):
         raw,
         {
             "X-GitHub-Event": "issues",
+            "X-GitHub-Hook-ID": hook,
             "X-GitHub-Delivery": delivery,
             "X-Hub-Signature-256": "sha256=" + sig,
         },
@@ -152,9 +155,13 @@ def check(name, exit_code, starts, phase, reason):
             addr = "127.0.0.1:" + str(sock.getsockname()[1])
         base = "http://" + addr
         Path("case").write_text(case)
-        Path("relay.json").write_text(json.dumps(scope))
+        target = scope.copy()
+        if case == "repository_hook":
+            del target["Installation"]
+            target["HookID"] = 303
+        Path("relay.json").write_text(json.dumps(target))
         profile = dict(
-            scope,
+            target,
             Relay=base,
             Workspace="workspace",
             Machine="machine",
@@ -176,6 +183,9 @@ def check(name, exit_code, starts, phase, reason):
                 assert deliver(action="closed") == 204
                 assert deliver(label={"name": "other"}) == 204
             else:
+                if case == "repository_hook":
+                    assert deliver(hook="304") == 403
+                    assert deliver(installation={"id": 101}) == 403
                 assert deliver() == 202
                 assert deliver() == 202
                 with sqlite3.connect("relay.db") as db:
@@ -242,6 +252,7 @@ def check(name, exit_code, starts, phase, reason):
 
 
 try:
+    check("repository_hook", 0, 1, "passed", "")
     check("normal", 0, 1, "passed", "")
     check("killed", 0, 1, "passed", "")
     check("ignored", 4, 0, "idle", "deadline_")
@@ -258,7 +269,7 @@ try:
 finally:
     api.shutdown()
     record = dict(
-        passed=len(results) == 13,
+        passed=len(results) == 14,
         scenarios=results,
         elapsed_seconds=round(time.monotonic() - start, 3),
         os=platform.platform(),

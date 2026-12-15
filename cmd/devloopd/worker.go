@@ -128,6 +128,9 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 		return 2
 	}
 	r := Receipt{Mode: mode, Key: fmt.Sprintf("%d:%d:1:smoke:initial", c.Repository, c.Issue), Phase: "idle", Result: "unknown"}
+	if c.HookID > 0 {
+		r.Key = fmt.Sprintf("%d:%d:1:smoke:hook-%d", c.Repository, c.Issue, c.HookID)
+	}
 	var raw string
 	err = db.QueryRow("SELECT receipt FROM execution WHERE id=1").Scan(&raw)
 	if err == nil {

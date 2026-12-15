@@ -18,6 +18,7 @@ import (
 )
 
 type Scope struct {
+	HookID       int64 `json:",omitempty"`
 	Installation int64
 	Repository   int64
 	Name         string
@@ -59,11 +60,15 @@ func main() {
 		fail("invalid scope, state, mode or consumer credential")
 	}
 	if replay {
-		if c.EventID <= 0 || c.Installation != 0 || c.Relay != "" || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GITHUB") != "" {
+		if c.EventID <= 0 || c.HookID != 0 || c.Installation != 0 || c.Relay != "" || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GITHUB") != "" {
 			fail("replay requires one public event and no relay or GitHub credential")
 		}
-	} else if c.EventID != 0 || c.Installation <= 0 || len(os.Getenv("DEVLOOP_CONSUMER")) < 32 {
-		fail("invalid installation or consumer credential")
+	} else {
+		app := c.Installation > 0 && c.HookID == 0
+		hook := c.HookID > 0 && c.Installation == 0
+		if c.EventID != 0 || (!app && !hook) || len(os.Getenv("DEVLOOP_CONSUMER")) < 32 {
+			fail("select one installation or repository hook and a consumer credential")
+		}
 	}
 	path, err := filepath.Abs(*state)
 	if err != nil {
@@ -111,7 +116,7 @@ func main() {
 		if !validEndpoint(c.FixtureAPI, true) || os.Getenv("DEVLOOP_GITHUB") != "" || filepath.Base(c.CLI[0]) != "fake-lody" {
 			fail("fixture requires isolated loopback services and fake-lody")
 		}
-	} else if c.FixtureAPI != "" || (!replay && os.Getenv("DEVLOOP_GITHUB") == "") || os.Getenv("LODY_SESSION_ID") != "" {
+	} else if c.FixtureAPI != "" || (c.Installation > 0 && os.Getenv("DEVLOOP_GITHUB") == "") || os.Getenv("LODY_SESSION_ID") != "" {
 		fail("live requires GitHub read access and a standalone environment")
 	}
 	code := run(db, c, mode, *report, *budget, *poll)
