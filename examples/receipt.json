@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "execution_key": "202:42:3:implement:initial",
+  "executor": "lody",
+  "session_id": "synthetic-session",
+  "user_turn_id": "synthetic-turn",
+  "result": "passed",
+  "evidence": {
+    "kind": "visibility-smoke",
+    "expected_reply_observed": true,
+    "operator_confirmed_gui": true,
+    "session_count": 1
+  },
+  "tokens": null
+}

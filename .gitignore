@@ -1,0 +1,7 @@
+/tmp/
+/artifacts/
+*.sqlite
+*.sqlite-*
+.env
+.env.*
+.DS_Store

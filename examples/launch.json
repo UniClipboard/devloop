@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "execution_key": "202:42:3:implement:initial",
+  "repository_id": 202,
+  "issue_number": 42,
+  "revision": 7,
+  "generation": 3,
+  "action": "implement",
+  "candidate": "initial",
+  "profile": "lody-smoke",
+  "title": "DevLoop demo #42 [202:42:3:implement:initial]",
+  "prompt": "Visibility test only. Reply with DEVLOOP_OK. Do not use tools or change files."
+}

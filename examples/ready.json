@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "delivery_id": "00000000-0000-4000-8000-000000000041",
+  "installation_id": 101,
+  "repository_id": 202,
+  "repository": "example-org/demo",
+  "event": "issues",
+  "action": "labeled",
+  "issue_number": 42,
+  "received_at": "2026-01-02T03:04:05Z"
+}
