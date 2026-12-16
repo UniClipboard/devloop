@@ -68,6 +68,7 @@ flowchart LR
 | If you want to… | Read |
 |---|---|
 | Build the first working version | [Implementation handoff and acceptance plan](docs/implementation.md) |
+| Download and verify a daemon build | [Daemon releases](docs/implementation.md#daemon-releases) |
 | Understand ownership, persistence and recovery | [Architecture](docs/architecture.md) |
 | Implement ingestion and task routing | [Event and execution contracts](docs/contracts.md) |
 | Create and observe a real session | [Lody adapter](docs/lody.md) |

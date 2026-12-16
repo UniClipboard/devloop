@@ -123,3 +123,34 @@ creation check. Dispatch passed 15 scenarios. An additional L1 rehearsal
 with trunk as the default branch passed through closure and retry. Daily
 Alpha remains restricted to main. Go vet and Ruff passed. See the scoped
 actionlint exception in [Actions](actions.md). No target was switched.
+
+## Daemon releases
+
+[Release devloopd](../.github/workflows/release.yml) runs on pushes to
+`main` that change Go files under `cmd/devloopd/`, `go.mod`, `go.sum` or
+the workflow itself. This includes the first merge of the workflow.
+Documentation, fixtures and Cloudflare changes alone do not publish a
+daemon. Matching pull requests build the binaries without publishing them.
+
+The read-only build job runs `go vet ./...` and `python3 e2e/run.py` on
+Linux before cross-compiling for Linux, macOS and Windows on amd64 and
+arm64. Only the publish job has permission to create a GitHub Release.
+It verifies the downloaded files and tags the push commit as
+`devloopd-<full commit SHA>`. An existing release blocks another creation.
+Inspect any draft left by a failed upload before retrying.
+
+Acceptance after a matching push:
+
+1. Confirm that both jobs passed. Check that the release tag resolves to
+   the push commit. A failed check or build must skip publication.
+2. In an empty directory, download the seven assets and verify all six
+   binaries. Set `SHA` to the full push commit first.
+
+   ```sh
+   gh release download "devloopd-$SHA" --repo UniClipboard/devloop
+   shasum -a 256 -c SHA256SUMS
+   ```
+
+3. On Unix, mark the selected binary executable with `chmod +x` and run
+   it with `-h`. Cross-compilation alone does not verify host operation.
+4. Confirm that a documentation-only push does not start the workflow.
