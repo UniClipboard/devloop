@@ -1,6 +1,7 @@
 """End-to-end acceptance test for DevLoop Web UI + real SQLite + swappable datasource."""
 
 import http.cookiejar
+import http.server
 import json
 import os
 import platform
@@ -10,6 +11,7 @@ import socket
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -243,6 +245,52 @@ with tempfile.TemporaryDirectory() as tmp:
             ).stdout
             assert 'data-testid="empty-task-list"' in empty_dom
             checks.append({"check": "headless_browser_empty_scenario", "passed": True})
+
+            # 8. Static SPA fallback (200 text/html on /api/v1/auth/session) must NOT show dev-otp form (prevents 405)
+            dist_dir = root / "web/dist"
+
+            class StaticSpaHandler(http.server.SimpleHTTPRequestHandler):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, directory=str(dist_dir), **kwargs)
+
+                def log_message(self, format, *args):
+                    pass
+
+                def do_GET(self):
+                    rel = self.path.split("?", 1)[0].lstrip("/")
+                    if not rel or not (dist_dir / rel).is_file():
+                        self.path = "/index.html"
+                    return super().do_GET()
+
+                def do_POST(self):
+                    self.send_response(405)
+                    self.end_headers()
+
+            spa_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StaticSpaHandler)
+            spa_port = spa_server.server_address[1]
+            spa_thread = threading.Thread(target=spa_server.serve_forever, daemon=True)
+            spa_thread.start()
+            try:
+                spa_dom = subprocess.run(
+                    [
+                        chrome,
+                        "--headless=new",
+                        "--disable-gpu",
+                        "--virtual-time-budget=3000",
+                        "--dump-dom",
+                        f"http://127.0.0.1:{spa_port}/",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout
+                assert 'data-testid="datasource-error"' in spa_dom
+                assert 'data-testid="auth-email-form"' not in spa_dom
+                assert 'data-testid="fallback-fixture-btn"' in spa_dom
+                checks.append({"check": "static_spa_fallback_no_405_form", "passed": True})
+            finally:
+                spa_server.shutdown()
+                spa_server.server_close()
 
     finally:
         proc.terminate()

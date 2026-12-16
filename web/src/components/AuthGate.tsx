@@ -12,6 +12,8 @@ interface AuthGateProps {
   authMode: "cf-access" | "dev-otp";
   orgName: string;
   initialStep: "email" | "otp";
+  statusReason?: string;
+  statusMessage?: string;
   onAuthenticated: (email: string) => void;
   onToggleTheme: () => void;
   onSwitchToFixture: () => void;
@@ -23,6 +25,8 @@ export function AuthGate({
   authMode,
   orgName,
   initialStep,
+  statusReason,
+  statusMessage,
   onAuthenticated,
   onToggleTheme,
   onSwitchToFixture,
@@ -111,7 +115,7 @@ export function AuthGate({
             }
             description={
               authMode === "cf-access"
-                ? "当前服务运行在 Cloudflare Zero Trust Access 保护下，请通过 Access 网关完成邮箱 PIN 验证。"
+                ? "当前服务运行在 Cloudflare Zero Trust Access 保护下，邮箱验证码由 Cloudflare Access 边缘网关直接发送与校验。"
                 : step === "email"
                   ? "请输入白名单运维邮箱获取 6 位一次性验证码（本地 / E2E 模式）。"
                   : `已向 ${email} 发送 6 位一次性验证码。`
@@ -125,10 +129,35 @@ export function AuthGate({
 
           <CardContent>
             {authMode === "cf-access" ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <p style={{ fontSize: 12.5, color: "var(--ink-2)" }}>
-                  未检测到有效的 <span className="mono">Cf-Access-Jwt-Assertion</span> 令牌。请刷新页面以触发 Cloudflare Access 登录，或确认你的邮箱在允许策略白名单中。
+              <div
+                style={{ display: "flex", flexDirection: "column", gap: 12 }}
+                data-testid="auth-cf-screen"
+              >
+                <p
+                  style={{ fontSize: 12.5, color: "var(--ink-2)", lineHeight: 1.6 }}
+                  data-testid="auth-cf-message"
+                >
+                  {statusMessage ||
+                    "未检测到有效的 Cf-Access-Jwt-Assertion 令牌。请确认 Cloudflare Zero Trust Access 应用已覆盖当前访问域名并刷新页面以触发 Cloudflare 邮箱 PIN 登录。"}
                 </p>
+                {statusReason === "cf_access_unconfigured" && (
+                  <div
+                    className="mono"
+                    style={{
+                      fontSize: 11.5,
+                      color: "var(--ink-2)",
+                      background: "var(--bg-subtle)",
+                      border: "1px solid var(--line)",
+                      borderRadius: 6,
+                      padding: "8px 10px",
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    <div>CF_ACCESS_TEAM_URL=https://&lt;team&gt;.cloudflareaccess.com</div>
+                    <div>CF_ACCESS_AUD=&lt;Application Audience Tag&gt;</div>
+                    <div>DEVLOOP_UI_ALLOWLIST=you@example.org (可选)</div>
+                  </div>
+                )}
                 <Button
                   variant="primary"
                   size="md"
