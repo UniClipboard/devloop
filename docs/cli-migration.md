@@ -126,3 +126,7 @@ It compares every prefix of the merge and multi-channel release histories,
 compact views and rejected edits. Inspect the printed JSON receipt.
 For live reads outside UniClipboard configure DEVLOOP_BOT_LOGIN,
 DEVLOOP_BOT_ID and DEVLOOP_APP_ID from the trusted installation.
+
+Stage 3 adds intake, recovery and an intercepted automatic unblock.
+Run the same command with `--stage 3`. A dispatch without an identified
+run remains pending. The CLI never clears a second blocker in that call.

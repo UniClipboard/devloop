@@ -131,6 +131,7 @@ type client struct {
 	repo    string
 	offline bool
 	issues  map[int]object
+	order   []int
 	pulls   []object
 }
 
@@ -143,13 +144,22 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 				n := num(i["number"])
 				require(n > 0 && c.issues[n] == nil, "expected one issue")
 				c.issues[n] = i
+				c.order = append(c.order, n)
 			}
 		} else if repo == "" {
 			c.repo = gh(nil, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
 			require(validRepo(c.repo), "invalid repository")
 		}
+		if cmd == "scan" {
+			require(len(args) == 0, "scan takes no arguments")
+			return c.scan()
+		}
 		require(len(args) == 1, "expected one issue number")
 		n := number(args[0])
+		if cmd == "recover" {
+			require(!c.offline, "offline inputs are read only")
+			return c.recover(n)
+		}
 		r := c.inspect(c.read(n))
 		switch cmd {
 		case "status":

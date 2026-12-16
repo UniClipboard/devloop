@@ -121,6 +121,15 @@ print(json.dumps([fixture(events[:n]) for events in (data["merge"], data["releas
             issue = json.loads(json.dumps(fixtures[0]))
             issue["history"][0].update(change)
             compare([issue], "status 1")
+        if args.stage >= 3:
+            scenario("intake")
+            scenario("recovery")
+            from recover import recover
+
+            with tempfile.TemporaryDirectory() as folder:
+                recover(binary, Path(folder))
+            receipt["scenarios"].append("automatic-unblock")
+            compare([fixtures[0]], "scan")
         receipt["passed"] = True
 finally:
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")

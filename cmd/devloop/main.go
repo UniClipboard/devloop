@@ -14,6 +14,8 @@ import (
 
 const overview = `Usage: devloop [--repo OWNER/NAME] COMMAND
 
+  scan      Discover actionable issues in priority order
+  recover   Request one verified automatic unblock
   status    Inspect confirmed history, blockers and delivery state
   summary   Show compact handoff state
   next      List possible transitions for an enrolled issue
@@ -87,6 +89,14 @@ func run(args []string) (any, error) {
 	cmd, args := args[0], args[1:]
 	help := slices.Contains(args, "--help")
 	switch cmd {
+	case "scan", "recover":
+		if help {
+			if cmd == "scan" {
+				return "Usage: devloop scan\nRead eligible issues in priority order. Check stderr before treating [] as idle. Select at most one issue. A create offer permits intake only. Check status for enrolled work.", nil
+			}
+			return "Usage: devloop recover NUMBER\nRequest one revision-bound unblock for a verified dependency, capability or proof. Leave manual holds intact. Inspect pending requests before retrying.", nil
+		}
+		return workflow.Run(repo, fixture, cmd, args)
 	case "status", "summary", "next", "reconcile":
 		if help {
 			return "Usage: devloop " + cmd + " NUMBER\nRead verified App events. Use summary for handoff, status for details, next for possible actions, reconcile for drift. Stop on holds or stale ownership. No writes.", nil
