@@ -342,7 +342,7 @@ def scenario(home, work, env, state, git, cli):
             )
         ),
     )
-    assert "requires L3" in cli("action", "transition", ok=False)["error"]
+    assert "manual-merge level" in cli("action", "transition", ok=False)["error"]
     env["GITHUB_ACTOR"] = "worker"
     send("approve", 6, generation=1, evidence=evidence(4))
     cli("action", "integrate")
@@ -460,9 +460,17 @@ def scenario(home, work, env, state, git, cli):
     )
     prior = state.read_text()
     receipt = evidence(4)
-    send("approve", 15, generation=2, evidence=receipt)
+    # L3 has gate4.approve=human: non-admin worker without human_approval must be rejected.
+    env["REQUEST"] = json.dumps(
+        dict(v=1, id="reject-l3-worker", action="approve", revision=15, data=dict(generation=2, evidence=receipt))
+    )
+    assert "maintainer must confirm approved head" in cli("action", "transition", ok=False)["error"]
+    # Admin with matching human_approval succeeds, and integrate stops for manual merge.
+    env["GITHUB_ACTOR"] = "admin"
+    send("approve", 15, generation=2, human_approval=env["HEAD_SHA"], evidence=receipt)
     assert cli("action", "integrate")["status"] == "manual integration required"
     assert not (home / "merged").exists()
+    env["GITHUB_ACTOR"] = "worker"
     return dict(
         passed=True,
         post_merge=post_merge(home, work, env, state, cli, prior, receipt),

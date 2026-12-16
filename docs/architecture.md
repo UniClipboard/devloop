@@ -16,7 +16,7 @@ after a crash: which confirmed piece of work, if any, owns this agent session?
 | Component | Owns | Does not decide |
 |---|---|---|
 | GitHub (workflow bus) | Issues, PRs, reviews, checks, App transitions and repository history | Local execution capacity |
-| Repository policy (`devloop` CLI) | Eligibility, claim generation, blockers, gates, merge and release authority | Agent process management |
+| Repository policy (`devloop` CLI) | Fixed lifecycle kernel, policy-driven ordered risk tiers, orthogonal `pr_guards`, claim generation, blockers, gates, merge and release authority | Agent process management |
 | Gateway (optional: Go `devloopd relay` or Cloudflare Worker) | Authenticating webhook deliveries, minimizing data and durable receipt | Whether an issue is executable |
 | Local daemon (`devloopd`) | Direct GitHub polling / relay leasing, reconciliation, capacity, dispatch, recovery and receipts | Whether a repository gate can be waived |
 | Executor | Starting and observing a session or turn | Which other issues to work on |

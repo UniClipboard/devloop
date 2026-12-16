@@ -148,4 +148,4 @@ Use `passed`, `failed`, `blocked`, `cancelled` or `unknown` for the observed
 outcome. Preserve the first failure. Production evidence needs the exact source
 revisions, command identity, environment, start and finish times, artifact
 location and digest. Redact user content. A completed turn can still fail
-acceptance. The repository policy makes the final transition decision.
+acceptance. The repository policy makes the final transition decision, including policy-driven ordered risk tiers (`levels.tiers`), orthogonal `pr_guards` (`require_pr_media`, `require_human_gate4`), and Gate 4 human approval confirmation. See [Policy v2](policy-v2.md).

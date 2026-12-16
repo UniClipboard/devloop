@@ -109,7 +109,7 @@ func submitVerdict(ctx context.Context, c Config, view snapshot, impl, v Receipt
 	return phase, nil
 }
 
-// submitCIOnlyVerify advances L0/L1 candidates configured with gate3.mode=ci_only
+// submitCIOnlyVerify advances candidates configured with gate3.mode=ci_only
 // without launching an extra Verifier LLM session.
 func submitCIOnlyVerify(ctx context.Context, c Config, view snapshot) (string, error) {
 	s := view.State

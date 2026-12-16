@@ -142,9 +142,9 @@ func enrollWithPolicy(s, d object, pol *policy.Config) {
 	}
 	level, ok := d["level"]
 	if !ok {
-		level = "L0"
+		level = pol.LowestLevel()
 	}
-	require(one(str(level), "L0", "L1", "L2", "L3"), "invalid merge level")
+	require(pol.HasLevel(str(level)), "invalid merge level")
 	s["level"] = level
 	s["phase"] = "triage"
 	s["independent"] = d["independent"] == true

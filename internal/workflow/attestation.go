@@ -49,14 +49,15 @@ func (c *client) gateStatus(n int, r object) object {
 		require(one("check", list(r["actions"])...) && gh(nil, "api", "user", "--jq", ".login") == s["owner"], "wrong implementation owner")
 		spec := c.policy().LevelSpecFor(str(s["level"]))
 		r["policy"] = object{
-			"level":         str(s["level"]),
-			"agent_tier":    spec.Policy.AgentTier,
-			"gate2_mode":    spec.Policy.Gates.Gate2.Mode,
-			"gate3_mode":    spec.Policy.Gates.Gate3.Mode,
-			"verifier_tier": spec.Policy.Gates.Gate3.VerifierTier,
-			"gate4_approve": spec.Policy.Gates.Gate4.Approve,
-			"gate4_merge":   spec.Policy.Gates.Gate4.Merge,
-			"batch":         spec.Policy.Batch,
+			"level":            str(s["level"]),
+			"agent_tier":       spec.Policy.AgentTier,
+			"gate2_mode":       spec.Policy.Gates.Gate2.Mode,
+			"gate3_mode":       spec.Policy.Gates.Gate3.Mode,
+			"verifier_tier":    spec.Policy.Gates.Gate3.VerifierTier,
+			"gate4_approve":    spec.Policy.Gates.Gate4.Approve,
+			"gate4_merge":      spec.Policy.Gates.Gate4.Merge,
+			"require_pr_media": spec.Policy.Gates.Gate4.RequirePRMedia,
+			"batch":            spec.Policy.Batch,
 		}
 	} else {
 		require(s["phase"] == "in-review" || one("verify", list(r["actions"])...), "verification unavailable")
@@ -77,6 +78,8 @@ func (c *client) gateStatus(n int, r object) object {
 			"verifier_tier":         eval.Policy.Gates.Gate3.VerifierTier,
 			"gate4_approve":         eval.Policy.Gates.Gate4.Approve,
 			"gate4_merge":           eval.Policy.Gates.Gate4.Merge,
+			"require_pr_media":      eval.Policy.Gates.Gate4.RequirePRMedia,
+			"pr_guards":             eval.PRGuards,
 			"batch":                 eval.Policy.Batch,
 			"required_capabilities": eval.RequiredCapabilities,
 			"verification_profiles": eval.VerificationProfiles,

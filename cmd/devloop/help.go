@@ -35,9 +35,9 @@ func requestDetails(args []string) (string, error) {
 	var description string
 	switch a {
 	case "create":
-		description = "Use only after a revision-zero create offer. Set required (unique outcomes), channels, minimum level L0-L3, dependencies (issue numbers), independent and capabilities (OS and tools). Enrollment grants no lease."
+		description = "Use only after a revision-zero create offer. Set required (unique outcomes), channels, minimum policy level (declared in .github/devloop.yml), dependencies (issue numbers), independent and capabilities (OS and tools). Enrollment grants no lease."
 	case "plan":
-		description = "Enter planning with empty data. Record failure cases, invariants, steps and acceptance. For L3, present the exact plan and wait for explicit human Gate 1 approval."
+		description = "Enter planning with empty data. Record failure cases, invariants, steps and acceptance. For levels with gate1=required_human, present the exact plan and wait for explicit human Gate 1 approval."
 	case "ready":
 		description = "Direct readiness is for eligible triage only. Leaving planning requires the accepted plan and Gate 1 evidence. A dispatch label cannot grant approval."
 	case "claim", "takeover", "resume":
@@ -57,15 +57,15 @@ func requestDetails(args []string) (string, error) {
 	case "evidence":
 		description = "Supply generation, current gate and non-passing evidence. Preserve the first failure. A skipped result needs policy and reason. A build cannot prove device or visual acceptance."
 	case "verify":
-		description = "Supply generation and Gate 3 evidence for the candidate head. For L2 or independent verification use a daemon-signed session proof or another authorized user distinct from the required authors. Reverify after repairs."
+		description = "Supply generation and Gate 3 evidence for the candidate head. For levels with gate3.mode=independent or independent verification use a daemon-signed session proof or another authorized user distinct from the required authors. Reverify after repairs."
 	case "repair":
 		description = "Supply generation and problem. Set architecture to true for an architectural conflict. Replan on conflict or after two failed repair rounds."
 	case "requeue":
 		description = "Supply generation after unmerged closure. Confirm no replacement PR is open."
 	case "approve":
-		description = "This can trigger automatic squash for L0-L2. Supply generation and Gate 4 evidence only when ready to deliver. Obtain required visual acceptance first. Optional neutral or skipped checks need skips keyed by job name with policy and reason. Never waive required checks. For an already merged L3 PR only, an administrator may set post_merge=true, human_approval to the explicitly approved candidate head, and commit to the actual merge SHA. The App records both events without merging again. Retry with the identical request."
+		description = "This can trigger automatic squash when gate4.merge=auto_squash. Supply generation and Gate 4 evidence only when ready to deliver. Levels or pr_guards with gate4.approve=human require administrator confirmation with human_approval equal to the approved head. Levels or pr_guards with require_pr_media=true require uploaded visual media in the PR description (e.g. gh pr create --attach or gh pr edit --attach). Optional neutral or skipped checks need skips keyed by job name with policy and reason. Never waive required checks. For an already merged PR at a manual-merge level only, an administrator may set post_merge=true, human_approval to the explicitly approved candidate head, and commit to the actual merge SHA. The App records both events without merging again. Retry with the identical request."
 	case "merge":
-		description = "Record actual commit and generation. L3 requires explicit human approval, manual integration and administrator confirmation with human_approval equal to the approved head. Preserve approved skips. Never repeat a completed merge."
+		description = "Record actual commit and generation. Manual-merge levels require explicit human approval, manual integration and administrator confirmation with human_approval equal to the approved head. Preserve approved skips. Never repeat a completed merge."
 	case "publish":
 		description = "Administrator only. Record a completed publication with product, platform, channel, source, version, provider (github or attested) and evidence. This command never publishes."
 	case "release":

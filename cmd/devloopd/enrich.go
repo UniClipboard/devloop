@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	pol "github.com/UniClipboard/devloop/internal/policy"
 	"github.com/UniClipboard/devloop/internal/workflow"
 )
 
@@ -161,7 +162,7 @@ func applyEnrichment(t UITask, e issueEnrichment) UITask {
 	if e.Title != "" && (t.Title == "" || strings.HasPrefix(t.Title, fmt.Sprintf("Issue #%d", t.ID))) {
 		t.Title = e.Title
 	}
-	if e.Level == "L1" || e.Level == "L2" || e.Level == "L3" {
+	if pol.IsValidTierID(e.Level) {
 		t.Level = e.Level
 	}
 	if e.Revision > t.Revisions {
@@ -408,12 +409,13 @@ func defaultFetchIssueEnrichment(ctx context.Context, repo string, issue int) (i
 				for _, l := range ghIssue.Labels {
 					enr.Labels = append(enr.Labels, l.Name)
 					low := strings.ToLower(l.Name)
-					if low == "l1" || low == "level:l1" {
-						enr.Level = "L1"
-					} else if low == "l2" || low == "level:l2" {
-						enr.Level = "L2"
-					} else if low == "l3" || low == "level:l3" {
-						enr.Level = "L3"
+					if strings.HasPrefix(low, "level:") {
+						cand := strings.TrimSpace(l.Name[len("level:"):])
+						if pol.IsValidTierID(cand) {
+							enr.Level = cand
+						}
+					} else if len(l.Name) == 2 && (l.Name[0] == 'L' || l.Name[0] == 'l') && l.Name[1] >= '0' && l.Name[1] <= '9' {
+						enr.Level = "L" + string(l.Name[1])
 					}
 					if strings.HasPrefix(low, "status:") && enr.Phase == "" {
 						enr.Phase = strings.TrimPrefix(low, "status:")
@@ -464,7 +466,7 @@ func defaultFetchIssueEnrichment(ctx context.Context, repo string, issue int) (i
 				} `json:"state"`
 			}
 			if json.Unmarshal(raw, &st) == nil {
-				if st.State.Level == "L1" || st.State.Level == "L2" || st.State.Level == "L3" {
+				if pol.IsValidTierID(st.State.Level) {
 					enr.Level = st.State.Level
 				}
 				if st.State.Revision > 0 {

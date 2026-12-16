@@ -34,7 +34,8 @@ import {
 import {
   CURRENT_ORG,
   formatTokens,
-  LEVEL_META,
+  getLevelMeta,
+  sortLevelsDescending,
   type DevLoopTask,
   type ProjectItem,
   type RepoItem,
@@ -436,6 +437,16 @@ export function App() {
     });
   }, [tasks, selectedProjectId, selectedRepoId, selectedDeviceId]);
 
+  const availableLevels = useMemo(() => {
+    const fromTasks = tasks.map((t) => t.level).filter(Boolean);
+    const base = fromTasks.length > 0 ? fromTasks : ["L3", "L2", "L1"];
+    return sortLevelsDescending(base);
+  }, [tasks]);
+
+  const dispatchLevels = useMemo(() => {
+    return sortLevelsDescending([...availableLevels, "L1", "L2", "L3"]).reverse();
+  }, [availableLevels]);
+
   const visibleTasks = useMemo(() => {
     return scopedTasks.filter((t) => {
       if (statusView === "running" && t.group !== "running") return false;
@@ -634,7 +645,7 @@ export function App() {
       : [];
 
   const renderTaskRow = (t: DevLoopTask) => {
-    const lvl = LEVEL_META[t.level] ?? LEVEL_META.L2;
+    const lvl = getLevelMeta(t.level);
     const repo = findRepo(t.repoId);
     const pct = t.tokens ? Math.max(8, Math.round((t.tokens / maxTaskTokens) * 100)) : 0;
     const isHighRev = t.revisions >= 4;
@@ -1073,7 +1084,7 @@ export function App() {
               <span className="mono" style={{ color: "var(--ink-2)", fontSize: 12.5, whiteSpace: "nowrap" }}>
                 {selectedTaskRepo?.fullName ?? selectedTaskRepo?.name ?? "repo"} #{selectedTask.id}
               </span>
-              <Badge tone={(LEVEL_META[selectedTask.level] ?? LEVEL_META.L2).tone} size="sm">
+              <Badge tone={getLevelMeta(selectedTask.level).tone} size="sm">
                 {selectedTask.level}
               </Badge>
               <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)", whiteSpace: "nowrap" }}>
@@ -1178,9 +1189,7 @@ export function App() {
               onChange={setLevelFilter}
               options={[
                 { value: "ALL", label: "全评级" },
-                { value: "L3", label: "L3" },
-                { value: "L2", label: "L2" },
-                { value: "L1", label: "L1" },
+                ...availableLevels.map((lvl) => ({ value: lvl, label: lvl })),
               ]}
             />
           </div>
@@ -1209,9 +1218,9 @@ export function App() {
                 </span>
               </div>
               <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
-                L3:{scopedTasks.filter((t) => t.level === "L3").length} · L2:
-                {scopedTasks.filter((t) => t.level === "L2").length} · L1:
-                {scopedTasks.filter((t) => t.level === "L1").length}
+                {availableLevels
+                  .map((lvl) => `${lvl}:${scopedTasks.filter((t) => t.level === lvl).length}`)
+                  .join(" · ")}
               </span>
             </div>
 
@@ -1349,11 +1358,7 @@ export function App() {
               fullWidth
               value={newLevel}
               onChange={setNewLevel}
-              options={[
-                { value: "L1", label: "L1 · 低" },
-                { value: "L2", label: "L2 · 中" },
-                { value: "L3", label: "L3 · 高" },
-              ]}
+              options={dispatchLevels.map((lvl) => ({ value: lvl, label: lvl }))}
             />
           </div>
         </div>

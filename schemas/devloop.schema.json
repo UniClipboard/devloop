@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/UniClipboard/devloop/main/schemas/devloop.schema.json",
   "title": "DevLoop Repository Policy",
-  "description": "Repository-owned classification, gate, verification capability, CI and lifecycle policy loaded from the trusted default branch (.github/devloop.yml).",
+  "description": "Repository-owned ordered risk tiers, orthogonal PR guards, gate, verification capability, CI and lifecycle policy loaded from the trusted default branch (.github/devloop.yml).",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "levels"],
   "properties": {
     "version": {
       "type": "integer",
-      "const": 1
+      "enum": [1, 2]
     },
     "repository": {
       "type": "object",
@@ -31,25 +31,11 @@
       }
     },
     "levels": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["L3"],
-      "properties": {
-        "default": { "$ref": "#/$defs/level" },
-        "escalations": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "multi_outcome": { "$ref": "#/$defs/level" },
-            "release_channels": { "$ref": "#/$defs/level" },
-            "independent_flag": { "$ref": "#/$defs/level" }
-          }
-        },
-        "L0": { "$ref": "#/$defs/levelSpec" },
-        "L1": { "$ref": "#/$defs/levelSpec" },
-        "L2": { "$ref": "#/$defs/levelSpec" },
-        "L3": { "$ref": "#/$defs/levelSpec" }
-      }
+      "type": "object"
+    },
+    "pr_guards": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/prGuard" }
     },
     "verification": {
       "type": "object",
@@ -92,7 +78,7 @@
           "when_changed": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
           "require_changed": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
           "on_violation": { "type": "string", "enum": ["escalate", "block"], "default": "escalate" },
-          "escalate_to": { "$ref": "#/$defs/level" },
+          "escalate_to": { "$ref": "#/$defs/tierID" },
           "message": { "type": "string" }
         }
       }
@@ -165,8 +151,29 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "version": { "const": 1 } }
+      },
+      "then": {
+        "properties": {
+          "levels": { "$ref": "#/$defs/levelsV1" }
+        }
+      },
+      "else": {
+        "properties": {
+          "levels": { "$ref": "#/$defs/levelsV2" }
+        }
+      }
+    }
+  ],
   "$defs": {
-    "level": {
+    "tierID": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,31}$"
+    },
+    "levelV1": {
       "type": "string",
       "enum": ["L0", "L1", "L2", "L3"]
     },
@@ -174,67 +181,147 @@
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
     },
+    "levelsV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["L3"],
+      "properties": {
+        "default": { "$ref": "#/$defs/levelV1" },
+        "escalations": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "multi_outcome": { "$ref": "#/$defs/levelV1" },
+            "release_channels": { "$ref": "#/$defs/levelV1" },
+            "independent_flag": { "$ref": "#/$defs/levelV1" }
+          }
+        },
+        "L0": { "$ref": "#/$defs/levelSpec" },
+        "L1": { "$ref": "#/$defs/levelSpec" },
+        "L2": { "$ref": "#/$defs/levelSpec" },
+        "L3": { "$ref": "#/$defs/levelSpec" }
+      }
+    },
+    "levelsV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tiers"],
+      "properties": {
+        "default": { "$ref": "#/$defs/tierID" },
+        "escalations": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "multi_outcome": { "$ref": "#/$defs/tierID" },
+            "release_channels": { "$ref": "#/$defs/tierID" },
+            "independent_flag": { "$ref": "#/$defs/tierID" }
+          }
+        },
+        "tiers": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/tierSpec" }
+        }
+      }
+    },
+    "prGuard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "match_paths"],
+      "properties": {
+        "id": { "$ref": "#/$defs/capName" },
+        "description": { "type": "string" },
+        "match_paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "exclude_paths": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "require_pr_media": { "type": "boolean" },
+        "require_human_gate4": { "type": "boolean" }
+      }
+    },
+    "levelMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "all_paths_match": { "type": "boolean" },
+        "paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "path_regexes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "exclude_paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "branches": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "min_files": { "type": "integer", "minimum": 0 },
+        "max_files": { "type": "integer", "minimum": 0 },
+        "min_dirs": { "type": "integer", "minimum": 0 },
+        "max_dirs": { "type": "integer", "minimum": 0 },
+        "ignore_lower_allowlists": { "type": "boolean" },
+        "ignore_l0_dirs": { "type": "boolean" },
+        "allow_lower_allowlist": { "type": "boolean" }
+      }
+    },
+    "levelPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "intake": { "type": "string", "enum": ["daemon", "coordinator"] },
+        "agent_tier": { "$ref": "#/$defs/capName" },
+        "batch": { "type": "boolean" },
+        "gates": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "gate1": { "type": "string", "enum": ["off", "on_plan", "required_human"] },
+            "gate2": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "mode": { "type": "string", "enum": ["ci_only", "local_cmd"] },
+                "command": { "type": "string" }
+              }
+            },
+            "gate3": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "mode": { "type": "string", "enum": ["ci_only", "same_actor", "independent"] },
+                "verifier_tier": { "$ref": "#/$defs/capName" }
+              }
+            },
+            "gate4": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "approve": { "type": "string", "enum": ["auto", "human"] },
+                "merge": { "type": "string", "enum": ["auto_squash", "manual"] },
+                "require_pr_media": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    },
     "levelSpec": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "description": { "type": "string" },
-        "match": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "all_paths_match": { "type": "boolean" },
-            "paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-            "path_regexes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-            "exclude_paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-            "branches": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-            "min_files": { "type": "integer", "minimum": 0 },
-            "max_files": { "type": "integer", "minimum": 0 },
-            "min_dirs": { "type": "integer", "minimum": 0 },
-            "max_dirs": { "type": "integer", "minimum": 0 },
-            "ignore_l0_dirs": { "type": "boolean" }
-          }
-        },
-        "policy": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "intake": { "type": "string", "enum": ["daemon", "coordinator"] },
-            "agent_tier": { "$ref": "#/$defs/capName" },
-            "batch": { "type": "boolean" },
-            "gates": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "gate1": { "type": "string", "enum": ["off", "on_plan", "required_human"] },
-                "gate2": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "mode": { "type": "string", "enum": ["ci_only", "local_cmd"] },
-                    "command": { "type": "string" }
-                  }
-                },
-                "gate3": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "mode": { "type": "string", "enum": ["ci_only", "same_actor", "independent"] },
-                    "verifier_tier": { "$ref": "#/$defs/capName" }
-                  }
-                },
-                "gate4": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "approve": { "type": "string", "enum": ["auto", "human"] },
-                    "merge": { "type": "string", "enum": ["auto_squash", "manual"] }
-                  }
-                }
-              }
-            }
-          }
-        }
+        "match": { "$ref": "#/$defs/levelMatch" },
+        "policy": { "$ref": "#/$defs/levelPolicy" }
+      }
+    },
+    "tierSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind"],
+      "properties": {
+        "id": { "$ref": "#/$defs/tierID" },
+        "kind": { "type": "string", "enum": ["allowlist", "escalate"] },
+        "description": { "type": "string" },
+        "match": { "$ref": "#/$defs/levelMatch" },
+        "policy": { "$ref": "#/$defs/levelPolicy" }
       }
     }
   }

@@ -44,25 +44,14 @@ func runPolicy(args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		defined := []string{}
-		if cfg.Levels.L0 != nil {
-			defined = append(defined, "L0")
-		}
-		if cfg.Levels.L1 != nil {
-			defined = append(defined, "L1")
-		}
-		if cfg.Levels.L2 != nil {
-			defined = append(defined, "L2")
-		}
-		if cfg.Levels.L3 != nil {
-			defined = append(defined, "L3")
-		}
+		defined := cfg.TierIDs()
 		return map[string]any{
 			"valid":                 true,
 			"path":                  target,
 			"version":               cfg.Version,
 			"default_level":         cfg.Levels.Default,
 			"levels":                defined,
+			"pr_guards":             len(cfg.PRGuards),
 			"capabilities":          cfg.AllCapabilities(),
 			"verification_profiles": len(cfg.Verification.Profiles),
 			"invariants":            len(cfg.Invariants),

@@ -94,12 +94,16 @@ func TestSQLiteWorkspaceStore_ReadsRealIntakeAndMutates(t *testing.T) {
 	if err != nil || dispatched.Level != "L3" || dispatched.Group != "queued" {
 		t.Fatalf("unexpected dispatched task: %+v err=%v", dispatched, err)
 	}
+	dispatchedL4, err := store.DispatchTask(projID, snap.Projects[0].Repos[0].ID, "Synthetic L4 task", "L4")
+	if err != nil || dispatchedL4.Level != "L4" || dispatchedL4.Group != "queued" {
+		t.Fatalf("unexpected dispatched L4 task: %+v err=%v", dispatchedL4, err)
+	}
 
 	after, err := store.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !after.Daemon.Paused || len(after.Tasks) != 3 {
+	if !after.Daemon.Paused || len(after.Tasks) != 4 {
 		t.Fatalf("unexpected after snapshot: paused=%v tasks=%d", after.Daemon.Paused, len(after.Tasks))
 	}
 }

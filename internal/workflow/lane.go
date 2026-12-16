@@ -79,6 +79,7 @@ func (c *client) lane(args []string) object {
 				require(eval.Policy.Gates.Gate2.Mode == "ci_only", "provide an E2E command on a clean checkout")
 			}
 			view := c.validatePR(n, k, "check", nil)
+			validatePRMedia(view, nil, eval)
 			require(view["isDraft"] == false && len(rows(view["closingIssuesReferences"])) == 0, "use a ready PR with Refs only")
 			c.finish(n, k, s, testCmd, files)
 		case "verified":
@@ -186,7 +187,7 @@ func (c *client) languagePolicy(head string, files []string, checks []object) ob
 	}
 	selected := map[string]bool{}
 	for _, p := range files {
-		if strings.HasSuffix(p, ".md") || levelWithPolicy(pol, []string{p}, "L0", "", false, false, false).Level == "L0" {
+		if strings.HasSuffix(p, ".md") || pol.MatchesStrictAllowlist(p) {
 			continue
 		}
 		matched := false
