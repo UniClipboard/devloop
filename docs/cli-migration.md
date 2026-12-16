@@ -33,7 +33,7 @@ Local means synthetic CLI acceptance only. See the end of this ledger for the li
 | Original command | Behavior to preserve | Upstream scenarios | Go |
 |---|---|---|---|
 | doctor | Platform and presence of gh, git, go, bun. Replace Python runtime field with Go version. No device or identity assertion. | devloop | Local, runtime field changed |
-| create --template / create FILE [--dry-run] | Draft, validated Markdown, single labeled POST. No enrollment. Also exposed as issue create. | create | Local |
+| create --template / create FILE [--dispatch] [--dry-run] | Preview all planned labels offline. Submit one issue POST. Only --dispatch adds a label POST after confirming creation and base labels. No enrollment. Also exposed as issue create. | create | Local |
 | scan | One open issue listing, lazy histories, shared open PR snapshot, stable priority, stderr per bad issue | intake, devloop, recovery | Local |
 | status N | Replay confirmed events, show holds, dependencies, capabilities, missing channels, actions and drift | devloop, authority | Local |
 | summary N | Compact state, lease, candidate, holds and diagnostics for handoff | handoff, devloop | Local |
@@ -170,7 +170,7 @@ time. Require passed=true before accepting the run.
 | Upstream suite | Go commands and observations |
 |---|---|
 | authority | action transition and status. Check batch order, permissions, interrupted projections, legacy owners, holds, concurrent claims, renewals, warning and takeover. |
-| create | create. Check template, preview, label validation, rejection and POST count. |
+| create | create. Check template, preview, label validation, rejection and POST count. Verify dispatch order, no dispatch on creation errors and no recreation on label errors. |
 | delivery | action transition. Replay PR snapshots, required and advisory checks, skips, replacement PRs and publication. |
 | devloop | status and action transition. Compare both histories and every rejection in order. Retry each accepted ID without changing the issue. Preserve first failure through repair and replanning. |
 | escalation | check-escalation and rejected check-automerge. Inspect Git changes and classification thresholds. |

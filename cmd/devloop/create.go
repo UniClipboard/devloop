@@ -15,6 +15,8 @@ import (
 	"unicode/utf8"
 )
 
+const dispatchLabel = "devloop-dispatch"
+
 var repository = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$`)
 
 func validRepo(name string) bool {
@@ -37,12 +39,14 @@ func create(repo string, args []string) (any, error) {
 		}
 		return template, nil
 	}
-	preview := false
+	preview, dispatch := false, false
 	path := ""
 	for _, arg := range args {
 		switch {
 		case arg == "--dry-run" && !preview:
 			preview = true
+		case arg == "--dispatch" && !dispatch:
+			dispatch = true
 		case !strings.HasPrefix(arg, "-") && path == "":
 			path = arg
 		default:
@@ -57,10 +61,16 @@ func create(repo string, args []string) (any, error) {
 		return nil, err
 	}
 	draft, err := render(raw)
-	if err != nil || preview {
-		return draft, err
+	if err != nil {
+		return nil, err
 	}
-	return post(repo, draft)
+	if preview {
+		if dispatch {
+			draft.Labels = append(draft.Labels, dispatchLabel)
+		}
+		return draft, nil
+	}
+	return post(repo, draft, dispatch)
 }
 
 func singleLine(value string) bool {
@@ -120,7 +130,7 @@ func render(raw []byte) (payload, error) {
 	return payload{title, body, []string{"devloop", "status:triage", kind}}, nil
 }
 
-func post(repo string, draft payload) (any, error) {
+func post(repo string, draft payload, dispatch bool) (any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if repo == "" {
@@ -137,27 +147,49 @@ func post(repo string, draft payload) (any, error) {
 	cmd := exec.CommandContext(ctx, "gh", "api", "--method", "POST", "repos/"+repo+"/issues", "--input", "-")
 	cmd.Stdin = bytes.NewReader(data)
 	raw, err := cmd.Output()
+	type label struct{ Name string }
 	var issue struct {
 		Number int
 		URL    string `json:"html_url"`
-		Labels []struct{ Name string }
+		Labels []label
 	}
 	if err != nil || json.Unmarshal(raw, &issue) != nil || issue.Number <= 0 || issue.URL == "" {
 		return nil, errors.New("creation unconfirmed, check GitHub before retrying")
 	}
-	labels := []string{}
-	for _, label := range issue.Labels {
-		labels = append(labels, label.Name)
-	}
-	slices.Sort(labels)
-	var missing []string
-	for _, name := range draft.Labels {
-		if !slices.Contains(labels, name) {
-			missing = append(missing, name)
+	confirmed := func(current []label, expected []string) ([]string, error) {
+		labels := []string{}
+		for _, label := range current {
+			labels = append(labels, label.Name)
 		}
+		slices.Sort(labels)
+		var missing []string
+		for _, name := range expected {
+			if !slices.Contains(labels, name) {
+				missing = append(missing, name)
+			}
+		}
+		if len(missing) > 0 {
+			return nil, fmt.Errorf("created #%d, missing labels %v, do not recreate", issue.Number, missing)
+		}
+		return labels, nil
 	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("created #%d, missing labels %v, do not recreate", issue.Number, missing)
+	labels, err := confirmed(issue.Labels, draft.Labels)
+	if err != nil {
+		return nil, err
+	}
+	if dispatch && !slices.Contains(labels, dispatchLabel) {
+		// The relay listens for a labeled event on an existing issue.
+		endpoint := fmt.Sprintf("repos/%s/issues/%d/labels", repo, issue.Number)
+		raw, err := exec.CommandContext(ctx, "gh", "api", "--method", "POST", endpoint, "-f", "labels[]="+dispatchLabel).Output()
+		var current []label
+		if err != nil || json.Unmarshal(raw, &current) != nil {
+			return nil, fmt.Errorf("created #%d, %s unconfirmed, check GitHub, do not recreate", issue.Number, dispatchLabel)
+		}
+		updated, err := confirmed(current, append(draft.Labels, dispatchLabel))
+		if err != nil {
+			return nil, err
+		}
+		labels = updated
 	}
 	return map[string]any{"number": issue.Number, "url": issue.URL, "labels": labels}, nil
 }

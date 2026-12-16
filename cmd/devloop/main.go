@@ -43,18 +43,20 @@ Run devloop issue create --help. Opening a report does not claim work.`
 
 const createHelp = `Usage:
   devloop issue create --template
-  devloop issue create FILE --dry-run
-  devloop [--repo OWNER/NAME] issue create FILE
+  devloop issue create FILE [--dispatch] --dry-run
+  devloop [--repo OWNER/NAME] issue create FILE [--dispatch]
 
 1. Save the JSON template outside the checkout. Use the reporter's language.
    Set type to bug, documentation or enhancement. Supply a single-line title
    (up to 256 characters), context, expected and a nonempty acceptance array
    of single-line checks. Bugs also require reproduction and actual.
    Use scope for exclusions. Omit private information.
-2. Preview the Markdown and fixed labels offline with --dry-run.
+2. Preview the Markdown and planned labels offline with --dry-run.
 3. Check for duplicates and confirm the target and authorization before posting.
    Without --repo, gh repo view selects the repository. Submission needs gh
    access and the devloop, status:triage and type labels.
+   Only the configured operator should use --dispatch. It adds devloop-dispatch
+   after creation to request intake. It does not confirm a session start.
 4. Return the confirmed URL and labels. Stop for a creation-only request.
    For missing labels, repair the existing report. For an uncertain response,
    check GitHub before retrying. Creation never confirms a lease.`
