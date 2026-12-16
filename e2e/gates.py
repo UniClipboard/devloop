@@ -72,6 +72,102 @@ def fake(args):
     print(json.dumps(response))
 
 
+def post_merge(home, work, env, state, cli, prior, receipt):
+    # Reuse the confirmed in-review history. Never invoke the merge executor.
+    (home / "merge-called").unlink(missing_ok=True)
+    data = dict(
+        post_merge=True,
+        commit="d" * 40,
+        human_approval=env["HEAD_SHA"],
+        generation=2,
+        evidence=receipt,
+    )
+    req = dict(v=1, id="late-approval", action="approve", revision=15, data=data)
+    env["GITHUB_ACTOR"] = "admin"
+    state.write_text(prior)
+    cases = []
+
+    def reject(case, reason, **changes):
+        before = state.read_text()
+        env["REQUEST"] = json.dumps(dict(req, data=dict(data, **changes)))
+        result = cli("action", "transition", ok=False)
+        assert reason in result["error"], (case, result)
+        assert state.read_text() == before
+        cases.append(case)
+
+    reject("malformed-flag", "invalid post_merge", post_merge="true")
+    reject("unmerged", "unconfirmed merge")
+    (home / "merged").touch()
+    reject("ordinary-approval-on-merged", "closed PR", post_merge=False)
+    reject("missing-confirmation", "administrator", human_approval=None)
+    reject("wrong-head", "administrator", human_approval="a" * 40)
+    reject(
+        "wrong-evidence-base",
+        "wrong approval base",
+        evidence=dict(receipt, base="b" * 40),
+    )
+    reject(
+        "wrong-evidence-head", "stale evidence", evidence=dict(receipt, head="b" * 40)
+    )
+    reject("wrong-commit", "unconfirmed merge", commit="a" * 40)
+    reject("stale-generation", "stale generation", generation=1)
+    reject("bad-receipt", "receipt mismatch", evidence=dict(receipt, sha256="a" * 64))
+    env["GITHUB_ACTOR"] = "worker"
+    reject("non-admin", "administrator")
+    env.update(GITHUB_ACTOR="admin", TEST_CHECK="FAILURE")
+    reject("failed-check", "checks unresolved")
+    del env["TEST_CHECK"]
+    env["TEST_REQUIRED"] = "absent"
+    reject("missing-check", "required checks missing")
+    del env["TEST_REQUIRED"]
+    held = json.loads(prior)
+    held["labels"].append(dict(name="status:blocked"))
+    state.write_text(json.dumps(held))
+    reject("hold", "explicit hold")
+
+    path = work / "late.json"
+    path.write_text(json.dumps(req))
+    for closed in (False, True):
+        state.write_text(
+            json.dumps(dict(json.loads(prior), state="closed" if closed else "open"))
+        )
+        if closed:
+            # Simulate failure between the two confirmed App events.
+            stop = home / "interrupt-merge"
+            stop.touch()
+            env["REQUEST"] = json.dumps(req)
+            assert (
+                "GitHub request failed"
+                in cli("action", "transition", ok=False)["error"]
+            )
+            assert cli("status", "1")["state"]["phase"] == "verified"
+            stop.unlink()
+        for _ in range(2):
+            result = cli("request", "1", str(path), "--wait")
+            assert result["status"] == "confirmed" and result["phase"] == "merged"
+            issue = json.loads(state.read_text())
+            assert issue["state"] == "closed" and len(issue["history"]) == 17
+            events = [
+                json.loads(row["body"].split("<!-- unic-devloop: ")[1][:-4])
+                for row in issue["history"][-2:]
+            ]
+            assert [e["action"] for e in events] == ["approve", "merge"]
+            assert all(
+                e["actor"] == "admin" and e["data"]["human_approval"] == env["HEAD_SHA"]
+                for e in events
+            )
+            assert (
+                events[0]["data"]["evidence"] == receipt
+                and events[1]["data"]["commit"] == data["commit"]
+            )
+            assert not (home / "merge-called").exists()
+    return dict(
+        rejections=cases,
+        confirmed=["open-issue", "closed-issue", "interrupted", "duplicate"],
+        merge_calls=0,
+    )
+
+
 def scenario(home, work, env, state, git, cli):
     key = home / "key"
     subprocess.run(
@@ -227,6 +323,26 @@ def scenario(home, work, env, state, git, cli):
     original = json.loads(accepted.split("<!-- unic-devloop: ")[1][:-4])
     request = {k: original[k] for k in ("v", "id", "revision", "action", "data")}
     assert original["actor"] == "worker" and original["action"] == "verify"
+    env.update(
+        GITHUB_ACTOR="admin",
+        REQUEST=json.dumps(
+            dict(
+                v=1,
+                id="reject-l2",
+                action="approve",
+                revision=6,
+                data=dict(
+                    generation=1,
+                    post_merge=True,
+                    commit="d" * 40,
+                    human_approval=env["HEAD_SHA"],
+                    evidence=evidence(4),
+                ),
+            )
+        ),
+    )
+    assert "requires L3" in cli("action", "transition", ok=False)["error"]
+    env["GITHUB_ACTOR"] = "worker"
     send("approve", 6, generation=1, evidence=evidence(4))
     cli("action", "integrate")
     assert (home / "merged").exists()
@@ -338,16 +454,20 @@ def scenario(home, work, env, state, git, cli):
     assert (
         approved["observations"]["2"]["sha256"] == check["data"]["evidence"]["sha256"]
     )
-    send("approve", 15, generation=2, evidence=evidence(4))
+    prior = state.read_text()
+    receipt = evidence(4)
+    send("approve", 15, generation=2, evidence=receipt)
     assert cli("action", "integrate")["status"] == "manual integration required"
     assert not (home / "merged").exists()
     return dict(
         passed=True,
+        post_merge=post_merge(home, work, env, state, cli, prior, receipt),
         scenarios=[
             "restart",
             "missing-source",
             "same-account",
             "L2-integration",
+            "L2-reject-post-merge",
             "unsigned",
             "no-key",
             "stale-signature",
@@ -383,5 +503,8 @@ if __name__ == "__main__":
                 ["go", "build", "-o", run / name, "./cmd/" + name], cwd=root, check=True
             )
         record = delivery.exercise(run / "devloop", scenario)
+        for level, filename in (("L0", "README.md"), ("L1", "fix.go")):
+            delivery.exercise(run / "devloop", filename=filename)
+            record["scenarios"].append(level + "-integration")
         (run / "receipt.json").write_text(json.dumps(record, indent=2) + "\n")
         print(run / "receipt.json")

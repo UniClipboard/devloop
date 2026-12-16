@@ -121,7 +121,7 @@ func (c *client) verifyEvidence(n int, a string, d, s object) {
 	if a == "evidence" {
 		gate = num(d["gate"])
 	}
-	require(gate > 0 && num(receipt["gate"]) == gate && (gate != 2 || receipt["base"] == o["base"]), "gate receipt mismatch")
+	require(gate > 0 && num(receipt["gate"]) == gate && (gate != 2 && d["post_merge"] != true || receipt["base"] == o["base"]), "gate receipt mismatch")
 	for _, k := range strings.Fields("head result time environment execution harness") {
 		require(equal(receipt[k], o[k]), "gate receipt mismatch")
 	}
@@ -153,7 +153,12 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 		r["missing_capabilities"] = missing
 		require(c.proof(i, r) == d["reason"], "unverified recovery")
 	}
-	if acquire(a) || one(a, "create", "merge", "release") {
+	if postMergeApproval(e) {
+		require(obj(d["evidence"])["base"] == obj(prior["candidate"])["base"], "wrong approval base")
+		require(admin && d["human_approval"] == obj(prior["candidate"])["head"], "administrator must confirm approved head")
+		require(c.decision(prior, str(nested(prior, "observations", "3")["actor"])) == "L3", "post-merge approval requires L3")
+	}
+	if acquire(a) || one(a, "create", "merge", "release") || postMergeApproval(e) {
 		pending := c.pending(n, s["dependencies"].([]int))
 		require(a == "create" || len(pending) == 0, "pending dependency")
 	}
@@ -239,7 +244,9 @@ func (c *client) process(i, p object, actor string, admin bool) {
 	e := maps.Clone(p)
 	e["actor"] = actor
 	e["issue"] = n
-	recovery := i["state"] == "closed" && prior["phase"] == "verified" && len(list(prior["channels"])) == 0 && len(obj(prior["prs"]))+1 == len(list(prior["required"])) && len(list(prior["blockers"])) == 0
+	lastOutcome := i["state"] == "closed" && len(list(prior["channels"])) == 0 && len(obj(prior["prs"]))+1 == len(list(prior["required"])) && len(list(prior["blockers"])) == 0
+	recovery := lastOutcome && prior["phase"] == "verified"
+	backfill := lastOutcome && prior["phase"] == "in-review" && postMergeApproval(e)
 	for _, old := range events {
 		if old["id"] == p["id"] {
 			e["at"] = old["at"]
@@ -250,7 +257,7 @@ func (c *client) process(i, p object, actor string, admin bool) {
 			return
 		}
 	}
-	require(i["state"] == "open" || a == "merge" && recovery, "issue is closed")
+	require(i["state"] == "open" || a == "merge" && recovery || backfill, "issue is closed")
 	e["at"] = iso(time.Now())
 	s := replay(append(events, e))
 	c.validateTransition(i, prior, s, e, admin)
@@ -259,9 +266,30 @@ func (c *client) process(i, p object, actor string, admin bool) {
 	comment := c.write(n, "POST", "/comments", "body="+body)
 	i["history"] = append(rows(i["history"]), comment)
 	require(equal(replay(c.events(i)), s), "unconfirmed comment")
-	c.project(i)
+	// A manually merged PR may have closed the issue. Project the final
+	// state only after its merge event, without reopening the issue.
+	if !backfill {
+		c.project(i)
+	}
 }
+
+func postMergeApproval(p object) bool {
+	return p["action"] == "approve" && obj(p["data"])["post_merge"] == true
+}
+
 func requests(p object) []object {
+	if flag, ok := obj(p["data"])["post_merge"]; ok {
+		require(p["action"] == "approve" && (flag == true || flag == false), "invalid post_merge flag")
+	}
+	if postMergeApproval(p) {
+		// Keep both events in the serialized writer. The same expansion lets
+		// request --wait confirm both records after a retry.
+		d := obj(p["data"])
+		require(sha(str(d["commit"])), "missing merge commit")
+		merge := object{"v": 1, "id": "post-merge-" + str(p["id"]), "revision": num(p["revision"]) + 1, "action": "merge",
+			"data": object{"generation": d["generation"], "human_approval": d["human_approval"], "commit": d["commit"]}}
+		return []object{p, merge}
+	}
 	if p["action"] != "batch" {
 		return []object{p}
 	}
@@ -271,7 +299,7 @@ func requests(p object) []object {
 	seen := map[string]bool{}
 	for j, r := range batch {
 		id := str(r["id"])
-		require(len(r) == 5 && num(r["v"]) == 1 && text(id) && !seen[id] && obj(r["data"]) != nil && num(r["revision"]) == num(batch[0]["revision"])+j, "invalid batch requests")
+		require(obj(r["data"])["post_merge"] == nil && len(r) == 5 && num(r["v"]) == 1 && text(id) && !seen[id] && obj(r["data"]) != nil && num(r["revision"]) == num(batch[0]["revision"])+j, "invalid batch requests")
 		sequence = append(sequence, str(r["action"]))
 		seen[id] = true
 	}

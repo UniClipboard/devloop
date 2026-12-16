@@ -193,6 +193,9 @@ func advance(s, e object) {
 			dest = "planning"
 		}
 	case "approve":
+		if postMergeApproval(e) {
+			candidate["approved_commit"] = d["commit"]
+		}
 		skips := object{}
 		if v, ok := d["skips"]; ok {
 			skips = obj(v)
@@ -207,6 +210,7 @@ func advance(s, e object) {
 		delete(s, "candidate")
 	case "merge":
 		require(sha(str(d["commit"])), "invalid commit")
+		require(candidate["approved_commit"] == nil || candidate["approved_commit"] == d["commit"], "different approved merge")
 		pr := maps.Clone(candidate)
 		pr["commit"] = d["commit"]
 		prs := obj(s["prs"])

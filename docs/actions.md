@@ -33,6 +33,58 @@ first. Never run the writer from PR code.
    checks and actual merge. Test stale approvals, interruption after comment
    creation, missing permissions and duplicate delivery before switching.
 
+## Record L3 approval after a manual merge
+
+Use this recovery only when a maintainer already merged the candidate
+and a human explicitly approved that exact head. Never infer approval
+from a merge, a review or a passing check. Keep the original Gate 4
+acceptance evidence, including any required visual approval.
+
+1. Inspect `devloop status 17` and the merged PR. Confirm in-review,
+   passed Gates 2 and 3, no holds, the candidate head, target branch and
+   actual merge commit. Use the latest revision and generation. A closed
+   issue is eligible only for the last required outcome with no remaining
+   release channels.
+2. Publish the Gate 4 receipt with `devloop receipts 17 gate4.json`.
+   An administrator must supply the returned evidence, the approved head
+   in human_approval and the GitHub merge commit in commit. These identify
+   different revisions for a squash merge. Example with synthetic values:
+
+   ```json
+   {
+     "v": 1, "id": "late-approval-17", "revision": 8, "action": "approve",
+     "data": {
+       "post_merge": true, "generation": 1,
+       "human_approval": "1111111111111111111111111111111111111111",
+       "commit": "2222222222222222222222222222222222222222",
+       "evidence": {
+         "head": "1111111111111111111111111111111111111111",
+         "base": "3333333333333333333333333333333333333333",
+         "blob": "4444444444444444444444444444444444444444",
+         "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+         "result": "passed", "time": "2026-12-16T09:30:00Z",
+         "execution": "manual", "environment": "test", "harness": "acceptance"
+       }
+     }
+   }
+   ```
+
+3. Submit `devloop request 17 approval.json --wait`. The serialized App
+   writer rechecks the effective L3 level, administrator, dependency
+   state, PR, reviews, complete check results and required branch checks.
+   Existing skip rules apply. It records approve and merge separately.
+   No merge executor runs. Check both events and the recorded commit.
+   Multi-outcome and release tasks retain their normal next phase.
+4. If interrupted after approval, inspect App history and retry the
+   identical file. The second event uses a deterministic ID. Never
+   reopen the issue or run another merge as part of recovery.
+
+Run `python3 e2e/gates.py` and inspect post_merge in its JSON receipt.
+The offline replay covers open and closed issues, interruption, duplicate
+requests, rejected evidence, checks, permissions and candidate mismatches.
+It also checks that L0, L1 and L2 integrations still merge and that
+an ordinary L3 approval still waits for manual integration.
+
 ## Daily Alpha
 
 Call the action with operation daily-alpha only from the trusted release
