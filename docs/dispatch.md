@@ -34,7 +34,7 @@ Keep its profile stable. A change to SCOPE selects a different Durable Object.
    recovery procedure.
 2. Copy the Worker and Wrangler profile to a private directory. Follow the
    [repository hook setup](v1.md#repository-webhook-pilot) with a new service
-   name. In SCOPE omit Issue, use Label `devloop-dispatch`, and add Operator
+   name. In SCOPE omit Issue, use Label `devloop`, and add Operator
    with the authorized numeric GitHub user ID. Use a dedicated random webhook
    secret and consumer secret. Activate only after validating the ping.
 3. In the worker profile replace Installation and Issue with HookID and
@@ -79,13 +79,16 @@ single-slot index and retains existing sessions. Run one service per profile.
 Persist and acknowledge each delivery before scheduling. On startup, after
 relay recovery, and every two minutes using conditional `If-None-Match`
 requests (falling back to five minutes without an ETag), the dispatcher also
-reconciles open repository issues carrying `devloop-dispatch` that are absent
+reconciles open repository issues carrying `devloop` (excluding issues with
+`blocked:*` or active non-triage `status:*` labels) that are absent
 from local `intake`. Before queueing any reconciled issue, it verifies the
 pinned numeric repository ID and inspects the issue's full `/events` timeline
-to confirm that the latest `labeled`/`unlabeled` event for `devloop-dispatch`
+to confirm that the latest `labeled`/`unlabeled` event for `devloop`
 was `labeled` by the configured numeric `Operator`. Reconciled entries record
 `github-event-<id>` with `Acknowledged: false`, deduplicate against late
 webhook deliveries, and never require manual webhook redelivery or relabeling.
+Existing SQLite state pinned to the legacy `devloop-dispatch` label migrates
+automatically in place to `devloop` when all other profile fields match.
 The oldest offered
 issues start first. Only a revision-zero create offer qualifies. A historical
 issue awaiting repository policy stays pending and is checked again after

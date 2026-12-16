@@ -4,7 +4,7 @@ An event-driven orchestrator for development tasks on GitHub. Its first executor
 
 **Status — maintainer-triggered dispatch.** The [deployment guide](docs/dispatch.md)
 covers signed repository events, a durable Cloudflare inbox and a supervised
-local worker. The selected maintainer adds `devloop-dispatch` to each selected issue.
+local worker. The selected maintainer adds `devloop` to each selected issue.
 The worker admits up to four issues by default. Each eligible issue gets its own repository coordinator. Repository instructions and the App govern
 ownership, human decisions, coding workers and delivery. A bound session
 does not establish that an issue has shipped.
@@ -47,12 +47,11 @@ devloop create issue.json --dispatch --dry-run # Preview all labels offline
 devloop create issue.json --dispatch          # Create and request dispatch
 ```
 
-Only the configured operator should request dispatch. The CLI confirms
-`devloop`, `status:triage` and the issue type before adding `devloop-dispatch`
-in a separate request. The relay checks the sender of the resulting
-`labeled` event. A confirmed label does not prove a coordinator started.
-If the second request fails, inspect the reported issue and repair its
-labels there. Do not run creation again.
+Only the configured operator should request dispatch. The CLI applies and confirms
+`devloop`, `status:triage` and the issue type (`--dispatch` is kept as a
+compatibility flag). The relay and missed-dispatch reconciler check that the
+configured operator applied `devloop`. A confirmed label does not prove a
+coordinator started.
 
 Run `python3 e2e/cli.py` for isolated CLI acceptance. The optional
 `--reference PATH` takes a local UniClipboard Git repository containing

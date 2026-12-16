@@ -60,8 +60,9 @@ const createHelp = `Usage:
 3. Check for duplicates and confirm the target and authorization before posting.
    Without --repo, gh repo view selects the repository. Submission needs gh
    access and the devloop, status:triage and type labels.
-   Only the configured operator should use --dispatch. It adds devloop-dispatch
-   after creation to request intake. It does not confirm a session start.
+   Only the configured operator should trigger intake. The devloop label enrolls
+   the issue and requests dispatch when applied by the operator (--dispatch is
+   kept as a compatibility flag). It does not confirm a session start.
 4. Return the confirmed URL and labels. Stop for a creation-only request.
    For missing labels, repair the existing report. For an uncertain response,
    check GitHub before retrying. Creation never confirms a lease.`

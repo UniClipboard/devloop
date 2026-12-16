@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-const dispatchLabel = "devloop-dispatch"
+const dispatchLabel = "devloop"
 
 var repository = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$`)
 
@@ -65,7 +65,7 @@ func create(repo string, args []string) (any, error) {
 		return nil, err
 	}
 	if preview {
-		if dispatch {
+		if dispatch && !slices.Contains(draft.Labels, dispatchLabel) {
 			draft.Labels = append(draft.Labels, dispatchLabel)
 		}
 		return draft, nil

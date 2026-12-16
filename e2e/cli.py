@@ -40,14 +40,7 @@ if sys.argv[1] == "repo":
 assert sys.argv[1:4] == ["api", "--method", "POST"]
 mode = os.getenv("RESPONSE")
 if sys.argv[4].endswith("/labels"):
-    assert sys.argv[4:] == ["repos/sample/first/issues/7/labels", "-f", "labels[]=devloop-dispatch"]
-    if mode == "label-lost":
-        sys.exit(1)
-    labels = ["devloop", "status:triage", "bug"]
-    if mode != "label-missing":
-        labels.append("devloop-dispatch")
-    print(json.dumps([{"name":name} for name in labels]))
-    sys.exit()
+    raise AssertionError(f"unexpected extra label POST: {sys.argv[4:]}")
 assert sys.argv[5:] == ["--input", "-"]
 payload = json.load(sys.stdin)
 with open("posts", "a") as log:
@@ -146,7 +139,7 @@ print(json.dumps({"number":7,"html_url":f"https://github.com/{repo}/issues/7",
     assert preview["title"] == "Café" and "- [ ] Keep $HOME literal" in preview["body"]
     assert preview["labels"] == ["devloop", "status:triage", "bug"]
     planned = run("issue", "create", "--dispatch", draft, "--dry-run")
-    assert planned == dict(preview, labels=preview["labels"] + ["devloop-dispatch"])
+    assert planned == preview
     run(*submit, "--dispatch", "--dispatch", ok=False)
     run("create", "--template", "--dispatch", ok=False)
     assert not (work / "calls").exists()
@@ -163,19 +156,13 @@ print(json.dumps({"number":7,"html_url":f"https://github.com/{repo}/issues/7",
     assert len((work / "calls").read_text().splitlines()) == 5
     dispatch = [*submit, "--dispatch"]
     assert run(*dispatch)["labels"] == sorted(planned["labels"])
-    for mode in ("label-missing", "label-lost"):
-        error = run(*dispatch, ok=False, mode=mode)["error"]
-        assert "#7" in error and "do not recreate" in error
     for mode in ("missing", "lost"):
         run(*dispatch, ok=False, mode=mode)
     calls = (work / "calls").read_text().splitlines()[5:]
     endpoint = "repos/sample/first/issues"
-    assert [json.loads(line)[3] for line in calls] == [
-        endpoint,
-        endpoint + "/7/labels",
-    ] * 3 + [endpoint] * 2
+    assert [json.loads(line)[3] for line in calls] == [endpoint] * 3
     posts = (work / "posts").read_text().splitlines()
-    assert [json.loads(line) for line in posts] == [preview] * 9
+    assert [json.loads(line) for line in posts] == [preview] * 7
 
 reference = None
 if args.reference:
@@ -227,12 +214,11 @@ receipt = dict(
         "missing-labels",
         "lost-response",
         "dispatch-preview",
-        "dispatch-after-create",
-        "dispatch-unconfirmed",
+        "dispatch-compat",
         "skip-dispatch-on-create-error",
     ],
     posts=len(posts),
-    label_posts=3,
+    label_posts=0,
     retries=0,
     binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
     fixture_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),

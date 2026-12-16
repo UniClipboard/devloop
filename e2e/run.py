@@ -128,7 +128,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
                     number=item["number"],
                     repository_url=repo_url,
                     state=item.get("state", "open"),
-                    labels=[{"name": "devloop-dispatch"}],
+                    labels=[{"name": "devloop"}],
                 )
                 if item.get("pr"):
                     row["pull_request"] = {}
@@ -159,7 +159,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
                     []
                     if case == "removed"
                     else [
-                        {"name": "devloop-dispatch" if case == "dispatch" else "ready"}
+                        {"name": "devloop" if case == "dispatch" else "ready"}
                     ]
                 ),
             )
@@ -367,7 +367,7 @@ dispatch_scope = dict(
     Name="example-org/demo",
     Operator=123,
     HookID=303,
-    Label="devloop-dispatch",
+    Label="devloop",
 )
 
 
@@ -418,6 +418,13 @@ def check_dispatch():
             with sqlite3.connect("worker.db") as db:
                 db.execute(
                     "CREATE UNIQUE INDEX active ON intake((1)) WHERE phase IN ('pending','starting','bound')"
+                )
+                # Exercise one-way profile migration from legacy devloop-dispatch label.
+                saved = db.execute("SELECT identity FROM profile WHERE id=1").fetchone()[0]
+                assert '"Label":"devloop"' in saved
+                db.execute(
+                    "UPDATE profile SET identity=? WHERE id=1",
+                    (saved.replace('"Label":"devloop"', '"Label":"devloop-dispatch"'),),
                 )
             snapshots = []
 
@@ -507,7 +514,7 @@ def check_dispatch():
             phases.update({44: "closed", 45: "closed", 46: "closed", 41: "bound"})
             verify(phases)
             closed.clear()
-            # Reconcile missed devloop-dispatch issues even while relay returns 302.
+            # Reconcile missed devloop issues even while relay returns 302.
             global relay_status, missed_etag
             relay_status = 302
             missed_etag = '"dispatch-etag-1"'
@@ -528,7 +535,7 @@ def check_dispatch():
                             id=88048,
                             event="labeled",
                             created_at="2026-12-16T07:30:00Z",
-                            label=dict(name="devloop-dispatch"),
+                            label=dict(name="devloop"),
                             actor=dict(id=123, type="User"),
                         )
                     ],
@@ -537,7 +544,7 @@ def check_dispatch():
                             id=88049,
                             event="labeled",
                             created_at="2026-12-16T07:31:00Z",
-                            label=dict(name="devloop-dispatch"),
+                            label=dict(name="devloop"),
                             actor=dict(id=999, type="User"),
                         )
                     ],

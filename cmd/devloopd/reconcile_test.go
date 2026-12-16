@@ -65,17 +65,21 @@ func TestReconcileMissedOperatorVerificationAndETag(t *testing.T) {
 			w.Header().Set("ETag", `"etag-v1"`)
 			_ = json.NewEncoder(w).Encode([]map[string]any{
 				// Already in intake -> must skip /events
-				{"number": 40, "repository_url": repoURL, "state": "open", "labels": []map[string]string{{"name": "devloop-dispatch"}}},
-				// Valid operator-labeled issue (verified across 2 event pages)
-				{"number": 48, "repository_url": repoURL, "state": "open", "labels": []map[string]string{{"name": "devloop-dispatch"}}},
+				{"number": 40, "repository_url": repoURL, "state": "open", "labels": []map[string]string{{"name": "devloop"}}},
+				// Valid operator-labeled issue with status:triage (verified across 2 event pages)
+				{"number": 48, "repository_url": repoURL, "state": "open", "labels": []map[string]string{{"name": "devloop"}, {"name": "status:triage"}}},
 				// Labeled by operator, then unlabeled, then re-labeled by non-operator -> must reject
-				{"number": 49, "repository_url": repoURL, "state": "open", "labels": []map[string]string{{"name": "devloop-dispatch"}}},
+				{"number": 49, "repository_url": repoURL, "state": "open", "labels": []map[string]string{{"name": "devloop"}}},
 				// Pull request -> must ignore
-				{"number": 50, "repository_url": repoURL, "state": "open", "pull_request": map[string]any{}, "labels": []map[string]string{{"name": "devloop-dispatch"}}},
+				{"number": 50, "repository_url": repoURL, "state": "open", "pull_request": map[string]any{}, "labels": []map[string]string{{"name": "devloop"}}},
 				// Locked issue -> must ignore
-				{"number": 51, "repository_url": repoURL, "state": "open", "locked": true, "labels": []map[string]string{{"name": "devloop-dispatch"}}},
+				{"number": 51, "repository_url": repoURL, "state": "open", "locked": true, "labels": []map[string]string{{"name": "devloop"}}},
 				// Assigned issue -> must ignore
-				{"number": 52, "repository_url": repoURL, "state": "open", "assignees": []map[string]any{{"id": 1}}, "labels": []map[string]string{{"name": "devloop-dispatch"}}},
+				{"number": 52, "repository_url": repoURL, "state": "open", "assignees": []map[string]any{{"id": 1}}, "labels": []map[string]string{{"name": "devloop"}}},
+				// Active non-triage workflow status -> must ignore
+				{"number": 53, "repository_url": repoURL, "state": "open", "labels": []map[string]string{{"name": "devloop"}, {"name": "status:in-review"}}},
+				// Blocked issue -> must ignore
+				{"number": 54, "repository_url": repoURL, "state": "open", "labels": []map[string]string{{"name": "devloop"}, {"name": "blocked:external"}}},
 			})
 		case "/repos/example-org/demo/issues/40/events":
 			issue40Events.Add(1)
@@ -91,7 +95,7 @@ func TestReconcileMissedOperatorVerificationAndETag(t *testing.T) {
 						"id":         90048,
 						"event":      "labeled",
 						"created_at": "2026-12-16T07:30:00Z",
-						"label":      map[string]string{"name": "devloop-dispatch"},
+						"label":      map[string]string{"name": "devloop"},
 						"actor":      map[string]any{"id": 123, "type": "User"},
 					},
 				})
@@ -103,7 +107,7 @@ func TestReconcileMissedOperatorVerificationAndETag(t *testing.T) {
 					"id":         90047,
 					"event":      "labeled",
 					"created_at": "2026-12-16T07:00:00Z",
-					"label":      map[string]string{"name": "devloop-dispatch"},
+					"label":      map[string]string{"name": "devloop"},
 					"actor":      map[string]any{"id": 999, "type": "User"},
 				},
 			})
@@ -113,21 +117,21 @@ func TestReconcileMissedOperatorVerificationAndETag(t *testing.T) {
 					"id":         90049,
 					"event":      "labeled",
 					"created_at": "2026-12-16T07:00:00Z",
-					"label":      map[string]string{"name": "devloop-dispatch"},
+					"label":      map[string]string{"name": "devloop"},
 					"actor":      map[string]any{"id": 123, "type": "User"},
 				},
 				{
 					"id":         90050,
 					"event":      "unlabeled",
 					"created_at": "2026-12-16T07:10:00Z",
-					"label":      map[string]string{"name": "devloop-dispatch"},
+					"label":      map[string]string{"name": "devloop"},
 					"actor":      map[string]any{"id": 123, "type": "User"},
 				},
 				{
 					"id":         90051,
 					"event":      "labeled",
 					"created_at": "2026-12-16T07:20:00Z",
-					"label":      map[string]string{"name": "devloop-dispatch"},
+					"label":      map[string]string{"name": "devloop"},
 					"actor":      map[string]any{"id": 999, "type": "User"},
 				},
 			})
@@ -144,7 +148,7 @@ func TestReconcileMissedOperatorVerificationAndETag(t *testing.T) {
 			Name:       "example-org/demo",
 			Operator:   123,
 			HookID:     303,
-			Label:      "devloop-dispatch",
+			Label:      "devloop",
 		},
 		FixtureAPI: srv.URL,
 	}
@@ -216,7 +220,7 @@ func TestReconcileMissedRejectsArchivedRepoAndCrossOriginNextLink(t *testing.T) 
 			})
 		case "/repos/example-org/demo/issues":
 			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{"number": 60, "repository_url": repoURL, "state": "open", "labels": []map[string]string{{"name": "devloop-dispatch"}}},
+				{"number": 60, "repository_url": repoURL, "state": "open", "labels": []map[string]string{{"name": "devloop"}}},
 			})
 		case "/repos/example-org/demo/issues/60/events":
 			w.Header().Set("Link", `<https://evil.example.org/repos/example-org/demo/issues/60/events?page=2>; rel="next"`)
@@ -225,7 +229,7 @@ func TestReconcileMissedRejectsArchivedRepoAndCrossOriginNextLink(t *testing.T) 
 					"id":         90060,
 					"event":      "labeled",
 					"created_at": "2026-12-16T07:30:00Z",
-					"label":      map[string]string{"name": "devloop-dispatch"},
+					"label":      map[string]string{"name": "devloop"},
 					"actor":      map[string]any{"id": 123, "type": "User"},
 				},
 			})
@@ -242,7 +246,7 @@ func TestReconcileMissedRejectsArchivedRepoAndCrossOriginNextLink(t *testing.T) 
 			Name:       "example-org/demo",
 			Operator:   123,
 			HookID:     303,
-			Label:      "devloop-dispatch",
+			Label:      "devloop",
 		},
 		FixtureAPI: srv.URL,
 	}

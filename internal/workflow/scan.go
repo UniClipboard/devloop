@@ -17,7 +17,7 @@ func (c *client) scan() []object {
 				continue
 			}
 			names := labels(i)
-			if one("devloop", names...) && (i["comments"] == nil || num(i["comments"]) > 0) || one("devloop-dispatch", names...) || c.eligible(i) {
+			if one("devloop", names...) || c.eligible(i) {
 				c.order = append(c.order, num(i["number"]))
 			}
 		}
@@ -57,6 +57,14 @@ func (c *client) maintainer(i object) bool {
 	user := obj(permission["user"])
 	return user["id"] == actor["id"] && user["type"] == "User" && (one(str(permission["permission"]), "admin", "maintain") || permission["permission"] == "write" && permission["role_name"] == "maintain")
 }
+func (c *client) cutover() time.Time {
+	cutover := os.Getenv("DEVLOOP_CUTOVER")
+	if c.offline || strings.EqualFold(c.repo, "UniClipboard/UniClipboard") {
+		cutover = "2026-12-15T16:49:25Z"
+	}
+	require(cutover == "" || !stamp(cutover).IsZero(), "invalid cutover")
+	return stamp(cutover)
+}
 func (c *client) eligible(i object) bool {
 	names := labels(i)
 	created := stamp(i["created_at"])
@@ -72,13 +80,8 @@ func (c *client) eligible(i object) bool {
 	if user["type"] == "Bot" && !one("devloop", names...) {
 		return false
 	}
-	cutover := os.Getenv("DEVLOOP_CUTOVER")
-	if c.offline || strings.EqualFold(c.repo, "UniClipboard/UniClipboard") {
-		cutover = "2026-12-15T16:49:25Z"
-	}
-	require(cutover == "" || !stamp(cutover).IsZero(), "invalid cutover")
-	if created.Before(stamp(cutover)) {
-		return one("devloop-dispatch", names...) && c.maintainer(i)
+	if cut := c.cutover(); !cut.IsZero() && created.Before(cut) {
+		return one("devloop", names...) && c.maintainer(i)
 	}
 	return true
 }

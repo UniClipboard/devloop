@@ -1,11 +1,12 @@
 # Event and execution contracts
 
 **Dispatch.** The [production contract](dispatch.md) requires a pinned Operator
-and HookID. The relay supplies the matching Issue on each lease. When webhook
+and HookID. The relay supplies the matching Issue on each lease for the `devloop`
+label. When webhook
 deliveries are missed (for example during a relay outage or access block), the
-dispatcher reconciles open `devloop-dispatch` issues from GitHub after verifying
+dispatcher reconciles open `devloop` issues from GitHub after verifying
 the repository ID and confirming from the issue event timeline that the pinned
-Operator applied the latest `devloop-dispatch` label event; those entries use
+Operator applied the latest `devloop` label event; those entries use
 `github-event-<id>` with `Acknowledged: false` and deduplicate against late
 leases. The intake
 key is repository ID, issue number and intake. Coding generations and gates

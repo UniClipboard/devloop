@@ -83,6 +83,18 @@ func hasLabel(labels []struct{ Name string }, target string) bool {
 	return false
 }
 
+func hasBlockingOrActiveStatus(labels []struct{ Name string }) bool {
+	for _, l := range labels {
+		if strings.HasPrefix(l.Name, "blocked:") {
+			return true
+		}
+		if strings.HasPrefix(l.Name, "status:") && l.Name != "status:triage" {
+			return true
+		}
+	}
+	return false
+}
+
 // verifyOperatorLabel scans the full issue event timeline and confirms that
 // the latest labeled/unlabeled event for c.Label was applied by c.Operator.
 func verifyOperatorLabel(ctx context.Context, api, repo, token string, c Config, issueNum int) (eventID int64, received int64, ok bool, transient bool) {
@@ -200,7 +212,7 @@ func reconcileMissed(ctx context.Context, db *sql.DB, c Config, path string, eta
 			firstETag = respETag
 		}
 		for _, issue := range pageIssues {
-			if issue.Number <= 0 || seen[issue.Number] || issue.RepositoryURL != repo || issue.State != "open" || issue.PR != nil || issue.Locked || len(issue.Assignees) > 0 || !hasLabel(issue.Labels, c.Label) {
+			if issue.Number <= 0 || seen[issue.Number] || issue.RepositoryURL != repo || issue.State != "open" || issue.PR != nil || issue.Locked || len(issue.Assignees) > 0 || !hasLabel(issue.Labels, c.Label) || hasBlockingOrActiveStatus(issue.Labels) {
 				continue
 			}
 			seen[issue.Number] = true
