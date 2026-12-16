@@ -1,0 +1,48 @@
+{
+  "name": "@uniclipboard/devloop",
+  "version": "0.0.0-dev",
+  "description": "Event-driven GitHub development orchestrator CLI (devloop) and local daemon (devloopd)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/UniClipboard/devloop.git",
+    "directory": "npm/devloop"
+  },
+  "homepage": "https://github.com/UniClipboard/devloop#readme",
+  "bugs": {
+    "url": "https://github.com/UniClipboard/devloop/issues"
+  },
+  "keywords": [
+    "devloop",
+    "devloopd",
+    "github",
+    "orchestrator",
+    "cli",
+    "daemon",
+    "lody"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "devloop": "bin/devloop.js",
+    "devloopd": "bin/devloopd.js"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "README.md",
+    "LICENSE"
+  ],
+  "optionalDependencies": {
+    "@uniclipboard/devloop-darwin-arm64": "0.0.0-dev",
+    "@uniclipboard/devloop-darwin-x64": "0.0.0-dev",
+    "@uniclipboard/devloop-linux-arm64": "0.0.0-dev",
+    "@uniclipboard/devloop-linux-x64": "0.0.0-dev",
+    "@uniclipboard/devloop-win32-arm64": "0.0.0-dev",
+    "@uniclipboard/devloop-win32-x64": "0.0.0-dev"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
