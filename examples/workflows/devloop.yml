@@ -1,0 +1,49 @@
+name: DevLoop transition
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        required: true
+        type: string
+      request:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  transition:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    concurrency:
+      group: devloop-${{ inputs.issue }}
+      queue: max
+    runs-on: ubuntu-latest
+    env:
+      ISSUE: ${{ inputs.issue }}
+      REQUEST: ${{ inputs.request }}
+      DEVLOOP_CUTOVER: ${{ vars.DEVLOOP_CUTOVER }}
+      DEVLOOP_BOT_LOGIN: ${{ vars.DEVLOOP_BOT_LOGIN }}
+      DEVLOOP_BOT_ID: ${{ vars.DEVLOOP_BOT_ID }}
+      DEVLOOP_APP_ID: ${{ vars.DEVLOOP_APP_ID }}
+    steps:
+      - id: writer
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.DEVLOOP_CLIENT_ID }}
+          private-key: ${{ secrets.DEVLOOP_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-contents: read
+          permission-actions: read
+          permission-pull-requests: read
+          permission-checks: read
+          permission-statuses: read
+      - id: transition
+        uses: UniClipboard/devloop@REPLACE_WITH_REVIEWED_COMMIT
+        with:
+          operation: transition
+          token: ${{ steps.writer.outputs.token }}
+      - if: steps.transition.outputs.integrate == 'true'
+        uses: UniClipboard/devloop@REPLACE_WITH_REVIEWED_COMMIT
+        with:
+          operation: integrate
+          token: ${{ steps.writer.outputs.token }}
+          merge-token: ${{ secrets.REPO_BOT_TOKEN }}

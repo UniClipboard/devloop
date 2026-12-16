@@ -14,6 +14,9 @@ import (
 
 const overview = `Usage: devloop [--repo OWNER/NAME] COMMAND
 
+  l1        Start or finish a small single-worker change
+  action    Run a trusted workflow step
+  check-escalation  Classify changed files and detect required review
   request   Submit a revision-bound App transition
   receipts  Publish a batch of evidence to an issue branch
   metrics   Inspect attempts and observed usage
@@ -60,11 +63,18 @@ func main() {
 	result, err := run(os.Args[1:])
 	if err != nil {
 		json.NewEncoder(os.Stdout).Encode(map[string]string{"error": err.Error()})
+		if len(os.Args) > 1 && (os.Args[1] == "check-escalation" || os.Args[1] == "check-automerge") {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 	if help, ok := result.(string); ok {
 		fmt.Println(help)
 		return
+	}
+	if r, ok := result.(map[string]any); ok && r["escalate"] == true {
+		json.NewEncoder(os.Stdout).Encode(result)
+		os.Exit(3)
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 		os.Exit(1)
@@ -93,15 +103,33 @@ func run(args []string) (any, error) {
 	cmd, args := args[0], args[1:]
 	help := slices.Contains(args, "--help")
 	switch cmd {
+	case "l1":
+		if help || len(args) == 0 {
+			if len(args) > 0 && args[0] == "start" {
+				return "Usage: devloop l1 start NUMBER --plan TEXT --paths FILE...\nUse a clean default-branch revision. Describe reproduction, invariant and acceptance in at most 500 characters. Reuse identical arguments after interruption. Confirm ownership before delegation.", nil
+			}
+			if len(args) > 0 && args[0] == "finish" {
+				return "Usage: devloop l1 finish NUMBER --pr PR --test COMMAND ARG...\nUse a trusted noninteractive test and a clean checkout. Check the budget first. This publishes evidence and requests approval, which can merge automatically. Stop before this step to defer delivery.", nil
+			}
+			return "Usage: devloop l1 start|finish --help\nOnly for eligible single-outcome local changes. Escalate cross-module work, public contracts and independent approvals.", nil
+		}
+		return workflow.Run(repo, fixture, cmd, args)
+	case "action", "check-escalation":
+		if help {
+			if cmd == "action" {
+				return "Usage: devloop action transition|integrate|review|daily-alpha\nTrusted default-branch workflows only. Supply the authenticated actor, issue and request via Actions environment.", nil
+			}
+			return "Usage: devloop check-escalation [--base REF] [--level L0|L1|L2|L3] [--files PATH...]\nExit 3 requires standard review. Check both sides of a rename.", nil
+		}
+		if fixture != "" || repo != "" {
+			return nil, errors.New("unexpected global options")
+		}
+		return workflow.Run("", "", cmd, args)
 	case "metrics", "budget", "request", "receipts":
 		if help {
 			switch cmd {
 			case "request":
-				return `Usage: devloop request NUMBER FILE [--wait]
-Submit JSON {"v":1,"id":"example-1","revision":0,"action":"create","data":{"required":["fix"],"channels":[],"level":"L1"}}.
-Use next and status first for enrolled work. Confirm the exact revision and ID.
-Use --wait to follow the returned run and verify events and projection.
-Pending is not ownership. Check history before retrying with identical data.`, nil
+				return requestDetails(args)
 			case "receipts":
 				return "Usage: devloop receipts NUMBER FILE...\nPublish public-safe JSON in one push to evidence/NUMBER. Include issue, gate, head, base, result, environment, execution, harness and UTC time. Use returned observations in input order.", nil
 			default:

@@ -1,0 +1,224 @@
+package workflow
+
+import (
+	"fmt"
+	"maps"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func nested(o object, keys ...string) object {
+	for _, k := range keys {
+		o = obj(o[k])
+	}
+	return o
+}
+func branch() string {
+	if b := os.Getenv("DEFAULT_BRANCH"); b != "" {
+		return b
+	}
+	return "main"
+}
+func (c *client) pr(pr int, fields string) object {
+	return obj(decode([]byte(gh(nil, "pr", "view", strconv.Itoa(pr), "--repo", c.repo, "--json", fields))))
+}
+func (c *client) graphql(query string, n int, paginate bool) []object {
+	owner, name, _ := strings.Cut(c.repo, "/")
+	args := []string{"api", "graphql"}
+	if paginate {
+		args = append(args, "--paginate", "--slurp")
+	}
+	args = append(args, "-f", "query="+query, "-f", "owner="+owner, "-f", "name="+name, "-F", fmt.Sprintf("number=%d", n))
+	v := decode([]byte(gh(nil, args...)))
+	if !paginate {
+		v = []any{v}
+	}
+	result := []object{}
+	for _, page := range rows(v) {
+		require(page["errors"] == nil && nested(page, "data", "repository") != nil, "incomplete GraphQL response")
+		result = append(result, nested(page, "data", "repository"))
+	}
+	require(len(result) > 0, "missing GraphQL response")
+	return result
+}
+
+const checkQuery = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
+repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid commits(last:1){nodes{commit{oid statusCheckRollup{
+contexts(first:100,after:$endCursor){totalCount pageInfo{endCursor hasNextPage} nodes{
+... on CheckRun{status conclusion name isRequired(pullRequestNumber:$number) checkSuite{app{slug}}}
+... on StatusContext{context state isRequired(pullRequestNumber:$number) creator{... on Bot{databaseId}}}
+}}}}}}}}}`
+
+func (c *client) checks(candidate object) []object {
+	result := []object{}
+	total := -1
+	data := c.graphql(checkQuery, num(candidate["pr"]), true)
+	for index, r := range data {
+		p := obj(r["pullRequest"])
+		nodes := rows(obj(p["commits"])["nodes"])
+		require(len(nodes) == 1, "missing candidate commit")
+		commit := obj(nodes[0]["commit"])
+		require(p["headRefOid"] == candidate["head"] && commit["oid"] == candidate["head"], "changed PR head")
+		ctx := nested(commit, "statusCheckRollup", "contexts")
+		if index == 0 {
+			total = num(ctx["totalCount"])
+		}
+		require(total > 0 && total == num(ctx["totalCount"]) && obj(ctx["pageInfo"])["hasNextPage"] == (index < len(data)-1), "incomplete checks")
+		result = append(result, rows(ctx["nodes"])...)
+	}
+	require(len(result) == total, "incomplete checks")
+	return result
+}
+func passed(row object) bool {
+	return row["state"] == "SUCCESS" || row["status"] == "COMPLETED" && row["conclusion"] == "SUCCESS"
+}
+func advisory(row object) bool {
+	if row["isRequired"] != false {
+		return false
+	}
+	if row["context"] != nil {
+		return row["context"] == "CodeRabbit" && num(obj(row["creator"])["databaseId"]) == 136622811 && one(str(row["state"]), "PENDING", "ERROR", "FAILURE")
+	}
+	if row["name"] != "CodeRabbit" || nested(row, "checkSuite", "app")["slug"] != "coderabbitai" {
+		return false
+	}
+	if row["status"] == "COMPLETED" {
+		return one(str(row["conclusion"]), "ACTION_REQUIRED", "CANCELLED", "FAILURE", "NEUTRAL", "SKIPPED", "STALE", "STARTUP_FAILURE", "TIMED_OUT")
+	}
+	return one(str(row["status"]), "IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED", "WAITING") && str(row["conclusion"]) == ""
+}
+func conditional(checks []object) object {
+	skips := object{}
+	for _, r := range checks {
+		if r["isRequired"] == false && r["conclusion"] == "SKIPPED" && nested(r, "checkSuite", "app")["slug"] == "github-actions" && text(r["name"]) {
+			skips[str(r["name"])] = object{"policy": "Conditional GitHub Actions jobs", "reason": "Job condition excluded this change or event"}
+		}
+	}
+	return skips
+}
+func (c *client) required(checks []object) {
+	base := "repos/" + c.repo
+	name := url.PathEscape(branch())
+	protection := nested(api(base+"/branches/"+name), "protection", "required_status_checks")
+	require(protection != nil, "missing protection")
+	required := list(protection["contexts"])
+	rules := array(decode([]byte(gh(nil, "api", "--paginate", "--slurp", base+"/rules/branches/"+name))))
+	require(len(rules) > 0, "missing rules")
+	for _, page := range rules {
+		for _, rule := range rows(page) {
+			require(rule["type"] != "workflows", "workflow readiness unconfirmed")
+			if rule["type"] == "required_status_checks" {
+				for _, r := range rows(obj(rule["parameters"])["required_status_checks"]) {
+					required = append(required, str(r["context"]))
+				}
+			}
+		}
+	}
+	for _, k := range required {
+		found := false
+		for _, r := range checks {
+			if r["isRequired"] == true && passed(r) && (r["name"] == k || r["context"] == k) {
+				found = true
+			}
+		}
+		require(found, "required checks missing")
+	}
+}
+func (c *client) decision(s object, verifier string) string {
+	k := obj(s["candidate"])
+	path := fmt.Sprintf("repos/%s/pulls/%d", c.repo, num(k["pr"]))
+	pr := api(path)
+	head := obj(pr["head"])
+	require(head["sha"] == k["head"] && obj(pr["base"])["ref"] == branch() && strings.EqualFold(str(obj(head["repo"])["full_name"]), c.repo), "foreign or changed PR")
+	files := pages(path + "/files?per_page=100")
+	require(len(files) > 0 && len(files) <= 3000 && len(files) == num(pr["changed_files"]), "incomplete PR files")
+	paths := []string{}
+	for _, row := range files {
+		require(text(row["filename"]) && !one(str(row["filename"]), paths...), "duplicate or missing PR file")
+		paths = append(paths, str(row["filename"]))
+	}
+	for _, row := range files {
+		if row["status"] == "renamed" {
+			require(text(row["previous_filename"]), "missing original path")
+			paths = append(paths, str(row["previous_filename"]))
+		}
+	}
+	floor := str(s["level"])
+	if s["independent"] == true || len(list(s["required"])) > 1 || len(list(s["channels"])) > 0 {
+		floor = max(floor, "L2")
+	}
+	if strings.HasPrefix(str(head["ref"]), "release/") {
+		floor = "L3"
+	}
+	l := level(sorted(paths), floor)
+	if l == "L2" {
+		for _, login := range []any{obj(pr["user"])["login"], s["owner"], k["author"]} {
+			require(text(verifier) && text(login) && !strings.EqualFold(verifier, str(login)), "independent Gate 3 required")
+		}
+	}
+	return l
+}
+func (c *client) validatePR(n int, k object, a string, d object) object {
+	fields := "baseRefName,headRefOid,baseRefOid,reviewDecision,statusCheckRollup,state,mergeCommit,isDraft,closingIssuesReferences"
+	if a == "approve" {
+		fields += ",mergeStateStatus"
+	}
+	p := c.pr(num(k["pr"]), fields)
+	if a == "requeue" {
+		require(p["state"] == "CLOSED" && !c.related(object{"number": n}, 0, time.Time{}), "PR open or replaced")
+		r := c.graphql(`query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){closedByPullRequestsReferences(first:1,includeClosedPrs:false){totalCount}}}}`, n, false)
+		require(nested(r[0], "issue", "closedByPullRequestsReferences")["totalCount"] == float64(0), "active or unknown replacement")
+		return p
+	}
+	require(p["headRefOid"] == k["head"] && p["baseRefName"] == branch(), "wrong PR source")
+	if a != "merge" {
+		require(p["state"] == "OPEN" && p["baseRefOid"] == k["base"], "changed base or closed PR")
+	}
+	if !one(a, "approve", "merge") {
+		return p
+	}
+	require(p["isDraft"] == false && (p["reviewDecision"] == nil || one(str(p["reviewDecision"]), "", "APPROVED")), "review unresolved")
+	unstable := a == "approve" && p["mergeStateStatus"] == "UNSTABLE"
+	skips := object{}
+	maps.Copy(skips, obj(k["skips"]))
+	if a == "approve" {
+		require(unstable || one(str(p["mergeStateStatus"]), "CLEAN", "HAS_HOOKS"), "merge readiness unconfirmed")
+	} else {
+		require(p["state"] == "MERGED" && obj(p["mergeCommit"])["oid"] == d["commit"], "unconfirmed merge")
+		for name, v := range obj(d["skips"]) {
+			require(text(name) && skips[name] == nil && text(obj(v)["reason"]) && text(obj(v)["policy"]), "invalid skip policy")
+			skips[name] = v
+		}
+	}
+	checks := rows(p["statusCheckRollup"])
+	details := unstable || len(skips) > 0 || len(checks) >= 100
+	for _, v := range checks {
+		if !passed(v) && (v["name"] == "CodeRabbit" || v["context"] == "CodeRabbit") {
+			details = true
+		}
+	}
+	if details {
+		checks = c.checks(k)
+	}
+	success, optional := false, false
+	for _, v := range checks {
+		if passed(v) {
+			success = true
+			continue
+		}
+		if advisory(v) {
+			optional = true
+			continue
+		}
+		require(v["isRequired"] == false && v["status"] == "COMPLETED" && one(str(v["conclusion"]), "SKIPPED", "NEUTRAL") && skips[str(v["name"])] != nil, "checks unresolved")
+	}
+	require(success, "no passed checks")
+	if unstable {
+		require(optional, "merge readiness unconfirmed")
+		c.required(checks)
+	}
+	return p
+}

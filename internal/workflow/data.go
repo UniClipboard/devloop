@@ -61,7 +61,7 @@ func num(v any) int {
 }
 func number(s string) int {
 	n, err := strconv.Atoi(s)
-	require(err == nil && n > 0, "invalid issue number")
+	require(err == nil && n > 0 && strconv.Itoa(n) == s, "invalid issue number")
 	return n
 }
 func array(v any) []any { a, ok := v.([]any); require(ok, "invalid or unavailable input"); return a }
@@ -138,6 +138,12 @@ type client struct {
 func (c *client) path(n int) string { return fmt.Sprintf("repos/%s/issues/%d", c.repo, n) }
 func Run(repo, fixture, cmd string, args []string) (any, error) {
 	return attempt(func() any {
+		if cmd == "action" {
+			return action(args)
+		}
+		if cmd == "check-escalation" {
+			return escalation(args)
+		}
 		c := &client{repo: repo, offline: fixture != "", issues: map[int]object{}}
 		if c.offline {
 			for _, i := range rows(decode(must(os.ReadFile(fixture)))) {
@@ -149,6 +155,9 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 		} else if repo == "" {
 			c.repo = gh(nil, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
 			require(validRepo(c.repo), "invalid repository")
+		}
+		if cmd == "l1" {
+			return c.lane(args)
 		}
 		if cmd == "scan" {
 			require(len(args) == 0, "scan takes no arguments")

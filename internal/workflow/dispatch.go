@@ -3,7 +3,7 @@ package workflow
 import (
 	"context"
 	"os/exec"
-	"reflect"
+
 	"regexp"
 	"strconv"
 	"time"
@@ -12,8 +12,10 @@ import (
 func (c *client) dispatch(n int, p object, wait bool) object {
 	require(!c.offline, "offline inputs are read only")
 	require(text(p["action"]), "missing action")
-	if acquire(str(p["action"])) {
-		require(len(missingCaps(list(obj(p["data"])["capabilities"]))) == 0, "local capability unavailable")
+	for _, p := range requests(p) {
+		if acquire(str(p["action"])) {
+			require(len(missingCaps(list(obj(p["data"])["capabilities"]))) == 0, "local capability unavailable")
+		}
 	}
 	branch := str(api("repos/" + c.repo)["default_branch"])
 	require(branch != "", "missing default branch")
@@ -36,17 +38,13 @@ func (c *client) dispatch(n int, p object, wait bool) object {
 	c.pulls = nil
 	i := c.read(n)
 	events := c.events(i)
-	requests := []object{p}
-	if p["action"] == "batch" {
-		requests = rows(p["requests"])
-	}
-	for _, item := range requests {
+	for _, item := range requests(p) {
 		if item["action"] == "reconcile" {
 			continue
 		}
 		found := false
 		for _, e := range events {
-			if e["id"] == item["id"] && e["action"] == item["action"] && num(e["revision"]) == num(item["revision"]) && reflect.DeepEqual(encode(e["data"]), encode(item["data"])) {
+			if e["id"] == item["id"] && e["action"] == item["action"] && equal(e["revision"], item["revision"]) && equal(e["data"], item["data"]) {
 				found = true
 				break
 			}

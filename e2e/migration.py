@@ -154,6 +154,63 @@ print(json.dumps([fixture(events[:n]) for events in (data["merge"], data["releas
                     )
                 )
                 scenario(name)
+        if args.stage >= 5:
+            from delivery import exercise
+
+            assert "Gate 3" in check(binary, "request", "verify", "--help")
+            assert "merge automatically" in check(binary, "l1", "finish", "--help")
+            exercise(binary)
+            receipt["scenarios"].extend(["l1", "daily-alpha", "late-review"])
+            scenario("handoff")
+            env.update(
+                DEVLOOP_APP_ID="6231015",
+                DEVLOOP_BOT_ID="369410763",
+                DEVLOOP_BOT_LOGIN="uniclipboard-devloop[bot]",
+                DEFAULT_BRANCH="main",
+            )
+            # Only batches() invokes the writer as a subprocess. The remaining
+            # authority scenarios patch Python internals and do not test Go.
+            authority = scripts / "authority_e2e.py"
+            authority.write_text(
+                authority.read_text()
+                .replace(
+                    'sys.executable, "-B", root / "authority.py"',
+                    f'{str(binary)!r}, "action", "transition"',
+                )
+                .replace(
+                    'GITHUB_REPOSITORY="test/repo",',
+                    'GITHUB_REPOSITORY="test/repo", DEVLOOP_BOT_LOGIN="uniclipboard-devloop[bot]", DEVLOOP_BOT_ID="369410763", DEVLOOP_APP_ID="6231015", DEVLOOP_CUTOVER="2026-12-15T16:49:25Z",',
+                )
+            )
+            check(
+                "python3",
+                "-B",
+                "-c",
+                "import sys,tempfile;sys.path.insert(0,'tools/issuebus');import authority_e2e as a; t=tempfile.TemporaryDirectory(); a.batches(a.Path(t.name))",
+            )
+            receipt["scenarios"].append("go-authority-batches")
+            for name in ("escalation", "workflow", "integration"):
+                script = scripts / (name + "_e2e.py")
+                source = script.read_text()
+                for old, sub in [
+                    ('sys.executable, "-B", CLI', repr(str(binary))),
+                    (
+                        'sys.executable, "-B", root / "tools/issuebus/authority.py"',
+                        f'{str(binary)!r}, "action","transition"',
+                    ),
+                    (
+                        'sys.executable, "-B", here / "authority.py"',
+                        f'{str(binary)!r}, "action","transition"',
+                    ),
+                    (
+                        'sys.executable, "-B", here / "integration.py"',
+                        f'{str(binary)!r}, "action","integrate"',
+                    ),
+                ]:
+                    source = source.replace(old, sub)
+                script.write_text(source)
+                check("python3", "-B", script)
+                receipt["scenarios"].append("go-" + name)
         receipt["passed"] = True
 finally:
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")

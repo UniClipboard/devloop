@@ -28,25 +28,25 @@ App as the only transition writer during migration.
 Global options are `--repo OWNER/NAME` (otherwise gh repository discovery)
 and `--fixture FILE` (offline issue array, read-only). N means issue number.
 All upstream tests below live in tools/issuebus and end in _e2e.py.
-Local means synthetic CLI acceptance only. Pending rows still need Go support.
+Local means synthetic CLI acceptance only. See the end of this ledger for the limits of local evidence.
 
 | Original command | Behavior to preserve | Upstream scenarios | Go |
 |---|---|---|---|
 | doctor | Platform and presence of gh, git, go, bun. Replace Python runtime field with Go version. No device or identity assertion. | devloop | Local, runtime field changed |
 | create --template / create FILE [--dry-run] | Draft, validated Markdown, single labeled POST. No enrollment. Also exposed as issue create. | create | Local |
-| scan | One open issue listing, lazy histories, shared open PR snapshot, stable priority, stderr per bad issue | intake, devloop, recovery | Pending |
-| status N | Replay confirmed events, show holds, dependencies, capabilities, missing channels, actions and drift | devloop, authority | Pending |
-| summary N | Compact state, lease, candidate, holds and diagnostics for handoff | handoff, devloop | Pending |
-| next N | Return actions only. Revalidate at write time. | devloop | Pending |
-| reconcile N | Read label additions, removals and closure drift. Repair requires a separate request. | authority | Pending |
-| recover N | One revision-bound automatic unblock for a proven condition | recovery | Pending |
-| request N FILE [--wait] | Dispatch to default branch, watch only returned run ID, confirm exact events and projection, include metrics | workflow, authority | Pending |
-| receipts N FILE... | Ordered observations, one commit/push to evidence/N, reuse identical blobs | receipts | Pending |
-| l1 start N --plan TEXT --paths FILE... | Validate fresh base, short plan and path scope. Resume identical partial batch. | workflow, escalation | Pending |
-| l1 finish N --pr PR [--test ARGV...] | Trusted local command, exact candidate CI, three receipts, sequential gates, resume by phase | workflow, integration | Pending |
-| metrics N [--usage-log FILE]... | Per-attempt timing and cumulative token deltas. Missing samples remain null. | metrics | Pending |
-| budget N [--usage-log FILE]... | Creation to closure or now. Advisory at 30 calls, 1M tokens or 50k uncached input. Keep logs local. | metrics | Pending |
-| shared.py check-escalation [--base REF] [--level LEVEL] [--files ...] | Include untracked paths and both rename paths. Return 3 for L2/L3. | escalation | Pending |
+| scan | One open issue listing, lazy histories, shared open PR snapshot, stable priority, stderr per bad issue | intake, devloop, recovery | Local |
+| status N | Replay confirmed events, show holds, dependencies, capabilities, missing channels, actions and drift | devloop, authority | Local |
+| summary N | Compact state, lease, candidate, holds and diagnostics for handoff | handoff, devloop | Local |
+| next N | Return actions only. Revalidate at write time. | devloop | Local |
+| reconcile N | Read label additions, removals and closure drift. Repair requires a separate request. | authority | Local |
+| recover N | One revision-bound automatic unblock for a proven condition | recovery | Local |
+| request N FILE [--wait] | Dispatch to default branch, watch only returned run ID, confirm exact events and projection, include metrics | workflow, authority | Local |
+| receipts N FILE... | Ordered observations, one commit/push to evidence/N, reuse identical blobs | receipts | Local |
+| l1 start N --plan TEXT --paths FILE... | Validate fresh base, short plan and path scope. Resume identical partial batch. | workflow, escalation | Local |
+| l1 finish N --pr PR [--test ARGV...] | Trusted local command, exact candidate CI, three receipts, sequential gates, resume by phase | workflow, integration | Local |
+| metrics N [--usage-log FILE]... | Per-attempt timing and cumulative token deltas. Missing samples remain null. | metrics | Local |
+| budget N [--usage-log FILE]... | Creation to closure or now. Advisory at 30 calls, 1M tokens or 50k uncached input. Keep logs local. | metrics | Local |
+| shared.py check-escalation [--base REF] [--level LEVEL] [--files ...] | Include untracked paths and both rename paths. Return 3 for L2/L3. | escalation | Local |
 
 ## Scan and recovery
 
@@ -65,7 +65,7 @@ capabilities for an environment block, or a later successful managed proof
 for environment, device or external blocks. Preserve all other blockers,
 including decision, visual and overlapping manual holds.
 
-## Writer and lifecycle (pending)
+## Writer and lifecycle (local)
 
 devloop.yml serializes workflow_dispatch by issue on the default branch.
 authority.py validates actor, App identity, history, request version, ID,
@@ -88,7 +88,7 @@ consecutive requests in the two sequences shown below.
 | merge | Record actual commit. Return to ready for remaining outcomes. Close after final merge only without release channels. |
 | publish, release | Admin records channel evidence then verifies exact versions for closure. No implicit publication. |
 
-## Integration surfaces (pending)
+## Integration surfaces (local)
 
 Use delivery_e2e.py, integration_e2e.py and workflow_e2e.py for PR and
 writer acceptance. Exercise the independent review collector separately.
@@ -136,3 +136,12 @@ metrics. Run with `--stage 4`. The harness redirects upstream Python calls
 for receipts and metrics to CLI invocations. Workflow uses a fake gh and
 the pinned writer. Check both hook rejection and concurrent push recovery.
 A receipt is public once pushed. Approval remains a separate App transition.
+
+Stage 5 adds L1, scope classification, serialized transitions, review
+follow-ups, daily Alpha and integration. Run with `--stage 5`. The Go
+workflow and integration scenarios replace only the executable under test
+and supply synthetic App identity. The authority batch scenario uses the
+same CLI boundary. Python-only monkeypatch tests are not evidence for Go.
+The local delivery rehearsal runs real Git hooks and pushes only to a
+temporary bare repository. All GitHub operations use a recording stand-in.
+See [repository Actions](actions.md) before hosted acceptance.

@@ -1,0 +1,40 @@
+name: DevLoop review follow-ups
+on:
+  status:
+  workflow_dispatch:
+    inputs:
+      pr:
+        required: true
+        type: string
+  schedule:
+    - cron: '27 */6 * * *'
+permissions:
+  contents: read
+jobs:
+  review:
+    if: >-
+      (github.event_name == 'status' && github.event.context == 'CodeRabbit' &&
+       github.event.sender.id == 136622811 && github.event.state != 'pending') ||
+      (github.event_name != 'status' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    concurrency:
+      group: devloop-review-followups
+      queue: max
+    steps:
+      - id: writer
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.DEVLOOP_CLIENT_ID }}
+          private-key: ${{ secrets.DEVLOOP_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-pull-requests: read
+      - uses: UniClipboard/devloop@REPLACE_WITH_REVIEWED_COMMIT
+        env:
+          DEVLOOP_BOT_LOGIN: ${{ vars.DEVLOOP_BOT_LOGIN }}
+          DEVLOOP_BOT_ID: ${{ vars.DEVLOOP_BOT_ID }}
+          DEVLOOP_APP_ID: ${{ vars.DEVLOOP_APP_ID }}
+          REVIEW_SHA: ${{ github.event.sha }}
+          PR: ${{ inputs.pr }}
+        with:
+          operation: review
+          token: ${{ steps.writer.outputs.token }}

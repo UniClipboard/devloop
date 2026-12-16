@@ -69,10 +69,15 @@ func (c *client) eligible(i object) bool {
 		}
 	}
 	user := obj(i["user"])
-	if user["type"] == "Bot" && !one("devloop", names...) || num(user["id"]) == c.identity().bot {
+	if user["type"] == "Bot" && !one("devloop", names...) {
 		return false
 	}
-	if (c.offline || strings.EqualFold(c.repo, "UniClipboard/UniClipboard")) && created.Before(stamp("2026-12-15T16:49:25Z")) {
+	cutover := os.Getenv("DEVLOOP_CUTOVER")
+	if c.offline || strings.EqualFold(c.repo, "UniClipboard/UniClipboard") {
+		cutover = "2026-12-15T16:49:25Z"
+	}
+	require(cutover == "" || !stamp(cutover).IsZero(), "invalid cutover")
+	if created.Before(stamp(cutover)) {
 		return one("devloop-dispatch", names...) && c.maintainer(i)
 	}
 	return true
@@ -83,7 +88,7 @@ func (c *client) offer(i object) object {
 	}
 	if len(c.events(i)) == 0 {
 		require(!stamp(i["created_at"]).IsZero(), "invalid creation time")
-		if !c.eligible(i) || c.related(i, 0, time.Time{}) {
+		if num(obj(i["user"])["id"]) == c.identity().bot || !c.eligible(i) || c.related(i, 0, time.Time{}) {
 			return nil
 		}
 		return object{"number": i["number"], "revision": 0, "actions": []string{"create"}}

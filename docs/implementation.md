@@ -21,9 +21,13 @@ the original template, preview and success shapes. Init reports changed,
 path and next. Doctor reports the Go runtime instead of Python. Neither
 the daemon nor the original repository uses this binary for intake yet.
 
-Next, replay synthetic confirmed histories through status, summary, next
-and reconcile before exposing scan. Compare offers and diagnostics with
-the pinned Python client offline. Keep partial results out of dispatch.
+Run `python3 e2e/migration.py PATH --stage 5` to exercise the full CLI,
+including the Go writer against a stand-in GitHub transport. PATH is the
+reference Git repository. The harness compares 37 outputs and exercises
+batches, interrupted projection, evidence races and PR integration.
+The initial Alpha rehearsal reused a merged fixture. Independent PR state
+now separates the Alpha case from the L1 retry. See [Actions](actions.md)
+for installation and remaining hosted checks.
 
 ## Smoke baseline
 

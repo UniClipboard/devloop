@@ -1,0 +1,35 @@
+name: DevLoop repository workflow
+description: Build the pinned Go CLI and execute one trusted repository operation
+inputs:
+  operation:
+    description: transition, integrate, review or daily-alpha
+    required: true
+  token:
+    description: Repository-scoped GitHub token
+    required: true
+  merge-token:
+    description: Separate integration identity for a confirmed approval
+    required: false
+outputs:
+  integrate:
+    description: A confirmed approval is ready for integration checks
+    value: ${{ steps.execute.outputs.integrate }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+    - shell: bash
+      env:
+        GOWORK: "off"
+      run: go -C "$GITHUB_ACTION_PATH" build -trimpath -o "$RUNNER_TEMP/devloop" ./cmd/devloop
+    - id: execute
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO_BOT_TOKEN: ${{ inputs.merge-token }}
+        OPERATION: ${{ inputs.operation }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: '"$RUNNER_TEMP/devloop" action "$OPERATION"'
