@@ -1,19 +1,24 @@
 # Architecture
 
-The [V1 pilot](v1.md) uses a Go relay with SQLite and a single smoke slot.
-The production claim sequence and hosted alternatives below remain proposals.
+GitHub is the workflow bus and collaboration source of truth. DevLoop runs
+completely without Cloudflare: the local Go daemon can poll GitHub directly
+using conditional `ETag` requests, or optionally pair with a webhook gateway
+(the built-in Go relay with SQLite or an optional Cloudflare Worker) for
+immediate delivery. The [V1 pilot](v1.md) uses a Go relay with SQLite and a
+single smoke slot; [dispatch mode](dispatch.md) supports both direct GitHub-bus
+polling and optional webhook relays.
 
-**Proposed design.** The first release should answer one operational question
-after a crash. Which confirmed piece of work, if any, owns this agent session?
+**Core invariant.** The system should always answer one operational question
+after a crash: which confirmed piece of work, if any, owns this agent session?
 
 ## Ownership
 
 | Component | Owns | Does not decide |
 |---|---|---|
-| GitHub | Issues, PRs, reviews, checks and repository history | Local execution capacity |
-| Repository policy | Eligibility, claim generation, blockers, gates, merge and release authority | Agent process management |
-| Gateway | Authenticating deliveries, minimizing data and durable receipt | Whether an issue is executable |
-| Local daemon | Reconciliation, capacity, dispatch, recovery and receipts | Whether a repository gate can be waived |
+| GitHub (workflow bus) | Issues, PRs, reviews, checks, App transitions and repository history | Local execution capacity |
+| Repository policy (`devloop` CLI) | Eligibility, claim generation, blockers, gates, merge and release authority | Agent process management |
+| Gateway (optional: Go `devloopd relay` or Cloudflare Worker) | Authenticating webhook deliveries, minimizing data and durable receipt | Whether an issue is executable |
+| Local daemon (`devloopd`) | Direct GitHub polling / relay leasing, reconciliation, capacity, dispatch, recovery and receipts | Whether a repository gate can be waived |
 | Executor | Starting and observing a session or turn | Which other issues to work on |
 
 Keep the scheduler deterministic. Model choice belongs in an operator-controlled
@@ -56,13 +61,19 @@ before acknowledging. An expired relay lease does not revoke a repository claim.
 
 ## Deployment choices
 
-1. **Development.** Exercise the same handler over loopback using synthetic
+1. **Direct GitHub-bus polling (zero relay, zero Cloudflare).** Run `devloopd dispatch`
+   against GitHub directly with conditional `If-None-Match` (`ETag`) polling and
+   local SQLite. No public endpoint, webhook secret, tunnel or cloud account is
+   required.
+2. **Self-hosted Go webhook relay (zero Cloudflare).** Run `devloopd relay` with
+   SQLite behind any HTTPS reverse proxy for immediate webhook delivery in either
+   smoke or dispatch mode, while keeping GitHub reconciliation as a fallback.
+3. **Optional Cloudflare extensions.** Use `cloudflare/relay.js` (Worker + Durable
+   Object) as a hosted webhook inbox, or `cloudflare/sync/` + Pages + Access/Tunnel
+   for remote multi-device observability. None of these are required to run DevLoop.
+4. **Development.** Exercise the same handlers over loopback using synthetic
    deliveries, a temporary SQLite database and a fake executor process.
-2. **Hosted pilot.** Evaluate a Cloudflare Worker backed by D1 for the minimal
-   durable inbox. Expose authenticated lease and acknowledgement operations.
-   A workstation uses outbound HTTPS. Validate atomic lease acquisition,
-   retention, quota, cost and latency before committing to a provider.
-3. **Later.** Add machines only after demonstrating exclusive repository claims,
+5. **Later.** Add machines only after demonstrating exclusive repository claims,
    per-machine capacity and recovery when a machine disappears. SQLite alone
    cannot coordinate different machines.
 

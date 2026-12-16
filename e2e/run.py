@@ -159,7 +159,11 @@ class GitHub(http.server.BaseHTTPRequestHandler):
                     []
                     if case == "removed"
                     else [
-                        {"name": "devloop" if case == "dispatch" else "ready"}
+                        {
+                            "name": "devloop"
+                            if case.startswith("dispatch")
+                            else "ready"
+                        }
                     ]
                 ),
             )
@@ -235,7 +239,7 @@ def deliver(delivery="one", valid=True, hook="303", **fields):
     )[0]
 
 
-def worker(budget="3s", report="report.json", flags=()):
+def worker(budget="3s", report="report.json", flags=(), worker_env=None):
     return subprocess.Popen(
         [
             binary,
@@ -250,9 +254,9 @@ def worker(budget="3s", report="report.json", flags=()):
             "-poll",
             "40ms",
             *flags,
-            "dispatch-fixture" if case == "dispatch" else "fixture",
+            "dispatch-fixture" if case.startswith("dispatch") else "fixture",
         ],
-        env=env,
+        env=env if worker_env is None else worker_env,
     )
 
 
@@ -578,8 +582,219 @@ def check_dispatch():
             os.chdir(root)
 
 
+def check_dispatch_direct():
+    """Exercise zero-relay, zero-Cloudflare GitHub-bus polling dispatch mode."""
+    global case, missed_etag
+    case = "dispatch_direct"
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        try:
+            Path("case").write_text("dispatch")
+            url = "http://127.0.0.1:" + str(api.server_port)
+            # No Relay, no HookID, and no DEVLOOP_CONSUMER in environment.
+            direct_env = dict(PATH=os.environ["PATH"])
+            direct_profile = dict(
+                Repository=202,
+                Name="example-org/demo",
+                Operator=123,
+                Label="devloop",
+                FixtureAPI=url,
+                Workspace="workspace",
+                Machine="machine",
+                Agent="agent",
+                CLI=[str(root / "e2e/fake-lody")],
+            )
+            # Partial relay configs must fail closed with exit code 2.
+            for bad_patch in (dict(Relay=url), dict(HookID=303)):
+                Path("worker.json").write_text(
+                    json.dumps(dict(direct_profile, **bad_patch))
+                )
+                assert (
+                    worker("1s", worker_env=direct_env).wait(timeout=6) == 2
+                ), bad_patch
+
+            Path("worker.json").write_text(json.dumps(direct_profile))
+            missed_etag = '"direct-etag-1"'
+            missed_not_modified[0] = 0
+            offered.update([61, 62, 63])
+            missed_issues.extend(
+                [
+                    dict(number=61),
+                    dict(number=62),
+                    dict(number=63, pr=True),
+                ]
+            )
+            missed_events.update(
+                {
+                    61: [
+                        dict(
+                            id=99061,
+                            event="labeled",
+                            created_at="2026-12-16T08:00:00Z",
+                            label=dict(name="devloop"),
+                            actor=dict(id=123, type="User"),
+                        )
+                    ],
+                    62: [
+                        dict(
+                            id=99062,
+                            event="labeled",
+                            created_at="2026-12-16T08:01:00Z",
+                            label=dict(name="devloop"),
+                            actor=dict(id=999, type="User"),
+                        )
+                    ],
+                }
+            )
+            # Run twice (simulating restart) and verify single start, ETag 304, no relay calls.
+            for _ in range(2):
+                assert worker("1s", worker_env=direct_env).wait(timeout=6) == 4
+                with sqlite3.connect("worker.db") as db:
+                    rows = {
+                        n: json.loads(raw)
+                        for n, raw in db.execute("SELECT issue, receipt FROM intake")
+                    }
+                assert list(rows.keys()) == [61], rows
+                assert (
+                    rows[61]["Phase"] == "bound"
+                    and rows[61]["Delivery"] == "github-event-99061"
+                    and not rows[61]["Acknowledged"]
+                    and rows[61]["SessionID"] == "session-61"
+                ), rows[61]
+                assert Path("starts").read_text().splitlines() == [
+                    "DevLoop [202:61:intake]"
+                ]
+            assert missed_not_modified[0] >= 1
+            results.append(
+                dict(
+                    case=case,
+                    exit=4,
+                    starts=1,
+                    after_restart=rows[61],
+                )
+            )
+            print(case, "direct GitHub-bus polling passed")
+        finally:
+            missed_issues.clear()
+            missed_events.clear()
+            missed_etag = ""
+            os.chdir(root)
+
+
+def check_dispatch_go_relay():
+    """Exercise self-hosted Go devloopd relay in dispatch mode without Cloudflare."""
+    global case, base, addr
+    case = "dispatch_go_relay"
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        relay = None
+        try:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                addr = "127.0.0.1:" + str(sock.getsockname()[1])
+            base = "http://" + addr
+            Path("case").write_text("dispatch")
+            Path("relay.json").write_text(json.dumps(dispatch_scope))
+            url = "http://127.0.0.1:" + str(api.server_port)
+            profile = dict(
+                dispatch_scope,
+                Relay=base,
+                FixtureAPI=url,
+                Workspace="workspace",
+                Machine="machine",
+                Agent="agent",
+                CLI=[str(root / "e2e/fake-lody")],
+            )
+            Path("worker.json").write_text(json.dumps(profile))
+            relay = launch()
+
+            def deliver_dispatch(
+                delivery,
+                issue=71,
+                state="open",
+                sender=123,
+                hook="303",
+                valid=True,
+                label="devloop",
+            ):
+                event = dict(
+                    repository=dict(id=202, full_name="example-org/demo"),
+                    issue=dict(number=issue, state=state),
+                    sender=dict(id=sender),
+                    action="labeled",
+                    label=dict(name=label),
+                )
+                raw = json.dumps(event).encode()
+                sig = (
+                    hmac.new(secret.encode(), raw, "sha256").hexdigest()
+                    if valid
+                    else "invalid"
+                )
+                return post(
+                    "/github/webhook",
+                    raw,
+                    {
+                        "X-GitHub-Event": "issues",
+                        "X-GitHub-Hook-ID": hook,
+                        "X-GitHub-Delivery": delivery,
+                        "X-Hub-Signature-256": "sha256=" + sig,
+                    },
+                )[0]
+
+            assert deliver_dispatch("bad-sig", valid=False) == 401
+            assert deliver_dispatch("bad-hook", hook="304") == 403
+            assert deliver_dispatch("non-op", sender=999) == 204
+            assert deliver_dispatch("closed-issue", state="closed") == 204
+            assert deliver_dispatch("d-71a", issue=71) == 202
+            assert deliver_dispatch("d-71b", issue=71) == 204
+            with sqlite3.connect("relay.db") as db:
+                assert db.execute("select count(*) from slot").fetchone() == (1,)
+
+            # Restart Go relay to verify durable slot persistence across restart.
+            relay.terminate()
+            relay.wait()
+            relay = launch()
+
+            offered.add(71)
+            for _ in range(2):
+                assert worker("1s").wait(timeout=6) == 4
+                with sqlite3.connect("worker.db") as db:
+                    rows = {
+                        n: json.loads(raw)
+                        for n, raw in db.execute("SELECT issue, receipt FROM intake")
+                    }
+                assert list(rows.keys()) == [71], rows
+                assert (
+                    rows[71]["Phase"] == "bound"
+                    and rows[71]["Delivery"] == "d-71a"
+                    and rows[71]["Acknowledged"]
+                    and rows[71]["SessionID"] == "session-71"
+                ), rows[71]
+                assert Path("starts").read_text().splitlines() == [
+                    "DevLoop [202:71:intake]"
+                ]
+                assert deliver_dispatch("d-71c", issue=71) == 204
+
+            results.append(
+                dict(
+                    case=case,
+                    exit=4,
+                    starts=1,
+                    after_restart=rows[71],
+                )
+            )
+            print(case, "Go dispatch relay passed")
+        finally:
+            if relay is not None:
+                relay.terminate()
+                relay.wait()
+            os.chdir(root)
+
+
 try:
     check_dispatch()
+    check_dispatch_direct()
+    check_dispatch_go_relay()
     check("repository_hook", 0, 1, "passed", "")
     check("normal", 0, 1, "passed", "")
     check("killed", 0, 1, "passed", "")
@@ -597,7 +812,7 @@ try:
 finally:
     api.shutdown()
     record = dict(
-        passed=len(results) == 15,
+        passed=len(results) == 17,
         scenarios=results,
         elapsed_seconds=round(time.monotonic() - start, 3),
         os=platform.platform(),

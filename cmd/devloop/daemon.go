@@ -179,7 +179,7 @@ func daemonStartLaunchd(selfBin string, startArgs []string, plan startPlan) (any
 		return nil, err
 	}
 
-	// Preserve critical env vars (e.g. DEVLOOP_CONSUMER, HTTP_PROXY, LODY_*) from an existing plist.
+	// Preserve critical env vars (e.g. DEVLOOP_GITHUB, DEVLOOP_CONSUMER, HTTP_PROXY, LODY_*) from an existing plist.
 	envMap := readExistingPlistEnv(plistPath)
 	if uHome, err := os.UserHomeDir(); err == nil && envMap["HOME"] == "" {
 		envMap["HOME"] = uHome
@@ -187,7 +187,7 @@ func daemonStartLaunchd(selfBin string, startArgs []string, plan startPlan) (any
 	if envMap["PATH"] == "" {
 		envMap["PATH"] = os.Getenv("PATH")
 	}
-	for _, key := range []string{"DEVLOOP_CONSUMER", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"} {
+	for _, key := range []string{"DEVLOOP_GITHUB", "DEVLOOP_CONSUMER", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"} {
 		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 			envMap[key] = v
 		}

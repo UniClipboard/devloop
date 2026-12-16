@@ -72,6 +72,60 @@ func TestLoginCloudflareAndFutureOAuth(t *testing.T) {
 	if !cfg.Tunnel.Enabled || cfg.Auth.Aud != "synthetic-aud-123" || len(cfg.Auth.Allowlist) != 2 {
 		t.Fatalf("unexpected persisted config: %+v", cfg)
 	}
+
+	// Resetting back to --provider local removes Cloudflare settings without running cloudflared.
+	localResAny, err := runLogin([]string{"--home", home, "--provider", "local"})
+	if err != nil {
+		t.Fatalf("local login reset failed: %v", err)
+	}
+	localRes := localResAny.(map[string]any)
+	if localRes["provider"] != "local" || localRes["tunnel_enabled"] != false {
+		t.Fatalf("unexpected local reset result: %+v", localRes)
+	}
+	cfgAfter, err := loadRuntimeConfig(home)
+	if err != nil {
+		t.Fatalf("loadRuntimeConfig after local reset failed: %v", err)
+	}
+	if cfgAfter.Auth.Provider != "local" || cfgAfter.Auth.TeamURL != "" || cfgAfter.Auth.Aud != "" || cfgAfter.Tunnel.Enabled {
+		t.Fatalf("expected clean local config, got: %+v", cfgAfter)
+	}
+}
+
+func TestDefaultRuntimeConfigIsLocalWithoutCloudflare(t *testing.T) {
+	home := t.TempDir()
+	cfg, err := loadRuntimeConfig(home)
+	if err != nil {
+		t.Fatalf("loadRuntimeConfig failed: %v", err)
+	}
+	if cfg.Auth.Provider != "local" || cfg.Auth.PagesProject != "" || cfg.Tunnel.Enabled {
+		t.Fatalf("expected Cloudflare-free default runtime config, got: %+v", cfg)
+	}
+	if cfg.hasCFAccessConfig() {
+		t.Fatal("default runtime config must not enable cf-access")
+	}
+
+	// With worker.json present and no runtime.json / no Cloudflare, devloop start plans local dispatch + dev-otp UI.
+	fakeBin := filepath.Join(home, "devloopd")
+	if runtime.GOOS == "windows" {
+		fakeBin += ".exe"
+	}
+	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "worker.json"), []byte(`{"Repository":202,"Name":"example-org/demo","Operator":123,"Label":"devloop"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts, _, err := parseStartOptions([]string{"--home", home, "--devloopd", fakeBin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := buildStartPlan(opts)
+	if err != nil {
+		t.Fatalf("buildStartPlan local failed: %v", err)
+	}
+	if plan.AuthMode != "dev-otp" || !plan.RunDisp || !plan.RunUI || plan.RunSync || plan.RunTunnel {
+		t.Fatalf("unexpected local plan: %+v", plan)
+	}
 }
 
 func TestStartPlanSecurityAndFlags(t *testing.T) {
@@ -138,6 +192,7 @@ func TestLaunchdPlistRoundTripPreservesEnv(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.uniclipboard.devloop.plist")
 	origEnv := map[string]string{
+		"DEVLOOP_GITHUB":   "synthetic-github-token-for-unit-test",
 		"DEVLOOP_CONSUMER": "synthetic-consumer-token-for-unit-test",
 		"HTTP_PROXY":       "http://127.0.0.1:7890",
 		"HTTPS_PROXY":      "http://127.0.0.1:7890",

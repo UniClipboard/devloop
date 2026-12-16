@@ -11,13 +11,14 @@ import (
 
 const loginHelp = `Usage: devloop login [options]
 
-Authenticate and persist operator login settings in DEVLOOP_HOME/runtime.json.
-Currently supports Cloudflare Zero Trust Access + optional Cloudflare Tunnel;
-official OAuth provider support is planned for a future release.
+Optional: configure remote UI authentication in DEVLOOP_HOME/runtime.json.
+Local GitHub-bus workflows, dispatch and loopback UI work without running login.
+Use --provider local to reset to loopback-only mode without Cloudflare.
+Use --provider cloudflare for optional Cloudflare Zero Trust Access + Tunnel.
 
 Options:
   --home DIR                Override DevLoop data directory
-  --provider NAME           Auth provider: cloudflare (default; oauth reserved)
+  --provider NAME           Auth provider: cloudflare | local (oauth reserved)
   --team-url URL            Cloudflare Access Team URL (https://<team>.cloudflareaccess.com)
   --aud TAG                 Cloudflare Access Application Audience (AUD) Tag
   --allowlist EMAILS        Comma-separated allowed operator emails
@@ -130,15 +131,46 @@ func runLogin(args []string) (any, error) {
 	}
 
 	if provider == "" {
-		provider = firstNonEmpty(cfg.Auth.Provider, "cloudflare")
+		if cfg.Auth.Provider != "" && cfg.Auth.Provider != "local" {
+			provider = cfg.Auth.Provider
+		} else {
+			provider = "cloudflare"
+		}
 	}
 	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "local":
+		cfg.Auth.Provider = "local"
+		cfg.Auth.TeamURL = ""
+		cfg.Auth.Aud = ""
+		cfg.Auth.PagesProject = ""
+		cfg.Tunnel.Enabled = false
+		if allowlistRaw != "" {
+			list := normalizeAllowlist(allowlistRaw)
+			if len(list) == 0 {
+				return nil, errors.New("allowlist must contain at least one email address")
+			}
+			cfg.Auth.Allowlist = list
+		}
+		if err := saveRuntimeConfig(home, cfg); err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"ok":             true,
+			"provider":       cfg.Auth.Provider,
+			"home":           home,
+			"config_path":    runtimeConfigPath(home),
+			"allowlist":      cfg.Auth.Allowlist,
+			"tunnel_enabled": false,
+		}, nil
 	case "cloudflare", "cf":
 		cfg.Auth.Provider = "cloudflare"
+		if cfg.Auth.PagesProject == "" {
+			cfg.Auth.PagesProject = defaultPagesProject
+		}
 	case "oauth":
-		return nil, errors.New("official OAuth provider is not enabled yet; use --provider cloudflare for now")
+		return nil, errors.New("official OAuth provider is not enabled yet; use --provider local or --provider cloudflare")
 	default:
-		return nil, fmt.Errorf("unsupported auth provider %q (supported: cloudflare)", provider)
+		return nil, fmt.Errorf("unsupported auth provider %q (supported: local, cloudflare)", provider)
 	}
 
 	if teamURL != "" {

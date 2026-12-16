@@ -1,10 +1,19 @@
 # DevLoop
 
-An event-driven orchestrator for development tasks on GitHub. Its first executor is Lody.
+A GitHub-bus workflow orchestrator for development tasks. Its first executor is Lody.
+
+**Core principle — GitHub is the workflow bus; Cloudflare is optional.** GitHub
+holds the authoritative state (issues, pull requests, labels, checks, evidence
+branches and serialized App transitions). DevLoop's CLI (`devloop`), GitHub
+Actions workflows, local dispatcher (`devloopd dispatch`) and local UI
+(`devloopd ui`) all run completely without Cloudflare or any third-party cloud
+service.
 
 **Status — maintainer-triggered dispatch.** The [deployment guide](docs/dispatch.md)
-covers signed repository events, a durable Cloudflare inbox and a supervised
-local worker. The selected maintainer adds `devloop` to each selected issue.
+covers both **direct GitHub-bus polling** (no webhook relay, no Cloudflare) and
+**optional webhook-accelerated delivery** using either the self-hosted Go relay
+(`devloopd relay`) or the optional Cloudflare Worker inbox (`cloudflare/relay.js`).
+The selected maintainer adds `devloop` to each selected issue.
 The worker admits up to four issues by default. Each eligible issue gets its own repository coordinator. Repository instructions and the App govern
 ownership, human decisions, coding workers and delivery. A bound session
 does not establish that an issue has shipped.
@@ -72,22 +81,25 @@ GitHub CLI against the new binary. Neither path needs GitHub access.
 
 ## What should happen
 
-A maintainer makes an issue ready. GitHub sends a webhook. A local daemon wakes up,
-checks whether the repository permits work and confirms ownership. It then opens
-one Lody session on the selected machine. The session appears in the Lody GUI.
-A redelivery must not open another session. An idle repository uses no model tokens.
+A maintainer makes an issue ready on GitHub (the workflow bus). The local Go
+daemon detects the operator-applied `devloop` label directly through conditional
+GitHub API polling (`ETag` / `If-None-Match`) — or immediately through an
+optional webhook relay — checks whether repository policy permits work, and
+confirms ownership. It then opens one Lody session on the selected machine.
+The session appears in the Lody GUI. A redelivery or restart must not open
+another session. An idle repository uses no model tokens.
 
 The starting problem was a scheduled Lody conversation every 15 minutes, even
 when no work existed. A small deterministic program can decide when an agent is
 needed. Operators should be able to change executors without rewriting their
-repository workflow.
+repository workflow, and run the full loop with only GitHub and their local machine.
 
 ```mermaid
 flowchart LR
-    GH[GitHub] -->|Signed event| GW[Webhook gateway]
-    GW --> Q[(Durable inbox)]
-    D[Local Go daemon] -->|Lease and acknowledge| Q
-    D <-->|Read state and request transitions| P[Repository policy]
+    GH[GitHub workflow bus] <-->|Conditional ETag polling & state reads| D[Local Go daemon]
+    GH -. Optional signed webhook .-> GW["Optional relay (Go devloopd relay or CF Worker)"]
+    GW -. Lease & ack .-> D
+    D <-->|Read state and request transitions| P[Repository policy / devloop CLI]
     P <--> GH
     D <--> DB[(Local SQLite)]
     D --> E[Executor interface]
@@ -112,9 +124,11 @@ creates one visible Lody session that returns a fixed receipt. Cover redelivery,
 restart and loss of the create response. No code changes, production claims,
 PRs, merges or releases are needed to prove this milestone.
 
-The smoke pilot uses one machine, one active execution and SQLite on each host.
-Run the Go relay behind HTTPS. The relay must work while the machine is offline.
-The local daemon initiates outbound connections. No public workstation port is required.
+The local daemon initiates outbound connections only. No public workstation port
+and no Cloudflare account are required. Optional Cloudflare components under
+`cloudflare/` (webhook relay Worker, multi-device sync Worker, Pages UI and
+Cloudflare Access/Tunnel) are strictly opt-in extensions for low-latency
+webhooks or remote multi-device access.
 
 ## Project boundaries
 

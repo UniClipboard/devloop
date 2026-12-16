@@ -14,28 +14,33 @@ import (
 
 const overview = `Usage: devloop [--repo OWNER/NAME] COMMAND
 
-  login     Authenticate and save runtime config (Cloudflare; OAuth planned)
-  enroll    Enroll this machine into DevLoop Cloud with a one-time Web UI token
-  start     Run DevLoop in the foreground (dispatcher + sync + UI/API, Ctrl+C to stop)
-  daemon    Manage background service (start | stop | restart | status | logs)
-  l1        Start or finish a small single-worker change
-  action    Run a trusted workflow step
-  check-escalation  Classify changed files and detect required review
-  request   Submit a revision-bound App transition
-  receipts  Publish a batch of evidence to an issue branch
-  metrics   Inspect attempts and observed usage
-  budget    Check advisory usage thresholds
+GitHub workflow bus:
   scan      Discover actionable issues in priority order
-  recover   Request one verified automatic unblock
-  gate-status  Check the current candidate and worker eligibility
   status    Inspect confirmed history, blockers and delivery state
   summary   Show compact handoff state
   next      List possible transitions for an enrolled issue
   reconcile Compare labels and closure without writing
-  init      Add discovery instructions to AGENTS.md in this directory
-  doctor    Inspect local tools and platform
+  request   Submit a revision-bound App transition
+  receipts  Publish a batch of evidence to an issue branch
+  l1        Start or finish a small single-worker change
+  recover   Request one verified automatic unblock
+  gate-status  Check the current candidate and worker eligibility
+  check-escalation  Classify changed files and detect required review
+  action    Run a trusted workflow step
+  metrics   Inspect attempts and observed usage
+  budget    Check advisory usage thresholds
   issue     Prepare and submit development reports
   create    Alias for issue create
+  init      Add discovery instructions to AGENTS.md in this directory
+  doctor    Inspect local tools and platform
+
+Local runtime:
+  start     Run DevLoop in the foreground (dispatcher + local UI/API, Ctrl+C to stop)
+  daemon    Manage background service (start | stop | restart | status | logs)
+
+Optional remote / cloud extensions (not required):
+  login     Configure optional remote UI auth (local | cloudflare; OAuth planned)
+  enroll    Enroll this machine into an optional remote sync server
 
 Run devloop COMMAND --help for the next step.
 Use --fixture FILE before a read command to replay an offline issue array.`
