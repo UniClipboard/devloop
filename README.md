@@ -12,6 +12,13 @@ does not establish that an issue has shipped.
 Run `python3 e2e/run.py` for local acceptance. The [smoke pilot](docs/v1.md)
 remains available separately. Smoke mode never requests development work.
 
+## Independent verification
+
+[Gate 3](docs/gate3.md) supports separate Lody implementation and
+verification sessions under one GitHub account. The opt-in signer also
+supports existing candidates with confirmed implementation provenance.
+Run `python3 e2e/gates.py` for offline acceptance.
+
 ## Repository CLI
 
 Build the standalone CLI with `go install ./cmd/devloop ./cmd/devloopd`. Run `devloop init`

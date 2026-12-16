@@ -57,13 +57,13 @@ func requestDetails(args []string) (string, error) {
 	case "evidence":
 		description = "Supply generation, current gate and non-passing evidence. Preserve the first failure. A skipped result needs policy and reason. A build cannot prove device or visual acceptance."
 	case "verify":
-		description = "Supply generation and Gate 3 evidence for the candidate head. L2 requires another authorized GitHub user distinct from owner, PR author and Gate 2 actor. Reverify after repairs."
+		description = "Supply generation and Gate 3 evidence for the candidate head. For L2 or independent verification use a daemon-signed session proof or another authorized user distinct from the required authors. Reverify after repairs."
 	case "repair":
 		description = "Supply generation and problem. Set architecture to true for an architectural conflict. Replan on conflict or after two failed repair rounds."
 	case "requeue":
 		description = "Supply generation after unmerged closure. Confirm no replacement PR is open."
 	case "approve":
-		description = "This can trigger automatic squash for L0-L2. Supply generation and Gate 4 evidence only when ready to deliver. Obtain required visual acceptance first. Optional neutral or skipped checks need skips keyed by job name with policy and reason. Never waive required checks."
+		description = "This can trigger automatic squash for L0-L2. Supply generation and Gate 4 evidence only when ready to deliver. Obtain required visual acceptance first. Optional neutral or skipped checks need skips keyed by job name with policy and reason. Never waive required checks. For an already merged L3 PR only, an administrator may set post_merge=true, human_approval to the explicitly approved candidate head, and commit to the actual merge SHA. The App records both events without merging again. Retry with the identical request."
 	case "merge":
 		description = "Record actual commit and generation. L3 requires explicit human approval, manual integration and administrator confirmation with human_approval equal to the approved head. Preserve approved skips. Never repeat a completed merge."
 	case "publish":

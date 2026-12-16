@@ -7,6 +7,14 @@ coordinator service. The local acceptance run covers migration from the single-s
 with the expected delivery ID. Technical acceptance, actual merge and issue
 completion require separate evidence. No existing schedule was modified.
 
+## Independent session handoff
+
+Read [Gate 3](gate3.md) before selecting a signer or adopting a candidate.
+Run `python3 e2e/gates.py` alongside the existing acceptance commands.
+The release build runs both service suites. Changes to internal/attestation
+also trigger release builds. Hosted workflow and live Lody acceptance remain
+separate deployment steps.
+
 ## Repository CLI handoff
 
 See the [migration ledger](cli-migration.md) for source contracts, failure

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -83,8 +84,10 @@ func record(s, e object, g int) {
 		for i := 2; i < g; i++ {
 			require(obj(obs[strconv.Itoa(i)])["result"] == "passed", "earlier gate unresolved")
 		}
-		if g == 3 && s["independent"] == true {
-			require(e["actor"] != candidate["author"], "independent verifier required")
+		if g == 3 && d["session_proof"] != nil {
+			candidate["session_verified"] = true
+		} else if g == 3 && s["independent"] == true {
+			require(!strings.EqualFold(str(e["actor"]), str(candidate["author"])), "independent verifier required")
 		}
 	}
 	k := strconv.Itoa(g)
@@ -177,6 +180,10 @@ func advance(s, e object) {
 		require(one(out, list(s["required"])...) && obj(s["prs"])[out] == nil, "unexpected outcome")
 		s["candidate"] = object{"outcome": out, "author": e["actor"], "pr": d["pr"], "base": d["base"], "head": d["head"]}
 	case "repair":
+		if d["session_proof"] != nil {
+			require(p == "verifying" && obj(d["evidence"])["result"] == "failed", "expected failed verification")
+			record(s, object{"action": "evidence", "data": d, "actor": e["actor"]}, 3)
+		}
 		k := str(d["problem"])
 		require(text(k), "missing problem")
 		r := obj(s["repairs"])
@@ -186,6 +193,9 @@ func advance(s, e object) {
 			dest = "planning"
 		}
 	case "approve":
+		if postMergeApproval(e) {
+			candidate["approved_commit"] = d["commit"]
+		}
 		skips := object{}
 		if v, ok := d["skips"]; ok {
 			skips = obj(v)
@@ -200,6 +210,7 @@ func advance(s, e object) {
 		delete(s, "candidate")
 	case "merge":
 		require(sha(str(d["commit"])), "invalid commit")
+		require(candidate["approved_commit"] == nil || candidate["approved_commit"] == d["commit"], "different approved merge")
 		pr := maps.Clone(candidate)
 		pr["commit"] = d["commit"]
 		prs := obj(s["prs"])

@@ -27,19 +27,23 @@ def transport(a):
         req = json.loads(a[-1].removeprefix("request="))
         env = dict(os.environ, REQUEST=json.dumps(req), ISSUE="1")
 
+        public = directory / "public.pem"
+        if public.exists():
+            env["DEVLOOP_GATE_PUBLIC_KEY"] = public.read_text()
+
         def action(name):
-            subprocess.run(
-                [env["BINARY"], "action", name], env=env, check=True, stdout=sys.stderr
+            return json.loads(
+                subprocess.check_output([env["BINARY"], "action", name], env=env)
             )
 
-        action("transition")
-        if req.get("requests", [req])[-1]["action"] == "approve":
+        if action("transition")["integrate"]:
             action("integrate")
         return "https://github.com/example/project/actions/runs/8"
     if a[:2] == ["run", "watch"]:
         assert a[2] == "8"
         return
     if a[:2] == ["pr", "merge"]:
+        (directory / "merge-called").touch()
         assert a[-1] == head
         if "--auto" in a:
             (directory / "alpha").touch(exist_ok=False)
@@ -93,7 +97,13 @@ def transport(a):
             ctx = dict(
                 totalCount=1,
                 pageInfo=dict(hasNextPage=False),
-                nodes=[dict(state="SUCCESS")],
+                nodes=[
+                    dict(
+                        state=os.getenv("TEST_CHECK", "SUCCESS"),
+                        context="build",
+                        isRequired=True,
+                    )
+                ],
             )
             pr = dict(
                 headRefOid=head,
@@ -123,6 +133,8 @@ def transport(a):
             save()
             return issue
         if path.endswith("/comments"):
+            if (directory / "interrupt-merge").exists() and '"action":"merge"' in a[-1]:
+                sys.exit(1)
             row = dict(
                 body=a[-1][5:],
                 user=bot,
@@ -151,6 +163,18 @@ def transport(a):
         return dict(default_branch="main")
     if "issues?state=all" in path:
         return [[issue] if issue else []]
+    if path == "repos/example/project/branches/main":
+        return dict(
+            protection=dict(
+                required_status_checks=dict(
+                    contexts=[os.getenv("TEST_REQUIRED", "build")]
+                )
+            )
+        )
+    if path.endswith("/rules/branches/main"):
+        return [[]]
+    if path.endswith("/collaborators/admin/permission"):
+        return dict(permission="admin", user=dict(type="User"))
     if path.endswith("/permission"):
         return dict(permission="write", user=dict(type="User"))
     if path.endswith("/issues/1"):
@@ -167,7 +191,7 @@ def transport(a):
             user=dict(login="worker"),
         )
     if "/files?" in path:
-        return [[dict(filename="fix.go", status="modified")]]
+        return [[dict(filename=os.getenv("TEST_PATH", "fix.go"), status="modified")]]
     if "/git/blobs/" in path:
         raw = subprocess.check_output(["git", "cat-file", "blob", path.split("/")[-1]])
         return dict(content=base64.b64encode(raw).decode())
@@ -198,7 +222,7 @@ def transport(a):
     )
 
 
-def exercise(binary):
+def exercise(binary, gates=None, *, filename="fix.go"):
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder)
         gh = home / "gh"
@@ -212,6 +236,7 @@ def exercise(binary):
             GITHUB_REPOSITORY="example/project",
             GITHUB_ACTOR="worker",
             BINARY=str(binary),
+            TEST_PATH=filename,
             DEVLOOP_BOT_LOGIN="sample[bot]",
             DEVLOOP_BOT_ID="5",
             DEVLOOP_APP_ID="6",
@@ -263,12 +288,16 @@ def exercise(binary):
                 )
             )
         )
+        if gates:
+            return gates(home, work, env, state, git, cli)
         start = ["l1", "start", "1", "--plan", "Test a small fix", "--paths"]
         cli(*start, "go.mod", ok=False)
-        assert cli(*start, "fix.go")["revision"] == 3
-        assert cli(*start, "fix.go")["revision"] == 3
-        (work / "fix.go").write_text("package sample\n")
-        git("add", "fix.go")
+        assert cli(*start, filename)["revision"] == 3
+        assert cli(*start, filename)["revision"] == 3
+        (work / filename).write_text(
+            "Sample\n" if filename == "README.md" else "package sample\n"
+        )
+        git("add", filename)
         git("commit", "-qm", "fix")
         env["HEAD_SHA"] = git("rev-parse", "HEAD")
         finish = ["l1", "finish", "1", "--pr", "2"]

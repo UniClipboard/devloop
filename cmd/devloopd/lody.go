@@ -40,6 +40,9 @@ func cli(ctx context.Context, c Config, out any, op string, opts ...string) bool
 	for _, v := range os.Environ() {
 		name, _, _ := strings.Cut(v, "=")
 		endpoint := c.FixtureAPI == "" && (name == "LODY_AUTH_URL" || name == "LODY_AUTH_SITE_URL" || name == "LODY_SERVER_URL")
+		if name == "GH_TOKEN" || name == "GITHUB_TOKEN" || name == "REPO_BOT_TOKEN" {
+			continue
+		}
 		if endpoint || (!strings.HasPrefix(v, "DEVLOOP_") && !strings.HasPrefix(v, "LODY_")) {
 			cmd.Env = append(cmd.Env, v)
 		}
@@ -74,16 +77,26 @@ func matches(ctx context.Context, c Config, r Receipt) (int, bool) {
 }
 
 func create(ctx context.Context, c Config, r *Receipt) bool {
+	msg := prompt
+	if c.Operator != 0 {
+		msg = intakePrompt(c.Name, c.Issue, c.Verifier != "")
+	}
+	return launch(ctx, c, r, msg, c.Operator != 0)
+}
+
+func launch(ctx context.Context, c Config, r *Receipt, msg string, repo bool) bool {
 	var x struct {
 		OK                                                           bool
 		SessionID, UserTurnID, WorkspaceID, MachineID, AgentConfigID string
 	}
 	args := []string{"--title", title(*r), "--machine", c.Machine, "--agent-config", c.Agent}
-	if c.Operator != 0 {
-		args = append(args, "--repo", c.Name, "--prompt", intakePrompt(c.Name, c.Issue))
-	} else {
-		args = append(args, "--prompt", prompt)
+	if repo {
+		args = append(args, "--repo", c.Name)
 	}
+	if c.Agent == c.Verifier {
+		args = append(args, "--mcp-server-ids", "[]")
+	}
+	args = append(args, "--prompt", msg)
 	if !cli(ctx, c, &x, "create", args...) || !x.OK || x.SessionID == "" || x.UserTurnID == "" || x.WorkspaceID != c.Workspace || x.MachineID != c.Machine || x.AgentConfigID != c.Agent {
 		return false
 	}
@@ -92,7 +105,11 @@ func create(ctx context.Context, c Config, r *Receipt) bool {
 }
 
 func observe(ctx context.Context, c Config, r *Receipt) (string, string) {
+	return completed(ctx, c, r, prompt, nil)
+}
+func completed(ctx context.Context, c Config, r *Receipt, expected string, reply *string) (string, string) {
 	var s struct {
+		ActiveTurn                                                                       json.RawMessage
 		OK                                                                               bool
 		SessionID, MachineID, LatestUserMsgID, LastHandledUserMsgID, LastFailedUserMsgID string
 		Workspace                                                                        struct{ ID string }
@@ -110,7 +127,7 @@ func observe(ctx context.Context, c Config, r *Receipt) (string, string) {
 	if s.LatestUserMsgID != "" && s.LatestUserMsgID != r.UserTurnID {
 		return "blocked", "different_turn"
 	}
-	if s.LatestUserMsgID == "" || s.LastHandledUserMsgID != r.UserTurnID {
+	if s.LatestUserMsgID == "" || s.LastHandledUserMsgID != r.UserTurnID || len(s.ActiveTurn) > 0 && string(s.ActiveTurn) != "null" {
 		return "unknown", "waiting_for_turn"
 	}
 	var h struct {
@@ -122,6 +139,12 @@ func observe(ctx context.Context, c Config, r *Receipt) (string, string) {
 	if !cli(ctx, c, &h, "history", r.SessionID, "--limit", "3") || !h.OK || h.SessionID != r.SessionID || h.WorkspaceID != c.Workspace {
 		return "unknown", "history_unavailable"
 	}
+	// A repair or an operator-selected prior implementation can have earlier turns.
+	if reply != nil && c.Agent != c.Verifier && len(h.Entries) >= 2 && h.Total >= len(h.Entries) {
+		h.Entries = h.Entries[len(h.Entries)-2:]
+		h.HasMore = false
+		h.Total = 2
+	}
 	if h.HasMore || h.Total > 2 || len(h.Entries) > 2 {
 		return "blocked", "ambiguous_history"
 	}
@@ -129,8 +152,16 @@ func observe(ctx context.Context, c Config, r *Receipt) (string, string) {
 		return "unknown", "incomplete_history"
 	}
 	u, a := h.Entries[0], h.Entries[1]
-	if u.ID != r.UserTurnID || u.Role != "user" || u.Text != prompt || a.Role != "assistant" {
+	if u.ID != r.UserTurnID || u.Role != "user" || (expected != "" && u.Text != expected) || a.Role != "assistant" {
 		return "blocked", "history_mismatch"
+	}
+	if reply != nil {
+		r.Updated, _ = time.Parse(time.RFC3339Nano, a.CompletedAt)
+		if r.Updated.IsZero() {
+			return "blocked", "invalid completion time"
+		}
+		*reply = strings.TrimSpace(a.Text)
+		return "passed", ""
 	}
 	if strings.TrimSpace(a.Text) != "DEVLOOP_OK" {
 		return "failed", "wrong_reply"
@@ -151,4 +182,20 @@ func observe(ctx context.Context, c Config, r *Receipt) (string, string) {
 		return "unknown", "session_not_visible"
 	}
 	return "passed", ""
+}
+
+func resumeImplementation(ctx context.Context, c Config, previous Receipt, r *Receipt, msg string) bool {
+	var reply string
+	if status, _ := completed(ctx, c, &previous, "", &reply); status != "passed" {
+		return false
+	}
+	var next struct {
+		OK                    bool
+		SessionID, UserTurnID string
+	}
+	if !cli(ctx, c, &next, "chat", previous.SessionID, "--prompt", msg) || !next.OK || next.SessionID != previous.SessionID || next.UserTurnID == "" || next.UserTurnID == previous.UserTurnID {
+		return false
+	}
+	r.SessionID, r.UserTurnID = next.SessionID, next.UserTurnID
+	return true
 }

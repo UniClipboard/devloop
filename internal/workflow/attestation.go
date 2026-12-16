@@ -1,0 +1,62 @@
+package workflow
+
+import (
+	"encoding/hex"
+	"os"
+
+	"github.com/UniClipboard/devloop/internal/attestation"
+)
+
+// Only the writer checks the current trust root. Replay consumes the immutable
+// App event, so rotating the key does not invalidate a confirmed transition.
+func (c *client) verifySession(n int, prior, e object) {
+	d := obj(e["data"])
+	proof := obj(d["session_proof"])
+	k := obj(prior["candidate"])
+	o := obj(d["evidence"])
+	s := attestation.Scope{
+		Repository: c.repo, Issue: n, Revision: num(prior["revision"]), Generation: num(prior["generation"]),
+		PR: num(k["pr"]), Base: str(k["base"]), Head: str(k["head"]),
+		Gate2: str(nested(prior, "observations", "2")["sha256"]), Gate3: str(o["sha256"]), Result: str(o["result"]),
+		Implementer: str(proof["implementer"]), Verifier: str(proof["verifier"]), Turn: str(proof["turn"]),
+	}
+	sig, err := hex.DecodeString(str(proof["signature"]))
+	require(prior["phase"] == "verifying" && o["head"] == s.Head && o["base"] == s.Base &&
+		digest(s.Implementer) && digest(s.Verifier) && digest(s.Turn) && s.Implementer != s.Verifier &&
+		err == nil && s.Valid(os.Getenv("DEVLOOP_GATE_PUBLIC_KEY"), sig), "invalid Gate 3 session proof")
+}
+
+// Derive an attempt from confirmed history. Lease renewals do not create workers.
+func (c *client) gateStatus(n int, r object) object {
+	s := obj(r["state"])
+	if !one(str(s["phase"]), "in-progress", "verifying", "in-review") {
+		return r
+	}
+	require(clean(r) && len(list(r["holds"])) == 0 && len(list(s["blockers"])) == 0 && len(r["pending_dependencies"].([]int)) == 0, "held or inconsistent task")
+	c.origin()
+	for _, e := range c.events(c.read(n)) {
+		switch e["action"] {
+		case "claim", "takeover", "resume", "repair":
+			r["attempt"] = num(e["revision"]) + 1
+		case "check":
+			r["check_revision"] = num(e["revision"]) + 1
+			r["checked_at"] = e["at"]
+			r["changed"] = num(obj(e["data"])["generation"]) != num(s["generation"])
+		}
+	}
+	if s["phase"] == "in-progress" {
+		delete(r, "changed")
+		require(one("check", list(r["actions"])...) && gh(nil, "api", "user", "--jq", ".login") == s["owner"], "wrong implementation owner")
+	} else {
+		require(s["phase"] == "in-review" || one("verify", list(r["actions"])...), "verification unavailable")
+		k := obj(s["candidate"])
+		pr := c.pr(num(k["pr"]), "headRefOid,baseRefOid,baseRefName,state")
+		require(pr["state"] == "OPEN" && pr["baseRefName"] == c.branch() && sha(str(pr["headRefOid"])) && sha(str(pr["baseRefOid"])), "unavailable PR")
+		if pr["headRefOid"] != k["head"] || pr["baseRefOid"] != k["base"] {
+			r["changed"] = true
+			return r
+		}
+		c.verifyEvidence(n, "check", object{"evidence": nested(s, "observations", "2")}, s)
+	}
+	return r
+}

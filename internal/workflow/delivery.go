@@ -157,7 +157,7 @@ func (c *client) decision(s object, verifier string) string {
 		floor = "L3"
 	}
 	l := level(sorted(paths), floor)
-	if l == "L2" {
+	if l == "L2" && k["session_verified"] != true {
 		for _, login := range []any{obj(pr["user"])["login"], s["owner"], k["author"]} {
 			require(text(verifier) && text(login) && !strings.EqualFold(verifier, str(login)), "independent Gate 3 required")
 		}
@@ -177,27 +177,30 @@ func (c *client) validatePR(n int, k object, a string, d object) object {
 		return p
 	}
 	require(p["headRefOid"] == k["head"] && p["baseRefName"] == c.branch(), "wrong PR source")
-	if a != "merge" {
+	postMerge := a == "approve" && d["post_merge"] == true || a == "merge" && k["approved_commit"] != nil
+	if a != "merge" && !postMerge {
 		require(p["state"] == "OPEN" && p["baseRefOid"] == k["base"], "changed base or closed PR")
 	}
 	if !one(a, "approve", "merge") {
 		return p
 	}
 	require(p["isDraft"] == false && (p["reviewDecision"] == nil || one(str(p["reviewDecision"]), "", "APPROVED")), "review unresolved")
-	unstable := a == "approve" && p["mergeStateStatus"] == "UNSTABLE"
+	unstable := a == "approve" && !postMerge && p["mergeStateStatus"] == "UNSTABLE"
 	skips := object{}
 	maps.Copy(skips, obj(k["skips"]))
-	if a == "approve" {
+	if a == "approve" && !postMerge {
 		require(unstable || one(str(p["mergeStateStatus"]), "CLEAN", "HAS_HOOKS"), "merge readiness unconfirmed")
 	} else {
 		require(p["state"] == "MERGED" && obj(p["mergeCommit"])["oid"] == d["commit"], "unconfirmed merge")
+	}
+	if a == "merge" {
 		for name, v := range obj(d["skips"]) {
 			require(text(name) && skips[name] == nil && text(obj(v)["reason"]) && text(obj(v)["policy"]), "invalid skip policy")
 			skips[name] = v
 		}
 	}
 	checks := rows(p["statusCheckRollup"])
-	details := unstable || len(skips) > 0 || len(checks) >= 100
+	details := postMerge || unstable || len(skips) > 0 || len(checks) >= 100
 	for _, v := range checks {
 		if !passed(v) && (v["name"] == "CodeRabbit" || v["context"] == "CodeRabbit") {
 			details = true
@@ -221,6 +224,8 @@ func (c *client) validatePR(n int, k object, a string, d object) object {
 	require(success, "no passed checks")
 	if unstable {
 		require(optional, "merge readiness unconfirmed")
+	}
+	if unstable || postMerge {
 		c.required(checks)
 	}
 	return p

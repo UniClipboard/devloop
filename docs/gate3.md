@@ -1,0 +1,133 @@
+# Independent Gate 3 sessions
+
+## Failure cases
+
+- A second login may be unavailable. A claimed session ID, PR approval or
+  successful CLI launch cannot establish an independent verification.
+- A reply may belong to another machine, profile, turn, task or commit.
+  Lost launch responses and restarts must not duplicate a worker.
+- A stale PR, edited receipt, missing key, wrong signature, replayed revision
+  or failed check must never advance the candidate.
+- An existing verification may have an expired lease and no local worker
+  record. Do not impersonate the original worker or silently accept its work.
+
+## Deployment boundary
+
+This is opt-in. Keep the account-based path for repositories without a
+signer. Use the reviewed Go writer, CLI and daemon together. The original
+repository launcher and its workflow require a separate integration and
+hosted rehearsal. Never run two dispatchers on the same issue.
+
+1. Use a trusted service account and a dedicated clean Git clone of the
+   selected repository as the service working directory. Configure Git
+   identity, origin, the actual DEFAULT_BRANCH and the App identity from
+   [Actions](actions.md). The service needs read access, evidence branch
+   push and workflow dispatch as a repository writer. It needs no App key
+   or merge credential. Keep the clone, SQLite file and key inaccessible
+   to the execution agents. Never run PR code on the signer.
+2. Generate one Ed25519 key per repository outside the checkout. Keep the
+   private PKCS8 file on the service host. Set the repository Actions
+   variable DEVLOOP_GATE_PUBLIC_KEY to the entire public PEM including
+   line breaks. Pin the reviewed action on the trusted default branch.
+
+   ```sh
+   umask 077
+   openssl genpkey -algorithm ED25519 -out "$PRIVATE_DIR/gate.pem"
+   openssl pkey -in "$PRIVATE_DIR/gate.pem" -pubout -out "$PRIVATE_DIR/public.pem"
+   export DEVLOOP_GATE_KEY="$PRIVATE_DIR/gate.pem"
+   ```
+
+3. Select a dedicated Lody workspace, machine and agent configurations.
+   Set Agent to the implementation profile. Set Verifier to a different
+   profile with enforced read-only access to source, isolated scratch space
+   for builds and no repository write credentials. The verifier receives
+   no parent and no MCP servers. Provision access to the exact PR head in
+   an isolated checkout. Check this isolation in a live rehearsal before
+   enabling automation. A profile ID cannot prove filesystem permissions.
+4. For new dispatches add Verifier to a fresh [dispatch](dispatch.md)
+   profile. Drain existing admissions before changing profiles. The
+   coordinator handles planning, required approval and claim. It stops
+   after the confirmed lease. The service launches the implementation,
+   checks its completed turn against the confirmed Gate 2 digest and
+   launches a fresh verifier for each new check. A repair reuses the
+   managed implementation session within the same generation.
+5. For one existing issue, select a separate service profile as below.
+   Omit relay, operator, installation and hook fields. Set CLI to the
+   absolute executable and any fixed arguments. Run outside Lody.
+   This command can start billable agents and write evidence and requests.
+
+   ```json
+   {"Repository":42,"Name":"example/project","Issue":17,"Label":"devloop",
+    "Workspace":"test-workspace","Machine":"test-machine","Agent":"implementer",
+    "Verifier":"read-only","CLI":["/opt/bin/lody"]}
+   ```
+
+   ```sh
+   devloop --repo example/project gate-status 17
+   devloopd -config "$PRIVATE_DIR/issue.json" -state "$PRIVATE_DIR/issue.sqlite" \
+     -report "$PRIVATE_DIR/issue-report.json" gates
+   ```
+
+## Existing verifying tasks
+
+Read the confirmed history and current PR first. When the candidate still
+matches, the daemon checks the stored Gate 2 blob and digest. An expired
+lease alone does not require a takeover for verify. An implementation
+launch requires a current lease and the owner's GitHub identity.
+
+For a missing local record, the operator may pin DEVLOOP_LEGACY_SESSION
+and DEVLOOP_LEGACY_TURN to a known implementation session and its latest
+handled user turn in single-issue mode. The service checks Lody identity,
+completion and the historical assistant reply. The reply must predate or
+coincide with the App check and contain the repository, issue reference,
+full head and Gate 2 SHA-256. A newly requested reply is ineligible.
+Keep these pins private. Never import IDs from a PR or issue comment.
+
+If the source is missing, ambiguous or mismatched, or the PR head or base
+has moved, inspect the repair_required report. No pass is recorded.
+Use the existing repair action at the latest revision and generation.
+For example, after confirming those values and the reason, save this
+request and run `devloop --repo example/project request 17 repair.json --wait`.
+
+```json
+{"v":1,"id":"restore-source-12","revision":12,"action":"repair",
+ "data":{"generation":2,"problem":"Unconfirmed implementation provenance"}}
+```
+
+Clear legacy pins and run gates again after confirming ownership. Renew
+an expired lease through the existing owner procedure. Repair retains
+Gate 1 and marks later observations stale. Repeated repairs can escalate
+to planning under the existing policy. Never edit App history.
+
+## Evidence and recovery
+
+The service signs the versioned repository, issue, revision, generation,
+PR, base, head, Gate 2 and Gate 3 digests, verdict and hashed session and
+verifier turn IDs. Only the writer validates new signatures. Confirmed
+App history replays without the current public key. Key rotation affects
+new admissions. Protect the writer, agent profiles and signer separately.
+
+- Passed verification submits verify and waits for App confirmation.
+  Gate 4 remains separate. L3 still requires manual integration.
+- Failed verification submits repair with the failed receipt in one
+  transition. Inspect first_failure and the evidence branch.
+- Blocked verification records non-passing evidence and stays verifying.
+  Resolve the cause, then set DEVLOOP_RETRY_REVISION to ISSUE:REVISION
+  for one fresh attempt. Clear it afterwards.
+- Inspect uncertain starts in the private SQLite gate_sessions table and
+  Lody before recovery. Preserve the database across restarts. Inspect
+  workflow history before retrying an unconfirmed submission.
+- Single-issue mode exits 0 at in-review, 3 on other stops, 4 at the
+  polling deadline and 2 on configuration or report errors.
+
+## Acceptance
+
+Run `python3 e2e/gates.py` with Go, Python, Git and OpenSSL supporting
+Ed25519. Inspect the printed receipt and binary hashes. The scenario
+uses real Git, the compiled service, CLI, writer and integration commands
+with simulated GitHub and Lody transports. It exercises a same-account
+L2 merge, rejection paths, blocked retry, repair, restart and a historical
+L3 candidate with an expired lease. No live session or hosted workflow
+is exercised. Next, rehearse in an explicitly selected test repository
+and workspace. Verify actual source isolation, session completion, the
+App event and manual L3 integration separately.

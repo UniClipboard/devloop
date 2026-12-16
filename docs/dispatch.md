@@ -16,6 +16,9 @@
 Run one daemon per repository. Give each its own relay scope, secrets,
 service directory, database, reports and configured Lody target. The capacity
 limit applies per process. Size the combined limits for the host.
+For [managed Gate 3](gate3.md), the service takes over worker launches
+after claim and uses a dedicated evidence clone. The coordinator-only
+instructions below apply when Verifier is unset.
 The repository owns claim,
 planning, implementation, verification, merge and release policy. A dedicated
 repository webhook sends Issues events to the Cloudflare Worker. The relay

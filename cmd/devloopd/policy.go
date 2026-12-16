@@ -16,15 +16,7 @@ import (
 func scan(ctx context.Context, c Config) (map[int]bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	name := "devloop"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	args := []string{"--repo", c.Name}
+	args := []string{}
 	if c.FixtureAPI != "" {
 		var snapshot json.RawMessage
 		if request(ctx, "GET", c.FixtureAPI+"/scan", "", &snapshot) != 200 {
@@ -41,7 +33,34 @@ func scan(ctx context.Context, c Config) (map[int]bool, error) {
 		}
 		args = append(args, "--fixture", file.Name())
 	}
-	cmd := exec.CommandContext(ctx, filepath.Join(filepath.Dir(exe), name), append(args, "scan")...)
+	var rows []struct {
+		Number   int
+		Revision *int
+		Actions  []string
+	}
+	if err := policy(ctx, c, &rows, append(args, "scan")...); err != nil || rows == nil {
+		return nil, fmt.Errorf("invalid scan result")
+	}
+	offers := map[int]bool{}
+	for _, r := range rows {
+		if _, seen := offers[r.Number]; seen || r.Number <= 0 {
+			return nil, fmt.Errorf("ambiguous scan result")
+		}
+		offers[r.Number] = r.Revision != nil && *r.Revision == 0 && len(r.Actions) == 1 && r.Actions[0] == "create"
+	}
+	return offers, nil
+}
+
+func policy(ctx context.Context, c Config, result any, args ...string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	name := "devloop"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(filepath.Dir(exe), name), append([]string{"--repo", c.Name}, args...)...)
 	cmd.WaitDelay = time.Second
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(v, "=")
@@ -57,23 +76,8 @@ func scan(ctx context.Context, c Config) (map[int]bool, error) {
 	cmd.Env = append(cmd.Env, "GH_PROMPT_DISABLED=1")
 	var out, diagnostics limited
 	cmd.Stdout, cmd.Stderr = &out, &diagnostics
-	if cmd.Run() != nil || out.overflow || diagnostics.overflow || diagnostics.data.Len() > 0 {
-		return nil, fmt.Errorf("devloop scan failed or incomplete")
+	if cmd.Run() != nil || out.overflow || diagnostics.overflow || (args[0] == "--fixture" || args[0] == "scan") && diagnostics.data.Len() > 0 {
+		return fmt.Errorf("devloop %s failed or incomplete", args[0])
 	}
-	var rows []struct {
-		Number   int
-		Revision *int
-		Actions  []string
-	}
-	if err := json.Unmarshal(out.data.Bytes(), &rows); err != nil || rows == nil {
-		return nil, fmt.Errorf("invalid scan result")
-	}
-	offers := map[int]bool{}
-	for _, r := range rows {
-		if _, seen := offers[r.Number]; seen || r.Number <= 0 {
-			return nil, fmt.Errorf("ambiguous scan result")
-		}
-		offers[r.Number] = r.Revision != nil && *r.Revision == 0 && len(r.Actions) == 1 && r.Actions[0] == "create"
-	}
-	return offers, nil
+	return json.Unmarshal(out.data.Bytes(), result)
 }

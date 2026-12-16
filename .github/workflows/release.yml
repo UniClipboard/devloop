@@ -7,6 +7,7 @@ on:
       - 'cmd/devloopd/**/*.go'
       - 'cmd/devloop/**/*.go'
       - 'internal/workflow/**/*.go'
+      - 'internal/attestation/**/*.go'
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/release.yml'
@@ -16,6 +17,7 @@ on:
       - 'cmd/devloopd/**/*.go'
       - 'cmd/devloop/**/*.go'
       - 'internal/workflow/**/*.go'
+      - 'internal/attestation/**/*.go'
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/release.yml'
@@ -35,6 +37,7 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: python3 e2e/run.py
+      - run: python3 e2e/gates.py
       - name: Build release files
         shell: bash
         run: |
