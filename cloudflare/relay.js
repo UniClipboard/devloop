@@ -9,6 +9,7 @@ export class Inbox extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.sql.exec("CREATE TABLE IF NOT EXISTS slot (id INTEGER PRIMARY KEY, delivery TEXT, received INTEGER, lease TEXT, expires INTEGER DEFAULT 0, ack INTEGER DEFAULT 0)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS slot_pending ON slot(received, id, expires) WHERE ack=0");
   }
 
   accept(delivery, issue) {
@@ -25,13 +26,42 @@ export class Inbox extends DurableObject {
   }
 }
 
+async function readBody(request, limit) {
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (chunks.length === 1) return chunks[0];
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
+}
+
 async function receive(request, env, scope, inbox) {
   const h = request.headers;
   const sig = h.get("X-Hub-Signature-256") ?? "";
   if (!/^sha256=[0-9a-f]{64}$/.test(sig)) return empty(401);
   if (Number(h.get("Content-Length")) > 1048576) return empty(413);
-  const body = await request.arrayBuffer();
-  if (body.byteLength > 1048576) return empty(413);
+  const body = await readBody(request, 1048576);
+  if (!body) return empty(413);
   const key = await crypto.subtle.importKey("raw",bytes(env.WEBHOOK),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
   const digest = Uint8Array.from(sig.slice(7).match(/../g), x => parseInt(x,16));
   if (!await crypto.subtle.verify("HMAC",key,digest,body)) return empty(401);

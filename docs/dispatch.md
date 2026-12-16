@@ -48,7 +48,7 @@ Keep its profile stable. A change to SCOPE selects a different Durable Object.
    go build -o devloopd ./cmd/devloopd
    git clone --depth=1 --filter=blob:none --sparse --branch main https://github.com/UniClipboard/UniClipboard.git policy
    git -C policy sparse-checkout set tools/issuebus
-   ./devloopd -max-parallel 4 -config worker.json -state intake.sqlite -report status.json -poll 15s dispatch
+   ./devloopd -max-parallel 4 -config worker.json -state intake.sqlite -report status.json -poll 60s dispatch
    ```
 
 5. Apply the label to each selected issue as the configured operator.
