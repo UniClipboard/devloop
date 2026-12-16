@@ -28,7 +28,10 @@ hosted rehearsal. Never run two dispatchers on the same issue.
 2. Generate one Ed25519 key per repository outside the checkout. Keep the
    private PKCS8 file on the service host. Set the repository Actions
    variable DEVLOOP_GATE_PUBLIC_KEY to the entire public PEM including
-   line breaks. Pin the reviewed action on the trusted default branch.
+   line breaks, and pass `DEVLOOP_GATE_PUBLIC_KEY: ${{ vars.DEVLOOP_GATE_PUBLIC_KEY }}`
+   in the transition workflow `env` (GitHub composite actions cannot evaluate
+   the `vars` context directly). Pin the reviewed action on the trusted
+   default branch.
 
    ```sh
    umask 077
