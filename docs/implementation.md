@@ -2,8 +2,8 @@
 
 ## Current state
 
-[Dispatch mode](dispatch.md) adds a maintainer-gated, one-at-a-time
-coordinator service. The hosted pilot reached a live repository coordinator
+[Dispatch mode](dispatch.md) adds a maintainer-gated, parallel
+coordinator service. The local acceptance run covers migration from the single-slot index, bounded admission, human waits, duplicate deliveries and restart. Follow the dispatch runbook to provision the policy checkout before upgrading. The hosted pilot reached a live repository coordinator
 with the expected delivery ID. Technical acceptance, actual merge and issue
 completion require separate evidence. No existing schedule was modified.
 

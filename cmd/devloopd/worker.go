@@ -70,25 +70,49 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 		Name     string `json:"full_name"`
 		Archived bool
 	}
-	if request(ctx, "GET", repo, token, &target) != 200 {
-		return "github_unavailable"
-	}
-	if target.ID != c.Repository || target.Name != c.Name || target.Archived {
-		return "repository_changed"
+	if !bound {
+		if request(ctx, "GET", repo, token, &target) != 200 {
+			return "github_unavailable"
+		}
+		if target.ID != c.Repository || target.Name != c.Name || target.Archived {
+			return "repository_changed"
+		}
 	}
 	var issue struct {
-		Number    int
-		State     string
-		PR        json.RawMessage `json:"pull_request"`
-		Locked    bool
-		Assignees []json.RawMessage
-		Labels    []struct{ Name string }
+		RepositoryURL string `json:"repository_url"`
+		Number        int
+		State         string
+		PR            json.RawMessage `json:"pull_request"`
+		Locked        bool
+		Assignees     []json.RawMessage
+		Labels        []struct{ Name string }
 	}
 	if request(ctx, "GET", fmt.Sprintf("%s/issues/%d", repo, c.Issue), token, &issue) != 200 {
 		return "github_unavailable"
 	}
-	if bound && issue.Number == c.Issue && issue.PR == nil && issue.State == "closed" {
-		return "closed"
+	if bound {
+		if issue.Number != c.Issue || issue.PR != nil || issue.RepositoryURL != repo {
+			return "github_unavailable"
+		}
+		if issue.State == "closed" {
+			return "closed"
+		}
+		if issue.State != "open" {
+			return "github_unavailable"
+		}
+		planning := false
+		for _, label := range issue.Labels {
+			switch label.Name {
+			case "blocked:decision", "blocked:visual", "status:needs-decision", "status:ready-for-test":
+				return "waiting"
+			case "status:planning":
+				planning = true
+			}
+		}
+		if planning {
+			return "planning"
+		}
+		return "open"
 	}
 	if issue.Number != c.Issue || issue.State != "open" || issue.PR != nil || (c.Operator != 0 && (issue.Locked || len(issue.Assignees) > 0)) {
 		return "issue_ineligible"
@@ -114,7 +138,9 @@ type Receipt struct {
 }
 
 func writeReport(path string, r Receipt) error {
-	r.Updated = time.Now().UTC()
+	if r.Mode != "dispatch" && r.Mode != "dispatch-fixture" {
+		r.Updated = time.Now().UTC()
+	}
 	f, e := os.CreateTemp(filepath.Dir(path), ".receipt-*")
 	if e != nil {
 		return e

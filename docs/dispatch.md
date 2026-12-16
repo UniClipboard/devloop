@@ -38,30 +38,55 @@ Keep its profile stable. A change to SCOPE selects a different Durable Object.
 4. Install the binary outside the checkout. On macOS use a user LaunchAgent
    with a private working directory, RunAtLoad, KeepAlive and a restart
    throttle. Supply the standalone CLI endpoints from the signed-in account.
+   Provide Git, Python 3 and an authenticated gh CLI on the service PATH.
+   The private policy checkout tracks trusted main. The daemon verifies its
+   origin and clean branch, fast-forwards it and runs the read-only scanner
+   without relay or Lody environment variables. A failed scan prevents starts.
    Never pass a parent session. Keep the service files and environment private.
 
    ```sh
    go build -o devloopd ./cmd/devloopd
-   ./devloopd -config worker.json -state intake.sqlite -report status.json -poll 15s dispatch
+   git clone --depth=1 --filter=blob:none --sparse --branch main https://github.com/UniClipboard/UniClipboard.git policy
+   git -C policy sparse-checkout set tools/issuebus
+   ./devloopd -max-parallel 4 -config worker.json -state intake.sqlite -report status.json -poll 15s dispatch
    ```
 
-5. Apply the label to one eligible new issue as the configured operator.
+5. Apply the label to each selected issue as the configured operator.
    Match the delivery GUID, Acknowledged flag, issue key and session ID.
    Open the coordinator to check its actual worktree, scan, enrollment,
    confirmed lease and child receipt. The coordinator runs the repository
    skill and obtains any required human approval. The daemon never supplies
    approval or starts a coding worker directly.
 6. Audit the App history, exact PR head, checks and merge independently.
-   The daemon keeps one active coordinator until GitHub reports closure.
-   It checks closure every five minutes. A closed issue frees capacity
-   without asserting delivery. An idle service polls the relay without a
-   model. The process budget defaults to eight hours per supervised start.
+   Inspect `status-<number>.json` for each issue. The shared report shows
+   the latest change. SQLite remains authoritative.
+
+## Admission
+
+Stop the old daemon and back up SQLite before upgrading. Startup removes the
+single-slot index and retains existing sessions. Run one service per profile.
+Persist and acknowledge each delivery before scheduling. The oldest offered
+issues start first. Only a revision-zero create offer qualifies. A historical
+issue awaiting repository policy stays pending and is checked again after
+five minutes when capacity exists. No relabeling is required.
+
+The positive `-max-parallel` limit defaults to four. Count starting and bound
+issues, including uncertain starts. Reserve capacity atomically before calling
+Lody. Each coordinator uses its own repository session and worktree. Child
+sessions do not consume an extra issue slot. Closure releases capacity without
+proving delivery. Decision, visual and manual test holds also release capacity.
+Planning requires a finished coordinator turn before releasing capacity.
+An externally resumed issue keeps its session and counts again on observation.
+This can temporarily exceed the admission limit. Never terminate existing work.
+Recheck every five minutes or 90 seconds per tracked issue, whichever is longer.
+The process budget defaults to eight hours per supervised start.
 
 ## Recovery and acceptance
 
 Run `go vet ./...` and `python3 e2e/run.py`. The dispatch fixture exercises
-a local lease, repository read, CLI argument vector and restart. Its expected
-outcome is one bound coordinator and unknown delivery. The fixture does not
+migration, duplicate leases, a local scan, limits of two and four, waiting,
+resumption and closure. The JSON receipt records seven distinct starts across
+restarts and the state of each issue after each step. The fixture does not
 exercise a hosted sender, repository policy, Lody GUI or implementation.
 
 For a pause, unload the LaunchAgent. Preserve SQLite and the remote queue.
@@ -72,3 +97,12 @@ database or rotate the hook to retry. Stop the webhook before retiring a
 deployment. Reconcile active owners before restoring another scheduler.
 The service depends on a signed-in user and available Lody machine. It does
 not provide unattended pre-login startup or automatic repair of stuck tasks.
+
+## Parallel admission failure cases
+
+A legacy one-slot database must retain its original binding. A fifth runnable
+issue must wait with four active reservations. A decision hold or completed
+planning turn must free one slot without losing the session. Resuming the
+same issue must never call create again. Missing policy evidence, a stale
+checkout, failed reads and unconfirmed starts must not authorize new work.
+An unoffered historical issue must stay queued without blocking newer work.

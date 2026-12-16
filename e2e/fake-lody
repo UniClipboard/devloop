@@ -27,7 +27,9 @@ if op == "list":
 elif op == "create":
     if mode == "dispatch":
         assert args[args.index("--repo") + 1] == "example-org/demo"
-        assert "issue #42 " in args[args.index("--prompt") + 1]
+        number = args[args.index("--title") + 1].split(":")[1]
+        data["sessionId"] = "session-" + number
+        assert f"issue #{number} " in args[args.index("--prompt") + 1]
         assert "DEVLOOP_OK" not in args[args.index("--prompt") + 1]
     else:
         assert args[args.index("--prompt") + 1] == prompt
@@ -41,7 +43,10 @@ elif op == "create":
     if mode == "wrong_machine":
         data["machineId"] = "other"
 elif op == "status":
-    assert args[2] == "session"
+    if mode == "dispatch":
+        data["sessionId"] = args[2]
+    else:
+        assert args[2] == "session"
     data.update(
         workspace={"id": "workspace"},
         agent={"agentConfigId": "agent"},
