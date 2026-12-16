@@ -21,6 +21,13 @@ does not establish that an issue has shipped.
 Run `python3 e2e/run.py` for local acceptance. The [smoke pilot](docs/v1.md)
 remains available separately. Smoke mode never requests development work.
 
+## Execution resources
+
+Use [devloop resource](docs/resources.md) to discover execution hosts, reserve
+a Windows desktop or run isolated commands. Repository verification profiles
+can run in parallel on different authorized machines. Standalone commands
+do not require an issue, an agent or a running dispatcher.
+
 ## Independent verification
 
 [Gate 3](docs/gate3.md) supports separate Lody implementation and

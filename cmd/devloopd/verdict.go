@@ -49,6 +49,13 @@ func submitVerdict(ctx context.Context, c Config, view snapshot, impl, v Receipt
 	data := map[string]any{"generation": s.Generation}
 	switch report["result"] {
 	case "passed":
+		if len(view.resourceIDs) > 0 {
+			summary, err := view.checkResourceReceipt(report["resource_receipt"])
+			if err != nil {
+				return "", err
+			}
+			receipt["resources"] = summary
+		}
 	case "failed":
 		action, phase = "repair", "repair"
 		data["problem"] = "independent verification failed"
