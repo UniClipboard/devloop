@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/UniClipboard/devloop/internal/workflow"
 	"os"
 	"os/exec"
 	"runtime"
@@ -13,13 +14,17 @@ import (
 
 const overview = `Usage: devloop [--repo OWNER/NAME] COMMAND
 
+  status    Inspect confirmed history, blockers and delivery state
+  summary   Show compact handoff state
+  next      List possible transitions for an enrolled issue
+  reconcile Compare labels and closure without writing
   init      Add discovery instructions to AGENTS.md in this directory
   doctor    Inspect local tools and platform
   issue     Prepare and submit development reports
   create    Alias for issue create
 
 Run devloop COMMAND --help for the next step.
-This version does not manage leases, approvals or delivery.`
+Use --fixture FILE before a read command to replay an offline issue array.`
 
 const issueHelp = `Usage: devloop issue COMMAND
 
@@ -61,18 +66,36 @@ func main() {
 }
 
 func run(args []string) (any, error) {
-	repo := ""
-	if len(args) > 0 && args[0] == "--repo" {
-		if len(args) < 3 || !validRepo(args[1]) {
-			return nil, errors.New("expected --repo OWNER/NAME COMMAND")
+	repo, fixture := "", ""
+	for len(args) > 0 && (args[0] == "--repo" || args[0] == "--fixture") {
+		if len(args) < 3 || args[1] == "" {
+			return nil, errors.New("expected option value and command")
 		}
-		repo, args = args[1], args[2:]
+		if args[0] == "--fixture" {
+			fixture = args[1]
+		} else {
+			if !validRepo(args[1]) {
+				return nil, errors.New("invalid repository")
+			}
+			repo = args[1]
+		}
+		args = args[2:]
 	}
 	if len(args) == 0 || args[0] == "--help" {
 		return overview, nil
 	}
 	cmd, args := args[0], args[1:]
 	help := slices.Contains(args, "--help")
+	switch cmd {
+	case "status", "summary", "next", "reconcile":
+		if help {
+			return "Usage: devloop " + cmd + " NUMBER\nRead verified App events. Use summary for handoff, status for details, next for possible actions, reconcile for drift. Stop on holds or stale ownership. No writes.", nil
+		}
+		return workflow.Run(repo, fixture, cmd, args)
+	}
+	if fixture != "" {
+		return nil, errors.New("offline inputs are read only")
+	}
 	switch cmd {
 	case "init":
 		if help {

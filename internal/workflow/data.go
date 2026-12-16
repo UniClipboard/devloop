@@ -1,0 +1,169 @@
+// Package workflow interprets confirmed repository events and GitHub snapshots.
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Objects preserve optional fields from versioned JSON records.
+type object = map[string]any
+type failure struct{ error }
+
+func require(ok bool, msg string) {
+	if !ok {
+		panic(failure{errors.New(msg)})
+	}
+}
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(failure{err})
+	}
+	return v
+}
+
+// Contain invalid inputs at the command boundary and at each independent scan row.
+func attempt(f func() any) (v any, err error) {
+	defer func() {
+		if x := recover(); x != nil {
+			if e, ok := x.(failure); ok {
+				err = e.error
+			} else {
+				panic(x)
+			}
+		}
+	}()
+	return f(), nil
+}
+func obj(v any) object { o, _ := v.(object); return o }
+func str(v any) string { s, _ := v.(string); return s }
+func text(v any) bool  { return strings.TrimSpace(str(v)) != "" }
+func num(v any) int {
+	switch n := v.(type) {
+	case int:
+		return n
+	case float64:
+		if float64(int(n)) == n {
+			return int(n)
+		}
+	}
+	return 0
+}
+func number(s string) int {
+	n, err := strconv.Atoi(s)
+	require(err == nil && n > 0, "invalid issue number")
+	return n
+}
+func array(v any) []any { a, ok := v.([]any); require(ok, "invalid or unavailable input"); return a }
+func rows(v any) []object {
+	if r, ok := v.([]object); ok {
+		return r
+	}
+	out := []object{}
+	for _, item := range array(v) {
+		o := obj(item)
+		require(o != nil, "expected object")
+		out = append(out, o)
+	}
+	return out
+}
+func list(v any) []string {
+	if v == nil {
+		return []string{}
+	}
+	if s, ok := v.([]string); ok {
+		return s
+	}
+	out := []string{}
+	for _, item := range array(v) {
+		require(text(item), "expected text")
+		out = append(out, str(item))
+	}
+	return out
+}
+func sorted(a []string) []string           { slices.Sort(a); return slices.Compact(a) }
+func one(s string, options ...string) bool { return slices.Contains(options, s) }
+func stamp(v any) time.Time                { t, _ := time.Parse(time.RFC3339Nano, str(v)); return t.UTC() }
+func iso(t time.Time) string               { return t.UTC().Format(time.RFC3339) }
+func decode(b []byte) any                  { var v any; require(json.Unmarshal(b, &v) == nil, "invalid JSON"); return v }
+func encode(v any) []byte                  { return must(json.Marshal(v)) }
+func gh(input any, args ...string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	if input != nil {
+		cmd.Stdin = strings.NewReader(string(encode(input)))
+	}
+	b, err := cmd.Output()
+	require(err == nil, "GitHub request failed")
+	return strings.TrimSpace(string(b))
+}
+func api(path string) object {
+	v := obj(decode([]byte(gh(nil, "api", path))))
+	require(v != nil, "invalid GitHub response")
+	return v
+}
+func pages(path string) []object {
+	out := []object{}
+	for _, page := range array(decode([]byte(gh(nil, "api", "--paginate", "--slurp", path)))) {
+		out = append(out, rows(page)...)
+	}
+	return out
+}
+func platform() string {
+	if runtime.GOOS == "windows" {
+		return "win32"
+	}
+	return runtime.GOOS
+}
+
+type client struct {
+	repo    string
+	offline bool
+	issues  map[int]object
+	pulls   []object
+}
+
+func (c *client) path(n int) string { return fmt.Sprintf("repos/%s/issues/%d", c.repo, n) }
+func Run(repo, fixture, cmd string, args []string) (any, error) {
+	return attempt(func() any {
+		c := &client{repo: repo, offline: fixture != "", issues: map[int]object{}}
+		if c.offline {
+			for _, i := range rows(decode(must(os.ReadFile(fixture)))) {
+				n := num(i["number"])
+				require(n > 0 && c.issues[n] == nil, "expected one issue")
+				c.issues[n] = i
+			}
+		} else if repo == "" {
+			c.repo = gh(nil, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
+			require(validRepo(c.repo), "invalid repository")
+		}
+		require(len(args) == 1, "expected one issue number")
+		n := number(args[0])
+		r := c.inspect(c.read(n))
+		switch cmd {
+		case "status":
+			return r
+		case "summary":
+			return compact(r)
+		case "next":
+			return r["actions"]
+		case "reconcile":
+			return r["drift"]
+		}
+		require(false, "unsupported command")
+		return nil
+	})
+}
+
+var validRepo = regexp.MustCompile(`^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$`).MatchString

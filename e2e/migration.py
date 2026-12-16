@@ -1,0 +1,126 @@
+"""Replay the pinned UniClipboard acceptance inputs offline against the Go binary."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import hashlib
+
+if not __debug__:
+    raise RuntimeError("Assertions required")
+parser = argparse.ArgumentParser()
+parser.add_argument("reference", type=Path)
+parser.add_argument("--stage", type=int, default=2, choices=range(2, 7))
+args = parser.parse_args()
+rev = "b88fbbad0c1233f2ecf07f98252745630ab0c85b"
+root = Path(__file__).resolve().parents[1]
+out = root / "artifacts/e2e" / f"migration-{time.time_ns()}"
+out.mkdir(parents=True)
+binary = out / "devloop"
+subprocess.run(["go", "build", "-o", binary, "./cmd/devloop"], cwd=root, check=True)
+receipt = dict(
+    stage=args.stage,
+    reference=rev,
+    live="not_run",
+    passed=False,
+    binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+    comparisons=0,
+    scenarios=[],
+)
+print(out / "receipt.json", flush=True)
+
+
+def check(*argv):
+    return subprocess.check_output(argv, cwd=work, env=env, text=True)
+
+
+def scenario(name):
+    check("python3", "-B", scripts / (name + "_e2e.py"))
+    receipt["scenarios"].append(name)
+
+
+def compare(issues, *commands):
+    path = work / "issues.json"
+    path.write_text(json.dumps(issues))
+    for cmd in commands:
+        results = []
+        for exe in ("./original", "./devloop"):
+            p = subprocess.run(
+                [exe, "--fixture", path, *cmd.split()],
+                cwd=work,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            results.append((p.returncode, json.loads(p.stdout), p.stderr))
+        assert results[0] == results[1], (cmd, results)
+        receipt["comparisons"] += 1
+
+
+try:
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        scripts = work / "tools/issuebus"
+        env = dict(
+            os.environ,
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+            GH_HOST="offline.invalid",
+            GH_TOKEN="fixture",
+            PYTHONOPTIMIZE="",
+        )
+        archive = subprocess.check_output(
+            [
+                "git",
+                "--no-replace-objects",
+                "-C",
+                args.reference,
+                "archive",
+                rev,
+                "tools/issuebus",
+                "devloop",
+            ]
+        )
+        subprocess.run(["tar", "xf", "-"], input=archive, cwd=work, check=True)
+        (work / "devloop").rename(work / "original")
+        (work / "devloop").write_bytes(binary.read_bytes())
+        (work / "devloop").chmod(0o755)
+        check("git", "init", "-q", "-b", "main")
+        check("git", "add", ".")
+        check(
+            "git",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "fixture",
+        )
+        fixtures = json.loads(
+            check(
+                "python3",
+                "-B",
+                "-c",
+                """
+import sys,json,subprocess
+sys.path.insert(0,"tools/issuebus")
+from recovery_e2e import fixture
+data=json.loads(subprocess.check_output(["python3","-B","tools/issuebus/devloop_e2e.py"]))
+print(json.dumps([fixture(events[:n]) for events in (data["merge"], data["release"]) for n in range(1,len(events)+1)]))
+""",
+            )
+        )
+        for issue in fixtures:
+            compare([issue], "status 1")
+        compare([fixtures[-1]], "summary 1", "next 1", "reconcile 1")
+        for change in (dict(updated_at="edited"), dict(performed_via_github_app=None)):
+            issue = json.loads(json.dumps(fixtures[0]))
+            issue["history"][0].update(change)
+            compare([issue], "status 1")
+        receipt["passed"] = True
+finally:
+    (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")

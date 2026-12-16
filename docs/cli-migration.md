@@ -27,7 +27,7 @@ App as the only transition writer during migration.
 
 Global options are `--repo OWNER/NAME` (otherwise gh repository discovery)
 and `--fixture FILE` (offline issue array, read-only). N means issue number.
-The Go CLI currently rejects --fixture. All upstream tests below live in tools/issuebus and end in _e2e.py.
+All upstream tests below live in tools/issuebus and end in _e2e.py.
 Local means synthetic CLI acceptance only. Pending rows still need Go support.
 
 | Original command | Behavior to preserve | Upstream scenarios | Go |
@@ -117,3 +117,12 @@ writer acceptance. Exercise the independent review collector separately.
   script call and coordinator prompt together. Verify two isolated repositories,
   one worker per confirmed lease, no second scan by a worker, restart and
   duplicate delivery. Keep the current production path until parity passes.
+
+## Reproducible acceptance
+
+Run `python3 e2e/migration.py PATH --stage 2` with a local reference Git
+repository. The runner exports only the pinned tree to a temporary directory.
+It compares every prefix of the merge and multi-channel release histories,
+compact views and rejected edits. Inspect the printed JSON receipt.
+For live reads outside UniClipboard configure DEVLOOP_BOT_LOGIN,
+DEVLOOP_BOT_ID and DEVLOOP_APP_ID from the trusted installation.
