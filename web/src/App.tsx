@@ -126,6 +126,8 @@ export function App() {
         setWorkspace(null);
       }
     } catch (err) {
+      setSession(null);
+      setWorkspace(null);
       setLoadError(err instanceof Error ? err.message : "数据源不可用");
     } finally {
       setLoading(false);
@@ -397,7 +399,7 @@ export function App() {
     );
   }
 
-  if (loading && !session) {
+  if (loading && !session && !loadError) {
     return (
       <div className="dl-auth-wrap" data-testid="loading-screen">
         <ThinkingLoader phases={["正在连接 DevLoop 数据源…"]} />
@@ -409,9 +411,11 @@ export function App() {
     return (
       <AuthGate
         dataSource={dataSource}
-        authMode={session?.mode ?? "dev-otp"}
+        authMode={session?.mode ?? "cf-access"}
         orgName={org.name}
         initialStep={initView === "otp" ? "otp" : "email"}
+        statusReason={session?.reason}
+        statusMessage={session?.message}
         dark={dark}
         onToggleTheme={() => setDark((d) => !d)}
         onSwitchToFixture={() => setDataSource(new FixtureDataSource("default", true))}

@@ -22,12 +22,23 @@ For Vite hot-reload during frontend development (`vite.config.ts` proxies `/api`
 cd web && npm run dev
 ```
 
-## Authentication (`-auth`)
+## Authentication (`-auth` and Cloudflare Pages Functions)
 
 | Mode | Behavior |
 |---|---|
-| `cf-access` | Verifies RS256 `Cf-Access-Jwt-Assertion` (or `CF_Authorization` cookie) against `${DEVLOOP_CF_TEAM_URL}/cdn-cgi/access/certs`, checking `aud` (`DEVLOOP_CF_AUD`), `iss`, `exp`, and `DEVLOOP_UI_ALLOWLIST`. Logout redirects to `/cdn-cgi/access/logout`. |
-| `dev-otp` | Loopback-only 6-digit email OTP (`482910` or `DEVLOOP_UI_DEV_PIN`) issuing an HttpOnly `devloop_session` cookie. Rejects emails outside `DEVLOOP_UI_ALLOWLIST` with `403`. |
+| `cf-access` (local `devloopd ui` or Cloudflare Pages Functions) | Verifies RS256 `Cf-Access-Jwt-Assertion` (or `CF_Authorization` cookie) against `${CF_ACCESS_TEAM_URL}/cdn-cgi/access/certs`, checking `aud` (`CF_ACCESS_AUD`), `iss`, `exp`, and optional `DEVLOOP_UI_ALLOWLIST`. Email OTP is sent and verified by Cloudflare Access at the edge; logout redirects to `/cdn-cgi/access/logout`. |
+| `dev-otp` (loopback only) | Loopback-only 6-digit email OTP (`482910` or `DEVLOOP_UI_DEV_PIN`) issuing an HttpOnly `devloop_session` cookie. Rejects emails outside `DEVLOOP_UI_ALLOWLIST` with `403`. |
+
+### Cloudflare Pages Deployment (`web/` + `web/functions/api/v1/[[path]].ts`)
+
+When connecting Cloudflare Pages directly to GitHub (`Root directory: web`, `Build command: npm run build`, `Build output directory: dist`, `NODE_VERSION=22`), Cloudflare Pages automatically deploys `web/functions/api/v1/[[path]].ts`:
+
+- `CF_ACCESS_TEAM_URL` (required, or `DEVLOOP_CF_TEAM_URL`): e.g. `https://<team>.cloudflareaccess.com`
+- `CF_ACCESS_AUD` (required, or `DEVLOOP_CF_AUD`): Application Audience (AUD) Tag from Cloudflare Zero Trust Access
+- `DEVLOOP_UI_ALLOWLIST` (optional): comma-separated allowed operator emails
+- `DEVLOOP_API_ORIGIN` (optional): upstream `devloopd ui` URL (e.g. via Cloudflare Tunnel). When omitted, authenticated requests receive an interactive synthetic workspace (`source: "pages:fixture"`).
+
+The Functions handler is strictly fail-closed: if `CF_ACCESS_TEAM_URL` or `CF_ACCESS_AUD` is unset, `GET /api/v1/auth/session` returns `authenticated: false` (`reason: "cf_access_unconfigured"`) and all protected `/api/v1/*` endpoints return `401`. If the frontend is hosted statically without `/api/v1/*` mounted (`200 text/html` SPA fallback), `HttpDataSource` throws `ApiNotMountedError` and the UI renders `datasource-error` (with a 1-click fixture preview fallback) instead of falling back to the `dev-otp` form (preventing `405 Method Not Allowed`).
 
 ## Swappable Data Sources (Real vs. E2E / UI AI Automation)
 
@@ -73,6 +84,9 @@ Set `{"mode": "primary"}` to switch back to the primary SQLite store. Without `-
 | Failure case | Expected observation |
 |---|---|
 | Missing, expired, wrong-AUD, or non-allowlisted CF Access JWT | `401` on all protected `/api/v1/*` routes |
+| `CF_ACCESS_TEAM_URL` / `CF_ACCESS_AUD` unset on Cloudflare Pages | Fail-closed: `authenticated: false` (`cf_access_unconfigured`), `401` on protected routes, `AuthGate` displays exact missing env vars |
+| Pure static host returning `200 text/html` SPA fallback on `/api/v1/*` | `HttpDataSource` throws `ApiNotMountedError`; UI renders `datasource-error` with `fallback-fixture-btn` (no `dev-otp` POST form, no `405`) |
+| `POST /api/v1/auth/otp/request` on Cloudflare Pages (`cf-access` mode) | Returns `400` JSON explaining Cloudflare Access edge OTP flow (never `405`) |
 | Non-allowlisted email or wrong OTP in `dev-otp` mode | `403` on request / `401` on verify |
 | Empty or fresh SQLite database without `intake` table | Returns empty `tasks: []`, UI renders `empty-task-list` without crashing |
 | Unknown token count or unverified GUI in SQLite receipt | `tokens: null` (`unknown`) and `guiConfirmed: false` (`unknown`) preserved faithfully |
@@ -84,7 +98,7 @@ Set `{"mode": "primary"}` to switch back to the primary SQLite store. Without `-
 ```sh
 go vet ./...
 go test -v ./cmd/devloopd/...
-cd web && npm run build && cd ..
+cd web && npm run build && npm run test:functions && cd ..
 python3 e2e/run.py
 python3 e2e/test_ui.py
 ```

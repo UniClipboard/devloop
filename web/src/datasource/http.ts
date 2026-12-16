@@ -6,6 +6,17 @@ import type {
   WorkspaceSnapshot,
 } from "./types";
 
+export class ApiNotMountedError extends Error {
+  readonly code = "API_NOT_MOUNTED" as const;
+
+  constructor(path: string, contentType: string) {
+    super(
+      `API 端点 ${path} 返回了非 JSON 响应（${contentType || "unknown"}）。当前部署可能仅提供静态资源，未挂载 /api/v1 后端或 Cloudflare Pages Functions。`,
+    );
+    this.name = "ApiNotMountedError";
+  }
+}
+
 export class HttpDataSource implements DevLoopDataSource {
   readonly kind = "api" as const;
   readonly label = "Live API";
@@ -27,12 +38,17 @@ export class HttpDataSource implements DevLoopDataSource {
     if (res.status === 204) {
       return undefined as T;
     }
-    const data = await res.json().catch(() => ({}));
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    const isJson = contentType.includes("application/json");
     if (!res.ok) {
+      const data = isJson ? await res.json().catch(() => ({})) : {};
       const msg = (data as { error?: string })?.error || `HTTP ${res.status}`;
       throw new Error(msg);
     }
-    return data as T;
+    if (!isJson) {
+      throw new ApiNotMountedError(path, contentType);
+    }
+    return (await res.json()) as T;
   }
 
   getSession(): Promise<AuthSession> {

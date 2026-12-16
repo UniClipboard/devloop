@@ -45,4 +45,4 @@ export function resolveInitialDataSource(): DevLoopDataSource {
 
 export * from "./types";
 export { FixtureDataSource, buildFixtureScenario } from "./fixture";
-export { HttpDataSource } from "./http";
+export { ApiNotMountedError, HttpDataSource } from "./http";

@@ -15,6 +15,8 @@ export interface AuthSession {
   email?: string;
   org: OrgProfile;
   logoutUrl?: string;
+  reason?: string;
+  message?: string;
 }
 
 export interface DaemonStatus {
