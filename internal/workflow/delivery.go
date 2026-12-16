@@ -176,7 +176,7 @@ func (c *client) evaluateCandidate(s object) (policy.EvalResult, object) {
 	return res, pr
 }
 
-func (c *client) decision(s object, verifier string) string {
+func (c *client) decisionWithPR(s object, verifier string) (policy.EvalResult, object) {
 	k := obj(s["candidate"])
 	res, pr := c.evaluateCandidate(s)
 	if res.Policy.Gates.Gate3.Mode == "independent" && k["session_verified"] != true {
@@ -184,10 +184,31 @@ func (c *client) decision(s object, verifier string) string {
 			require(text(verifier) && text(login) && !strings.EqualFold(verifier, str(login)), "independent Gate 3 required")
 		}
 	}
-	return res.Level
+	return res, pr
 }
+
+func (c *client) decisionResult(s object, verifier string) policy.EvalResult {
+	res, _ := c.decisionWithPR(s, verifier)
+	return res
+}
+
+func (c *client) decision(s object, verifier string) string {
+	return c.decisionResult(s, verifier).Level
+}
+
+func validatePRMedia(p, prREST object, eval policy.EvalResult) {
+	if !eval.Policy.Gates.Gate4.RequirePRMedia {
+		return
+	}
+	body := str(p["body"])
+	if _, hasBody := p["body"]; !hasBody && prREST != nil {
+		body = str(prREST["body"])
+	}
+	require(policy.HasUploadedPRMedia(body), policy.PRMediaMissingError)
+}
+
 func (c *client) validatePR(n int, k object, a string, d object) object {
-	fields := "baseRefName,headRefOid,baseRefOid,reviewDecision,statusCheckRollup,state,mergeCommit,isDraft,closingIssuesReferences"
+	fields := "baseRefName,headRefOid,baseRefOid,reviewDecision,statusCheckRollup,state,mergeCommit,isDraft,closingIssuesReferences,body"
 	if a == "approve" {
 		fields += ",mergeStateStatus"
 	}

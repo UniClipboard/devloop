@@ -82,9 +82,9 @@ func (c *client) integrate(n int, p object, actor, token string) object {
 	require(s["phase"] == "verified" && one("merge", list(r["actions"])...), "stale approval")
 	k := obj(s["candidate"])
 	pol := c.policy()
-	l := c.decision(s, str(nested(s, "observations", "3")["actor"]))
-	if pol.LevelSpecFor(l).Policy.Gates.Gate4.Merge == "manual" {
-		return object{"level": l, "status": "manual integration required"}
+	eval, prREST := c.decisionWithPR(s, str(nested(s, "observations", "3")["actor"]))
+	if eval.Policy.Gates.Gate4.Merge == "manual" {
+		return object{"level": eval.Level, "status": "manual integration required"}
 	}
 	pr := num(k["pr"])
 	current := func() object { return c.pr(pr, "state,mergeCommit") }
@@ -107,6 +107,7 @@ func (c *client) integrate(n int, p object, actor, token string) object {
 			require(state != "CHANGES_REQUESTED", "requested changes")
 		}
 		view := c.validatePR(n, k, "approve", nil)
+		validatePRMedia(view, prREST, eval)
 		c.ci(k, view, false)
 		c.issues = map[int]object{}
 		c.pulls = nil

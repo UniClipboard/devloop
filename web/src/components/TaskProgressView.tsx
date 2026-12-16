@@ -657,6 +657,16 @@ export function TaskProgressView({
                 {task.pr.startsWith("PR ") ? task.pr : `PR ${task.pr}`}
               </Badge>
             )}
+            {task.progress?.requirePRMedia && (
+              <Badge tone="warning" size="sm">
+                需视觉附件
+              </Badge>
+            )}
+            {task.progress?.prGuards?.map((g) => (
+              <Badge key={g} tone="info" size="sm">
+                guard:{g}
+              </Badge>
+            ))}
           </div>
         </div>
 

@@ -22,11 +22,14 @@ type Config struct {
 	Version      int                `yaml:"version" json:"version"`
 	Repository   RepositoryConfig   `yaml:"repository" json:"repository"`
 	Levels       LevelsConfig       `yaml:"levels" json:"levels"`
+	PRGuards     []PRGuard          `yaml:"pr_guards" json:"pr_guards,omitempty"`
 	Verification VerificationConfig `yaml:"verification" json:"verification"`
 	Invariants   []Invariant        `yaml:"invariants" json:"invariants,omitempty"`
 	CI           CIConfig           `yaml:"ci" json:"ci"`
 	Lifecycle    LifecycleConfig    `yaml:"lifecycle" json:"lifecycle"`
 	Reviews      ReviewsConfig      `yaml:"reviews" json:"reviews"`
+
+	v1HasTiers bool
 }
 
 type RepositoryConfig struct {
@@ -46,16 +49,39 @@ type CapabilitiesConfig struct {
 type LevelsConfig struct {
 	Default     string            `yaml:"default" json:"default"`
 	Escalations EscalationsConfig `yaml:"escalations" json:"escalations"`
-	L0          *LevelSpec        `yaml:"L0" json:"L0,omitempty"`
-	L1          *LevelSpec        `yaml:"L1" json:"L1,omitempty"`
-	L2          *LevelSpec        `yaml:"L2" json:"L2,omitempty"`
-	L3          *LevelSpec        `yaml:"L3" json:"L3,omitempty"`
+	Tiers       []TierSpec        `yaml:"tiers" json:"tiers,omitempty"`
+
+	// Legacy version: 1 level keys. Decoded and normalized into Tiers.
+	L0 *LevelSpec `yaml:"L0" json:"L0,omitempty"`
+	L1 *LevelSpec `yaml:"L1" json:"L1,omitempty"`
+	L2 *LevelSpec `yaml:"L2" json:"L2,omitempty"`
+	L3 *LevelSpec `yaml:"L3" json:"L3,omitempty"`
 }
 
 type EscalationsConfig struct {
 	MultiOutcome    string `yaml:"multi_outcome" json:"multi_outcome"`
 	ReleaseChannels string `yaml:"release_channels" json:"release_channels"`
 	IndependentFlag string `yaml:"independent_flag" json:"independent_flag"`
+}
+
+// TierSpec defines one ordered risk tier in levels.tiers (lowest index 0 -> highest index N-1).
+type TierSpec struct {
+	ID            string      `yaml:"id" json:"id"`
+	Kind          string      `yaml:"kind" json:"kind"`
+	Description   string      `yaml:"description" json:"description,omitempty"`
+	Match         LevelMatch  `yaml:"match" json:"match"`
+	Policy        LevelPolicy `yaml:"policy" json:"policy"`
+	matchDisabled bool
+}
+
+// PRGuard defines an orthogonal path-matched PR constraint composed onto any resolved tier.
+type PRGuard struct {
+	ID                string   `yaml:"id" json:"id"`
+	Description       string   `yaml:"description" json:"description,omitempty"`
+	MatchPaths        []string `yaml:"match_paths" json:"match_paths"`
+	ExcludePaths      []string `yaml:"exclude_paths" json:"exclude_paths,omitempty"`
+	RequirePRMedia    bool     `yaml:"require_pr_media" json:"require_pr_media,omitempty"`
+	RequireHumanGate4 bool     `yaml:"require_human_gate4" json:"require_human_gate4,omitempty"`
 }
 
 type LevelSpec struct {
@@ -65,16 +91,22 @@ type LevelSpec struct {
 }
 
 type LevelMatch struct {
-	AllPathsMatch bool     `yaml:"all_paths_match" json:"all_paths_match,omitempty"`
-	Paths         []string `yaml:"paths" json:"paths,omitempty"`
-	PathRegexes   []string `yaml:"path_regexes" json:"path_regexes,omitempty"`
-	ExcludePaths  []string `yaml:"exclude_paths" json:"exclude_paths,omitempty"`
-	Branches      []string `yaml:"branches" json:"branches,omitempty"`
-	MinFiles      int      `yaml:"min_files" json:"min_files,omitempty"`
-	MaxFiles      int      `yaml:"max_files" json:"max_files,omitempty"`
-	MinDirs       int      `yaml:"min_dirs" json:"min_dirs,omitempty"`
-	MaxDirs       int      `yaml:"max_dirs" json:"max_dirs,omitempty"`
-	IgnoreL0Dirs  bool     `yaml:"ignore_l0_dirs" json:"ignore_l0_dirs,omitempty"`
+	AllPathsMatch         bool     `yaml:"all_paths_match" json:"all_paths_match,omitempty"`
+	Paths                 []string `yaml:"paths" json:"paths,omitempty"`
+	PathRegexes           []string `yaml:"path_regexes" json:"path_regexes,omitempty"`
+	ExcludePaths          []string `yaml:"exclude_paths" json:"exclude_paths,omitempty"`
+	Branches              []string `yaml:"branches" json:"branches,omitempty"`
+	MinFiles              int      `yaml:"min_files" json:"min_files,omitempty"`
+	MaxFiles              int      `yaml:"max_files" json:"max_files,omitempty"`
+	MinDirs               int      `yaml:"min_dirs" json:"min_dirs,omitempty"`
+	MaxDirs               int      `yaml:"max_dirs" json:"max_dirs,omitempty"`
+	IgnoreLowerAllowlists bool     `yaml:"ignore_lower_allowlists" json:"ignore_lower_allowlists,omitempty"`
+	IgnoreL0Dirs          bool     `yaml:"ignore_l0_dirs" json:"ignore_l0_dirs,omitempty"`
+	AllowLowerAllowlist   bool     `yaml:"allow_lower_allowlist" json:"allow_lower_allowlist,omitempty"`
+}
+
+func (m LevelMatch) ignoreLower() bool {
+	return m.IgnoreLowerAllowlists || m.IgnoreL0Dirs
 }
 
 type LevelPolicy struct {
@@ -102,8 +134,9 @@ type Gate3Policy struct {
 }
 
 type Gate4Policy struct {
-	Approve string `yaml:"approve" json:"approve"`
-	Merge   string `yaml:"merge" json:"merge"`
+	Approve        string `yaml:"approve" json:"approve"`
+	Merge          string `yaml:"merge" json:"merge"`
+	RequirePRMedia bool   `yaml:"require_pr_media" json:"require_pr_media,omitempty"`
 }
 
 type VerificationConfig struct {
@@ -167,10 +200,18 @@ type ReviewsConfig struct {
 	AutoEnroll bool     `yaml:"auto_enroll" json:"auto_enroll,omitempty"`
 }
 
-var validLevels = []string{"L0", "L1", "L2", "L3"}
-var validCapName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+var (
+	validV1Levels = []string{"L0", "L1", "L2", "L3"}
+	validTierID   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{0,31}$`)
+	validCapName  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+)
 
-// Parse strictly decodes and validates a YAML policy document.
+// IsValidTierID reports whether id matches the allowed tier identifier syntax.
+func IsValidTierID(id string) bool {
+	return validTierID.MatchString(id)
+}
+
+// Parse strictly decodes and validates a YAML policy document (version 1 or 2).
 // Unknown fields are rejected fail-closed.
 func Parse(data []byte) (*Config, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
@@ -185,6 +226,9 @@ func Parse(data []byte) (*Config, error) {
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
 		return nil, errors.New("policy YAML must contain a single document")
+	}
+	if cfg.Version == 1 && len(cfg.Levels.Tiers) > 0 {
+		cfg.v1HasTiers = true
 	}
 	cfg.applyDefaults()
 	if err := cfg.Validate(); err != nil {
@@ -206,30 +250,13 @@ func (c *Config) applyDefaults() {
 	if len(c.Repository.Capabilities.Tools) == 0 {
 		c.Repository.Capabilities.Tools = []string{"git", "gh", "go", "bun"}
 	}
-	if c.Levels.Default == "" {
-		c.Levels.Default = "L1"
+
+	if c.Version == 1 && !c.v1HasTiers {
+		c.normalizeV1Levels()
+	} else if c.Version == 2 {
+		c.applyV2LevelDefaults()
 	}
-	if c.Levels.Escalations.MultiOutcome == "" {
-		c.Levels.Escalations.MultiOutcome = "L2"
-	}
-	if c.Levels.Escalations.ReleaseChannels == "" {
-		c.Levels.Escalations.ReleaseChannels = "L2"
-	}
-	if c.Levels.Escalations.IndependentFlag == "" {
-		c.Levels.Escalations.IndependentFlag = "L2"
-	}
-	if c.Levels.L0 != nil {
-		applyLevelPolicyDefaults("L0", &c.Levels.L0.Policy)
-	}
-	if c.Levels.L1 != nil {
-		applyLevelPolicyDefaults("L1", &c.Levels.L1.Policy)
-	}
-	if c.Levels.L2 != nil {
-		applyLevelPolicyDefaults("L2", &c.Levels.L2.Policy)
-	}
-	if c.Levels.L3 != nil {
-		applyLevelPolicyDefaults("L3", &c.Levels.L3.Policy)
-	}
+
 	if c.CI.ConditionalSkips.AllowGitHubActionsSkipped == nil {
 		t := true
 		c.CI.ConditionalSkips.AllowGitHubActionsSkipped = &t
@@ -261,18 +288,219 @@ func (c *Config) applyDefaults() {
 			p.OnUnavailable = "queue"
 		}
 	}
+	top := c.TopLevel()
 	for i := range c.Invariants {
 		inv := &c.Invariants[i]
 		if inv.OnViolation == "" {
 			inv.OnViolation = "escalate"
 		}
 		if inv.OnViolation == "escalate" && inv.EscalateTo == "" {
-			inv.EscalateTo = "L3"
+			inv.EscalateTo = top
 		}
 	}
 }
 
-func applyLevelPolicyDefaults(level string, p *LevelPolicy) {
+func (c *Config) normalizeV1Levels() {
+	referenced := map[string]bool{}
+	for _, ref := range []string{
+		c.Levels.Default,
+		c.Levels.Escalations.MultiOutcome,
+		c.Levels.Escalations.ReleaseChannels,
+		c.Levels.Escalations.IndependentFlag,
+	} {
+		if ref != "" {
+			referenced[ref] = true
+		}
+	}
+	for _, inv := range c.Invariants {
+		if inv.EscalateTo != "" {
+			referenced[inv.EscalateTo] = true
+		}
+	}
+
+	v1Entries := []struct {
+		id   string
+		kind string
+		spec *LevelSpec
+	}{
+		{"L0", "allowlist", c.Levels.L0},
+		{"L1", "allowlist", c.Levels.L1},
+		{"L2", "escalate", c.Levels.L2},
+		{"L3", "escalate", c.Levels.L3},
+	}
+
+	tiers := make([]TierSpec, 0, 4)
+	for _, entry := range v1Entries {
+		if entry.spec != nil {
+			applyV1LevelPolicyDefaults(entry.id, &entry.spec.Policy)
+			m := entry.spec.Match
+			if m.IgnoreL0Dirs {
+				m.IgnoreLowerAllowlists = true
+			}
+			if entry.id == "L2" {
+				m.AllowLowerAllowlist = true
+			}
+			tiers = append(tiers, TierSpec{
+				ID:          entry.id,
+				Kind:        entry.kind,
+				Description: entry.spec.Description,
+				Match:       m,
+				Policy:      entry.spec.Policy,
+			})
+		} else if referenced[entry.id] && entry.id != "L3" {
+			// Preserve backward compatibility for v1 policies that explicitly reference
+			// an omitted L0/L1/L2 level (e.g. default: L1 without an L1 block).
+			var p LevelPolicy
+			applyV1LevelPolicyDefaults(entry.id, &p)
+			tiers = append(tiers, TierSpec{
+				ID:            entry.id,
+				Kind:          entry.kind,
+				Policy:        p,
+				matchDisabled: true,
+			})
+		}
+	}
+	c.Levels.Tiers = tiers
+
+	if c.Levels.Default == "" {
+		switch {
+		case c.Levels.L1 != nil:
+			c.Levels.Default = "L1"
+		case c.Levels.L2 != nil:
+			c.Levels.Default = "L2"
+		case c.Levels.L0 != nil:
+			c.Levels.Default = "L0"
+		case c.Levels.L3 != nil:
+			c.Levels.Default = "L3"
+		default:
+			c.Levels.Default = "L1"
+		}
+	}
+	defaultEsc := "L3"
+	if c.Levels.L2 != nil {
+		defaultEsc = "L2"
+	}
+	if c.Levels.Escalations.MultiOutcome == "" {
+		c.Levels.Escalations.MultiOutcome = defaultEsc
+	}
+	if c.Levels.Escalations.ReleaseChannels == "" {
+		c.Levels.Escalations.ReleaseChannels = defaultEsc
+	}
+	if c.Levels.Escalations.IndependentFlag == "" {
+		c.Levels.Escalations.IndependentFlag = defaultEsc
+	}
+}
+
+func (c *Config) applyV2LevelDefaults() {
+	for i := range c.Levels.Tiers {
+		t := &c.Levels.Tiers[i]
+		if t.Match.IgnoreL0Dirs {
+			t.Match.IgnoreLowerAllowlists = true
+		}
+		isTop := i == len(c.Levels.Tiers)-1
+		applyV2TierPolicyDefaults(t.Kind, isTop, &t.Policy)
+	}
+	if len(c.Levels.Tiers) == 0 {
+		return
+	}
+	if c.Levels.Default == "" {
+		c.Levels.Default = c.Levels.Tiers[0].ID
+	}
+	defaultEsc := c.lowestEscalateID()
+	if defaultEsc == "" {
+		defaultEsc = c.TopLevel()
+	}
+	if c.Levels.Escalations.MultiOutcome == "" {
+		c.Levels.Escalations.MultiOutcome = defaultEsc
+	}
+	if c.Levels.Escalations.ReleaseChannels == "" {
+		c.Levels.Escalations.ReleaseChannels = defaultEsc
+	}
+	if c.Levels.Escalations.IndependentFlag == "" {
+		c.Levels.Escalations.IndependentFlag = defaultEsc
+	}
+}
+
+func applyV2TierPolicyDefaults(kind string, isTop bool, p *LevelPolicy) {
+	if isTop {
+		if p.Intake == "" {
+			p.Intake = "coordinator"
+		}
+		if p.AgentTier == "" {
+			p.AgentTier = "reasoning"
+		}
+		if p.Gates.Gate1 == "" {
+			p.Gates.Gate1 = "required_human"
+		}
+		if p.Gates.Gate2.Mode == "" {
+			p.Gates.Gate2.Mode = "local_cmd"
+		}
+		if p.Gates.Gate3.Mode == "" {
+			p.Gates.Gate3.Mode = "independent"
+		}
+		if p.Gates.Gate3.Mode == "independent" && p.Gates.Gate3.VerifierTier == "" {
+			p.Gates.Gate3.VerifierTier = "verifier"
+		}
+		if p.Gates.Gate4.Approve == "" {
+			p.Gates.Gate4.Approve = "human"
+		}
+		if p.Gates.Gate4.Merge == "" {
+			p.Gates.Gate4.Merge = "manual"
+		}
+		return
+	}
+	if kind == "escalate" {
+		if p.Intake == "" {
+			p.Intake = "daemon"
+		}
+		if p.AgentTier == "" {
+			p.AgentTier = "standard"
+		}
+		if p.Gates.Gate1 == "" {
+			p.Gates.Gate1 = "on_plan"
+		}
+		if p.Gates.Gate2.Mode == "" {
+			p.Gates.Gate2.Mode = "local_cmd"
+		}
+		if p.Gates.Gate3.Mode == "" {
+			p.Gates.Gate3.Mode = "independent"
+		}
+		if p.Gates.Gate3.Mode == "independent" && p.Gates.Gate3.VerifierTier == "" {
+			p.Gates.Gate3.VerifierTier = "verifier"
+		}
+		if p.Gates.Gate4.Approve == "" {
+			p.Gates.Gate4.Approve = "auto"
+		}
+		if p.Gates.Gate4.Merge == "" {
+			p.Gates.Gate4.Merge = "auto_squash"
+		}
+		return
+	}
+	// allowlist default
+	if p.Intake == "" {
+		p.Intake = "daemon"
+	}
+	if p.AgentTier == "" {
+		p.AgentTier = "fast"
+	}
+	if p.Gates.Gate1 == "" {
+		p.Gates.Gate1 = "on_plan"
+	}
+	if p.Gates.Gate2.Mode == "" {
+		p.Gates.Gate2.Mode = "local_cmd"
+	}
+	if p.Gates.Gate3.Mode == "" {
+		p.Gates.Gate3.Mode = "ci_only"
+	}
+	if p.Gates.Gate4.Approve == "" {
+		p.Gates.Gate4.Approve = "auto"
+	}
+	if p.Gates.Gate4.Merge == "" {
+		p.Gates.Gate4.Merge = "auto_squash"
+	}
+}
+
+func applyV1LevelPolicyDefaults(level string, p *LevelPolicy) {
 	switch level {
 	case "L0":
 		if p.Intake == "" {
@@ -370,8 +598,8 @@ func applyLevelPolicyDefaults(level string, p *LevelPolicy) {
 
 // Validate checks every constraint fail-closed.
 func (c *Config) Validate() error {
-	if c.Version != 1 {
-		return fmt.Errorf("unsupported policy version %d (expected 1)", c.Version)
+	if c.Version != 1 && c.Version != 2 {
+		return fmt.Errorf("unsupported policy version %d (expected 1 or 2)", c.Version)
 	}
 	if strings.TrimSpace(c.Repository.DispatchLabel) == "" {
 		return errors.New("repository.dispatch_label must be non-empty")
@@ -401,42 +629,111 @@ func (c *Config) Validate() error {
 		}
 	}
 
-	if !slices.Contains(validLevels, c.Levels.Default) {
-		return fmt.Errorf("invalid levels.default %q", c.Levels.Default)
+	if c.Version == 1 {
+		if c.v1HasTiers {
+			return errors.New("levels.tiers requires policy version 2")
+		}
+		if c.Levels.L3 == nil {
+			return errors.New("levels.L3 must be defined")
+		}
+		if !slices.Contains(validV1Levels, c.Levels.Default) {
+			return fmt.Errorf("invalid levels.default %q", c.Levels.Default)
+		}
+		for name, lvl := range map[string]string{
+			"multi_outcome":    c.Levels.Escalations.MultiOutcome,
+			"release_channels": c.Levels.Escalations.ReleaseChannels,
+			"independent_flag": c.Levels.Escalations.IndependentFlag,
+		} {
+			if !slices.Contains(validV1Levels, lvl) {
+				return fmt.Errorf("invalid levels.escalations.%s %q", name, lvl)
+			}
+		}
+		// Ensure Tiers is populated even when Config was constructed directly in Go.
+		if len(c.Levels.Tiers) == 0 {
+			c.normalizeV1Levels()
+		}
+	} else {
+		if c.Levels.L0 != nil || c.Levels.L1 != nil || c.Levels.L2 != nil || c.Levels.L3 != nil {
+			return errors.New("levels.L0-L3 keys require policy version 1; use levels.tiers in version 2")
+		}
+		if len(c.Levels.Tiers) == 0 {
+			return errors.New("levels.tiers must contain at least one tier")
+		}
+	}
+
+	seenTiers := map[string]bool{}
+	for i := range c.Levels.Tiers {
+		t := &c.Levels.Tiers[i]
+		if !validTierID.MatchString(t.ID) {
+			return fmt.Errorf("invalid tier id %q in levels.tiers[%d]", t.ID, i)
+		}
+		if seenTiers[t.ID] {
+			return fmt.Errorf("duplicate tier id %q in levels.tiers", t.ID)
+		}
+		seenTiers[t.ID] = true
+		if !slices.Contains([]string{"allowlist", "escalate"}, t.Kind) {
+			return fmt.Errorf("levels.%s.kind invalid: %q (expected allowlist or escalate)", t.ID, t.Kind)
+		}
+		if t.Match.AllowLowerAllowlist && t.Kind != "escalate" {
+			return fmt.Errorf("levels.%s.match.allow_lower_allowlist is only valid on escalate tiers", t.ID)
+		}
+		if err := validateLevelSpec(t.ID, &LevelSpec{
+			Description: t.Description,
+			Match:       t.Match,
+			Policy:      t.Policy,
+		}); err != nil {
+			return err
+		}
+	}
+
+	if !c.HasLevel(c.Levels.Default) {
+		return fmt.Errorf("invalid levels.default %q (not a declared tier)", c.Levels.Default)
 	}
 	for name, lvl := range map[string]string{
 		"multi_outcome":    c.Levels.Escalations.MultiOutcome,
 		"release_channels": c.Levels.Escalations.ReleaseChannels,
 		"independent_flag": c.Levels.Escalations.IndependentFlag,
 	} {
-		if !slices.Contains(validLevels, lvl) {
-			return fmt.Errorf("invalid levels.escalations.%s %q", name, lvl)
+		if !c.HasLevel(lvl) {
+			return fmt.Errorf("invalid levels.escalations.%s %q (not a declared tier)", name, lvl)
 		}
 	}
-	if c.Levels.L3 == nil {
-		return errors.New("levels.L3 must be defined")
+
+	// Security invariants on the highest-ranked tier.
+	top := c.Levels.Tiers[len(c.Levels.Tiers)-1]
+	if top.Policy.Gates.Gate4.Merge != "manual" {
+		return fmt.Errorf("top level %s policy.gates.gate4.merge must be manual", top.ID)
 	}
-	for _, entry := range []struct {
-		name string
-		spec *LevelSpec
-	}{
-		{"L0", c.Levels.L0},
-		{"L1", c.Levels.L1},
-		{"L2", c.Levels.L2},
-		{"L3", c.Levels.L3},
-	} {
-		if entry.spec == nil {
-			continue
+	if top.Policy.Gates.Gate4.Approve != "human" {
+		return fmt.Errorf("top level %s policy.gates.gate4.approve must be human", top.ID)
+	}
+	if top.Policy.Batch {
+		return fmt.Errorf("top level %s policy.batch cannot be true", top.ID)
+	}
+
+	// Validate orthogonal pr_guards.
+	seenGuards := map[string]bool{}
+	for _, g := range c.PRGuards {
+		if !validCapName.MatchString(g.ID) {
+			return fmt.Errorf("invalid pr_guard id %q", g.ID)
 		}
-		if err := validateLevelSpec(entry.name, entry.spec); err != nil {
-			return err
+		if seenGuards[g.ID] {
+			return fmt.Errorf("duplicate pr_guard id %q", g.ID)
 		}
-	}
-	if c.Levels.L3.Policy.Gates.Gate4.Merge != "manual" {
-		return errors.New("levels.L3.policy.gates.gate4.merge must be manual")
-	}
-	if c.Levels.L3.Policy.Batch {
-		return errors.New("levels.L3.policy.batch cannot be true")
+		seenGuards[g.ID] = true
+		if len(g.MatchPaths) == 0 {
+			return fmt.Errorf("pr_guard %q requires at least one match_paths pattern", g.ID)
+		}
+		for _, pat := range g.MatchPaths {
+			if err := ValidateGlob(pat); err != nil {
+				return fmt.Errorf("pr_guard %q match_paths: %w", g.ID, err)
+			}
+		}
+		for _, pat := range g.ExcludePaths {
+			if err := ValidateGlob(pat); err != nil {
+				return fmt.Errorf("pr_guard %q exclude_paths: %w", g.ID, err)
+			}
+		}
 	}
 
 	seenProfiles := map[string]bool{}
@@ -497,7 +794,7 @@ func (c *Config) Validate() error {
 		if !slices.Contains([]string{"escalate", "block"}, inv.OnViolation) {
 			return fmt.Errorf("invariant %q has invalid on_violation %q", inv.ID, inv.OnViolation)
 		}
-		if inv.OnViolation == "escalate" && !slices.Contains(validLevels, inv.EscalateTo) {
+		if inv.OnViolation == "escalate" && !c.HasLevel(inv.EscalateTo) {
 			return fmt.Errorf("invariant %q has invalid escalate_to %q", inv.ID, inv.EscalateTo)
 		}
 	}
@@ -580,24 +877,125 @@ func validateLevelSpec(name string, s *LevelSpec) error {
 	return nil
 }
 
-// LevelSpecFor returns the LevelSpec for level (L0-L3), falling back to safe defaults if nil.
-func (c *Config) LevelSpecFor(level string) LevelSpec {
-	var spec *LevelSpec
-	switch level {
-	case "L0":
-		spec = c.Levels.L0
-	case "L1":
-		spec = c.Levels.L1
-	case "L2":
-		spec = c.Levels.L2
-	case "L3":
-		spec = c.Levels.L3
+// RankOf returns the 0-based ordered index of tier id, or -1 if not declared.
+func (c *Config) RankOf(id string) int {
+	for i := range c.Levels.Tiers {
+		if c.Levels.Tiers[i].ID == id {
+			return i
+		}
 	}
-	if spec != nil {
-		return *spec
+	return -1
+}
+
+// HasLevel reports whether id is a declared tier in c.
+func (c *Config) HasLevel(id string) bool {
+	return c.RankOf(id) >= 0
+}
+
+// LowestLevel returns the lowest-ranked tier ID.
+func (c *Config) LowestLevel() string {
+	if len(c.Levels.Tiers) == 0 {
+		return ""
+	}
+	return c.Levels.Tiers[0].ID
+}
+
+// TopLevel returns the highest-ranked tier ID.
+func (c *Config) TopLevel() string {
+	if len(c.Levels.Tiers) == 0 {
+		return ""
+	}
+	return c.Levels.Tiers[len(c.Levels.Tiers)-1].ID
+}
+
+// MaxLevel returns the higher-ranked tier ID according to c.Levels.Tiers order.
+func (c *Config) MaxLevel(a, b string) string {
+	ra, rb := c.RankOf(a), c.RankOf(b)
+	if ra < 0 {
+		return b
+	}
+	if rb < 0 {
+		return a
+	}
+	if ra >= rb {
+		return a
+	}
+	return b
+}
+
+// TierIDs returns the ordered slice of declared tier IDs (lowest to highest).
+func (c *Config) TierIDs() []string {
+	ids := make([]string, 0, len(c.Levels.Tiers))
+	for _, t := range c.Levels.Tiers {
+		if t.matchDisabled {
+			continue
+		}
+		ids = append(ids, t.ID)
+	}
+	return ids
+}
+
+func (c *Config) lowestEscalateRank() int {
+	for i, t := range c.Levels.Tiers {
+		if !t.matchDisabled && t.Kind == "escalate" {
+			return i
+		}
+	}
+	return -1
+}
+
+func (c *Config) lowestEscalateID() string {
+	if idx := c.lowestEscalateRank(); idx >= 0 {
+		return c.Levels.Tiers[idx].ID
+	}
+	return ""
+}
+
+func (c *Config) hasActiveAllowlist() bool {
+	for _, t := range c.Levels.Tiers {
+		if !t.matchDisabled && t.Kind == "allowlist" {
+			return true
+		}
+	}
+	return false
+}
+
+// MayRequirePRMedia reports whether any declared tier or PR guard can require PR visual media.
+func (c *Config) MayRequirePRMedia() bool {
+	for _, t := range c.Levels.Tiers {
+		if t.Policy.Gates.Gate4.RequirePRMedia {
+			return true
+		}
+	}
+	for _, g := range c.PRGuards {
+		if g.RequirePRMedia {
+			return true
+		}
+	}
+	return false
+}
+
+// LevelSpecFor returns the LevelSpec for level, falling back fail-closed to the top tier if unknown.
+func (c *Config) LevelSpecFor(level string) LevelSpec {
+	for _, t := range c.Levels.Tiers {
+		if t.ID == level {
+			return LevelSpec{
+				Description: t.Description,
+				Match:       t.Match,
+				Policy:      t.Policy,
+			}
+		}
+	}
+	if len(c.Levels.Tiers) > 0 {
+		top := c.Levels.Tiers[len(c.Levels.Tiers)-1]
+		return LevelSpec{
+			Description: top.Description,
+			Match:       top.Match,
+			Policy:      top.Policy,
+		}
 	}
 	var out LevelSpec
-	applyLevelPolicyDefaults(level, &out.Policy)
+	applyV2TierPolicyDefaults("escalate", true, &out.Policy)
 	return out
 }
 
@@ -812,13 +1210,14 @@ func BuiltinDefault() *Config {
 			AutoEnroll: true,
 		},
 	}
+	cfg.applyDefaults()
 	return cfg
 }
 
-// StarterYAML returns a clean, repository-agnostic starter .github/devloop.yml template.
+// StarterYAML returns a clean, repository-agnostic version: 2 starter .github/devloop.yml template.
 func StarterYAML() string {
 	return `# yaml-language-server: $schema=https://raw.githubusercontent.com/UniClipboard/devloop/main/schemas/devloop.schema.json
-version: 1
+version: 2
 
 repository:
   dispatch_label: devloop
@@ -835,112 +1234,130 @@ levels:
     release_channels: L2
     independent_flag: L2
 
-  L0:
-    description: "Safe documentation, copy, and localization updates"
-    match:
-      all_paths_match: true
-      max_files: 7
-      paths:
-        - "docs/**/*.md"
-        - "docs/**/*.mdx"
-        - "README*.md"
-        - "CONTRIBUTING.md"
-        - "**/locales/*.json"
-    policy:
-      intake: daemon
-      agent_tier: fast
-      batch: true
-      gates:
-        gate1: on_plan
-        gate2:
-          mode: ci_only
-        gate3:
-          mode: ci_only
-        gate4:
-          approve: auto
-          merge: auto_squash
+  tiers:
+    - id: L0
+      kind: allowlist
+      description: "Safe documentation, copy, and localization updates"
+      match:
+        all_paths_match: true
+        max_files: 7
+        paths:
+          - "docs/**/*.md"
+          - "docs/**/*.mdx"
+          - "README*.md"
+          - "CONTRIBUTING.md"
+          - "**/locales/*.json"
+      policy:
+        intake: daemon
+        agent_tier: fast
+        batch: true
+        gates:
+          gate1: on_plan
+          gate2:
+            mode: ci_only
+          gate3:
+            mode: ci_only
+          gate4:
+            approve: auto
+            merge: auto_squash
 
-  L1:
-    description: "Small single-directory local changes"
-    match:
-      max_files: 4
-      max_dirs: 1
-      ignore_l0_dirs: true
-      exclude_paths:
-        - ".github/**"
-        - "release/**"
-    policy:
-      intake: daemon
-      agent_tier: fast
-      batch: true
-      gates:
-        gate1: on_plan
-        gate2:
-          mode: local_cmd
-        gate3:
-          mode: ci_only
-        gate4:
-          approve: auto
-          merge: auto_squash
+    - id: L1
+      kind: allowlist
+      description: "Small single-directory local changes"
+      match:
+        max_files: 4
+        max_dirs: 1
+        ignore_lower_allowlists: true
+        exclude_paths:
+          - ".github/**"
+          - "release/**"
+      policy:
+        intake: daemon
+        agent_tier: fast
+        batch: true
+        gates:
+          gate1: on_plan
+          gate2:
+            mode: local_cmd
+          gate3:
+            mode: ci_only
+          gate4:
+            approve: auto
+            merge: auto_squash
 
-  L2:
-    description: "Cross-module, UI, or larger functional changes"
-    match:
-      min_files: 5
-      min_dirs: 2
-      ignore_l0_dirs: true
-      paths:
-        - "**/ui/**"
-        - "**/components/**"
-        - "**/*.tsx"
-        - "**/*.jsx"
-        - "**/*.css"
-    policy:
-      intake: daemon
-      agent_tier: standard
-      batch: false
-      gates:
-        gate1: on_plan
-        gate2:
-          mode: local_cmd
-        gate3:
-          mode: independent
-          verifier_tier: verifier
-        gate4:
-          approve: auto
-          merge: auto_squash
+    - id: L2
+      kind: escalate
+      description: "Cross-module, UI, or larger functional changes"
+      match:
+        allow_lower_allowlist: true
+        min_files: 5
+        min_dirs: 2
+        ignore_lower_allowlists: true
+        paths:
+          - "**/ui/**"
+          - "**/components/**"
+          - "**/*.tsx"
+          - "**/*.jsx"
+          - "**/*.css"
+      policy:
+        intake: daemon
+        agent_tier: standard
+        batch: false
+        gates:
+          gate1: on_plan
+          gate2:
+            mode: local_cmd
+          gate3:
+            mode: independent
+            verifier_tier: verifier
+          gate4:
+            approve: auto
+            merge: auto_squash
 
-  L3:
-    description: "Contracts, security, CI/CD, dependencies, or large refactors"
-    match:
-      min_files: 25
-      branches:
-        - "release/*"
-      paths:
-        - ".github/devloop.yml"
-        - ".github/workflows/**"
-        - ".github/actions/**"
-        - "docs/contracts/**"
-        - "docs/architecture/**"
-        - "**/go.mod"
-        - "**/go.sum"
-        - "**/package.json"
-        - "**/package-lock.json"
-        - "AGENTS.md"
-    policy:
-      intake: coordinator
-      agent_tier: reasoning
-      batch: false
-      gates:
-        gate1: required_human
-        gate2:
-          mode: local_cmd
-        gate3:
-          mode: independent
-          verifier_tier: verifier
-        gate4:
-          approve: human
-          merge: manual
+    - id: L3
+      kind: escalate
+      description: "Contracts, security, CI/CD, dependencies, or large refactors"
+      match:
+        min_files: 25
+        branches:
+          - "release/*"
+        paths:
+          - ".github/devloop.yml"
+          - ".github/workflows/**"
+          - ".github/actions/**"
+          - "docs/contracts/**"
+          - "docs/architecture/**"
+          - "**/go.mod"
+          - "**/go.sum"
+          - "**/package.json"
+          - "**/package-lock.json"
+          - "AGENTS.md"
+      policy:
+        intake: coordinator
+        agent_tier: reasoning
+        batch: false
+        gates:
+          gate1: required_human
+          gate2:
+            mode: local_cmd
+          gate3:
+            mode: independent
+            verifier_tier: verifier
+          gate4:
+            approve: human
+            merge: manual
+
+pr_guards:
+  - id: ui-visual
+    description: "UI changes require uploaded visual media and human Gate 4 approval"
+    match_paths:
+      - "**/ui/**"
+      - "**/components/**"
+      - "**/*.tsx"
+      - "**/*.jsx"
+      - "**/*.css"
+    require_pr_media: true
+    require_human_gate4: true
 
 ci:
   required_workflows:

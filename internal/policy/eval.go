@@ -36,6 +36,7 @@ type EvalResult struct {
 	FileCount            int                   `json:"file_count"`
 	Reasons              []string              `json:"reasons"`
 	Policy               LevelPolicy           `json:"policy"`
+	PRGuards             []string              `json:"pr_guards,omitempty"`
 	VerificationProfiles []VerificationProfile `json:"verification_profiles,omitempty"`
 	RequiredCapabilities []string              `json:"required_capabilities,omitempty"`
 	InvariantViolations  []InvariantViolation  `json:"invariant_violations,omitempty"`
@@ -43,21 +44,26 @@ type EvalResult struct {
 
 // Evaluate classifies a change deterministically against c.
 // Levels only escalate (never downgrade below declared floor or higher-severity rules).
-// Modifying .github/devloop.yml itself is always forced to L3 regardless of YAML rules.
+// Modifying .github/devloop.yml itself is always forced to c.TopLevel() regardless of YAML rules.
 func (c *Config) Evaluate(in EvalInput) EvalResult {
+	if len(c.Levels.Tiers) == 0 && c.Version == 1 {
+		c.normalizeV1Levels()
+	}
+
 	files := normalizeFiles(in.Files)
+	top := c.TopLevel()
 	floor := in.Floor
-	if !slices.Contains(validLevels, floor) {
-		floor = "L0"
+	if !c.HasLevel(floor) {
+		floor = c.LowestLevel()
 	}
 	if in.MultiOutcome {
-		floor = maxLevel(floor, c.Levels.Escalations.MultiOutcome)
+		floor = c.MaxLevel(floor, c.Levels.Escalations.MultiOutcome)
 	}
 	if in.HasChannels {
-		floor = maxLevel(floor, c.Levels.Escalations.ReleaseChannels)
+		floor = c.MaxLevel(floor, c.Levels.Escalations.ReleaseChannels)
 	}
 	if in.Independent {
-		floor = maxLevel(floor, c.Levels.Escalations.IndependentFlag)
+		floor = c.MaxLevel(floor, c.Levels.Escalations.IndependentFlag)
 	}
 
 	reasons := []string{}
@@ -65,8 +71,8 @@ func (c *Config) Evaluate(in EvalInput) EvalResult {
 	for _, f := range files {
 		if f == DefaultPath {
 			selfModified = true
-			floor = "L3"
-			reasons = append(reasons, "policy_self_modification:L3")
+			floor = top
+			reasons = append(reasons, "policy_self_modification:"+top)
 			break
 		}
 	}
@@ -111,41 +117,59 @@ func (c *Config) Evaluate(in EvalInput) EvalResult {
 			})
 			reasons = append(reasons, msg)
 			if inv.OnViolation == "block" {
-				floor = "L3"
+				floor = top
 			} else if inv.EscalateTo != "" {
-				floor = maxLevel(floor, inv.EscalateTo)
+				floor = c.MaxLevel(floor, inv.EscalateTo)
 			}
 		}
 	}
 
-	// Evaluate L3 -> L0 (when all files match allowlist) -> L2 -> L1 -> fallback.
-	// L3 always wins first; L0 is checked before L2 so allowlisted docs/i18n
-	// (e.g. app/expo/src/i18n/locales/*.json or 5..7 docs files) stay L0 unless L3 applies.
-	resolved := floor
-	switch {
-	case c.matchesHighLevel(c.Levels.L3, files, in.Branch, false):
-		resolved = maxLevel(floor, "L3")
-	case c.matchesL0(files):
-		resolved = maxLevel(floor, "L0")
-	case c.matchesHighLevel(c.Levels.L2, files, in.Branch, true):
-		resolved = maxLevel(floor, "L2")
-	case c.matchesL1(files):
-		resolved = maxLevel(floor, "L1")
-	default:
+	// Evaluate ordered tiers:
+	// 1. Scan escalate tiers from highest rank (N-1) down to 0 (respecting allow_lower_allowlist).
+	// 2. If none matched, scan allowlist tiers from lowest rank (0) up to N-1.
+	// 3. Fallback: empty files -> default; non-empty unmatched files -> lowest escalate tier
+	//    when both allowlist and escalate tiers exist, else default.
+	resolved := ""
+	for i := len(c.Levels.Tiers) - 1; i >= 0; i-- {
+		t := c.Levels.Tiers[i]
+		if t.matchDisabled || t.Kind != "escalate" {
+			continue
+		}
+		if c.matchesEscalateTier(i, files, in.Branch) {
+			resolved = c.MaxLevel(floor, t.ID)
+			break
+		}
+	}
+	if resolved == "" {
+		for i := 0; i < len(c.Levels.Tiers); i++ {
+			t := c.Levels.Tiers[i]
+			if t.matchDisabled || t.Kind != "allowlist" {
+				continue
+			}
+			if c.matchesAllowlistTier(i, files) {
+				resolved = c.MaxLevel(floor, t.ID)
+				break
+			}
+		}
+	}
+	if resolved == "" {
 		if len(files) == 0 {
-			resolved = maxLevel(floor, c.Levels.Default)
+			resolved = c.MaxLevel(floor, c.Levels.Default)
+		} else if lowestEsc := c.lowestEscalateID(); lowestEsc != "" && c.hasActiveAllowlist() {
+			resolved = c.MaxLevel(floor, lowestEsc)
 		} else {
-			// Files did not satisfy L0 or L1 (for instance, excluded from L1 or exceeding L1 limits).
-			// Fail closed to at least L2 if L2 exists, else default.
-			if c.Levels.L2 != nil && (c.Levels.L1 != nil || c.Levels.L0 != nil) {
-				resolved = maxLevel(floor, "L2")
-			} else {
-				resolved = maxLevel(floor, c.Levels.Default)
-			}
+			resolved = c.MaxLevel(floor, c.Levels.Default)
 		}
 	}
 
-	if resolved >= "L2" {
+	escalate := false
+	resolvedRank := c.RankOf(resolved)
+	if lowestEscRank := c.lowestEscalateRank(); lowestEscRank >= 0 {
+		escalate = resolvedRank >= lowestEscRank
+	} else if defRank := c.RankOf(c.Levels.Default); defRank >= 0 {
+		escalate = resolvedRank > defRank
+	}
+	if escalate {
 		reasons = append([]string{"merge_level:" + resolved}, reasons...)
 	}
 
@@ -173,30 +197,46 @@ func (c *Config) Evaluate(in EvalInput) EvalResult {
 	}
 	slices.Sort(reqCaps)
 
-	spec := c.LevelSpecFor(resolved)
+	// Compose orthogonal pr_guards monotonically onto resolved tier policy.
+	effectivePolicy := c.LevelSpecFor(resolved).Policy
+	var matchedGuards []string
+	for _, g := range c.PRGuards {
+		if matchesPRGuard(g, files) {
+			matchedGuards = append(matchedGuards, g.ID)
+			reasons = append(reasons, "pr_guard:"+g.ID)
+			if g.RequirePRMedia {
+				effectivePolicy.Gates.Gate4.RequirePRMedia = true
+			}
+			if g.RequireHumanGate4 {
+				effectivePolicy.Gates.Gate4.Approve = "human"
+			}
+		}
+	}
+
 	return EvalResult{
 		Level:                resolved,
 		Tier:                 resolved,
-		Escalate:             resolved >= "L2",
+		Escalate:             escalate,
 		SelfModified:         selfModified,
 		Files:                files,
 		FileCount:            len(files),
 		Reasons:              reasons,
-		Policy:               spec.Policy,
+		Policy:               effectivePolicy,
+		PRGuards:             matchedGuards,
 		VerificationProfiles: matchedProfiles,
 		RequiredCapabilities: reqCaps,
 		InvariantViolations:  violations,
 	}
 }
 
-// IsL1FastScope reports whether files qualify for L0/L1 fast-track batching under c.
+// IsL1FastScope reports whether files qualify for batchable fast-track delivery under c.
 func (c *Config) IsL1FastScope(files []string) bool {
 	if len(files) == 0 {
 		return false
 	}
 	norm := normalizeFiles(files)
-	res := c.Evaluate(EvalInput{Files: norm, Floor: "L0"})
-	if res.Level >= "L2" || !res.Policy.Batch {
+	res := c.Evaluate(EvalInput{Files: norm, Floor: c.LowestLevel()})
+	if res.Escalate || !res.Policy.Batch || res.Policy.Gates.Gate4.Approve == "human" || res.Policy.Gates.Gate4.Merge == "manual" {
 		return false
 	}
 	for _, p := range norm {
@@ -204,9 +244,10 @@ func (c *Config) IsL1FastScope(files []string) bool {
 			return false
 		}
 	}
-	if res.Level == "L1" && c.Levels.L1 != nil {
+	spec := c.LevelSpecFor(res.Level)
+	if !spec.Match.AllPathsMatch && len(spec.Match.ExcludePaths) > 0 {
 		for _, f := range norm {
-			if len(c.Levels.L1.Match.ExcludePaths) > 0 && MatchAnyGlob(c.Levels.L1.Match.ExcludePaths, f) {
+			if MatchAnyGlob(spec.Match.ExcludePaths, f) {
 				return false
 			}
 		}
@@ -214,11 +255,48 @@ func (c *Config) IsL1FastScope(files []string) bool {
 	return true
 }
 
-func (c *Config) matchesHighLevel(spec *LevelSpec, files []string, branch string, checkDirs bool) bool {
-	if spec == nil {
+// MatchesStrictAllowlist reports whether file satisfies any active allowlist tier with all_paths_match: true.
+func (c *Config) MatchesStrictAllowlist(file string) bool {
+	norm := normalizeFiles([]string{file})
+	if len(norm) == 0 {
 		return false
 	}
-	m := spec.Match
+	for i, t := range c.Levels.Tiers {
+		if t.matchDisabled || t.Kind != "allowlist" || !t.Match.AllPathsMatch {
+			continue
+		}
+		if c.matchesAllowlistTier(i, norm) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Config) hasLowerStrictAllowlistMatch(idx int, files []string) bool {
+	if len(files) == 0 {
+		return false
+	}
+	for j := 0; j < idx; j++ {
+		t := c.Levels.Tiers[j]
+		if t.matchDisabled || t.Kind != "allowlist" || !t.Match.AllPathsMatch {
+			continue
+		}
+		if c.matchesAllowlistTier(j, files) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Config) matchesEscalateTier(idx int, files []string, branch string) bool {
+	t := c.Levels.Tiers[idx]
+	if t.matchDisabled {
+		return false
+	}
+	m := t.Match
+	if m.AllowLowerAllowlist && c.hasLowerStrictAllowlistMatch(idx, files) {
+		return false
+	}
 	if m.MinFiles > 0 && len(files) >= m.MinFiles {
 		return true
 	}
@@ -230,27 +308,31 @@ func (c *Config) matchesHighLevel(spec *LevelSpec, files []string, branch string
 			return true
 		}
 	}
-	if checkDirs && m.MinDirs > 0 {
-		if c.countDirs(files, m.IgnoreL0Dirs) >= m.MinDirs {
+	if m.MinDirs > 0 {
+		if c.countDirs(idx, files, m.ignoreLower()) >= m.MinDirs {
 			return true
 		}
 	}
 	return false
 }
 
-func (c *Config) matchesL0(files []string) bool {
-	spec := c.Levels.L0
-	if spec == nil || len(files) == 0 {
+func (c *Config) matchesAllowlistTier(idx int, files []string) bool {
+	t := c.Levels.Tiers[idx]
+	if t.matchDisabled || len(files) == 0 {
 		return false
 	}
-	m := spec.Match
+	m := t.Match
 	if m.MaxFiles > 0 && len(files) > m.MaxFiles {
 		return false
 	}
-	if len(m.Paths) == 0 && len(m.PathRegexes) == 0 {
+	if m.MaxDirs > 0 && c.countDirs(idx, files, m.ignoreLower()) > m.MaxDirs {
 		return false
 	}
+	hasInclude := len(m.Paths) > 0 || len(m.PathRegexes) > 0
 	if m.AllPathsMatch {
+		if !hasInclude {
+			return false
+		}
 		for _, f := range files {
 			if !matchesFileRules(m, f) {
 				return false
@@ -259,45 +341,52 @@ func (c *Config) matchesL0(files []string) bool {
 		return true
 	}
 	for _, f := range files {
-		if matchesFileRules(m, f) {
-			return true
-		}
-	}
-	return false
-}
-
-func (c *Config) matchesL1(files []string) bool {
-	spec := c.Levels.L1
-	if spec == nil || len(files) == 0 {
-		return false
-	}
-	m := spec.Match
-	if m.MaxFiles > 0 && len(files) > m.MaxFiles {
-		return false
-	}
-	if m.MaxDirs > 0 && c.countDirs(files, m.IgnoreL0Dirs) > m.MaxDirs {
-		return false
-	}
-	for _, f := range files {
 		if len(m.ExcludePaths) > 0 && MatchAnyGlob(m.ExcludePaths, f) {
 			return false
 		}
-		if (len(m.Paths) > 0 || len(m.PathRegexes) > 0) && !matchesFileRules(m, f) {
+		if hasInclude && !matchesFileRules(m, f) {
 			return false
 		}
 	}
 	return true
 }
 
-func (c *Config) countDirs(files []string, ignoreL0 bool) int {
+func (c *Config) countDirs(idx int, files []string, ignoreLower bool) int {
 	dirs := map[string]bool{}
 	for _, f := range files {
-		if ignoreL0 && c.Levels.L0 != nil && matchesFileRules(c.Levels.L0.Match, f) {
+		if ignoreLower && c.matchesLowerAllowlistFile(idx, f) {
 			continue
 		}
 		dirs[path.Dir(f)] = true
 	}
 	return len(dirs)
+}
+
+func (c *Config) matchesLowerAllowlistFile(idx int, file string) bool {
+	for j := 0; j < idx; j++ {
+		t := c.Levels.Tiers[j]
+		if t.matchDisabled || t.Kind != "allowlist" {
+			continue
+		}
+		if !t.Match.AllPathsMatch && !(c.Version == 1 && t.ID == "L0") {
+			continue
+		}
+		if matchesFileRules(t.Match, file) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesPRGuard(g PRGuard, files []string) bool {
+	for _, f := range files {
+		if MatchAnyGlob(g.MatchPaths, f) {
+			if len(g.ExcludePaths) == 0 || !MatchAnyGlob(g.ExcludePaths, f) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func matchesFileRules(m LevelMatch, file string) bool {
@@ -326,11 +415,4 @@ func normalizeFiles(files []string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
-}
-
-func maxLevel(a, b string) string {
-	if a >= b {
-		return a
-	}
-	return b
 }

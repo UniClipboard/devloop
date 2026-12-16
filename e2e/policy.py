@@ -58,7 +58,9 @@ def exercise_policy_cli_and_classification(devloop):
         val_res = json.loads(
             run_cmd([devloop, "policy", "validate"], cwd=work, env=env).stdout
         )
-        assert val_res["valid"] and val_res["version"] == 1
+        assert val_res["valid"] and val_res["version"] == 2
+        assert val_res["levels"] == ["L0", "L1", "L2", "L3"]
+        assert val_res["pr_guards"] == 1
         show_res = json.loads(
             run_cmd([devloop, "policy", "show"], cwd=work, env=env).stdout
         )
@@ -245,6 +247,237 @@ invariants:
             "ios_required_caps": mob["required_capabilities"],
             "invariant_level": inv["level"],
         }
+
+
+def exercise_v2_five_tier_and_pr_guards(devloop):
+    """Exercise version: 2 5-tier (L0-L4), pr_guards, gate4.approve=human + auto_squash, and require_pr_media."""
+
+    def scenario(home, work, env, state, git, cli):
+        policy_file = work / ".github/devloop.yml"
+        policy_file.parent.mkdir(parents=True, exist_ok=True)
+        policy_file.write_text("""version: 2
+repository:
+  dispatch_label: devloop
+  transition_workflow: devloop.yml
+  capabilities:
+    platforms: [darwin, linux, win32]
+    tools: [git, gh, go]
+levels:
+  default: L1
+  escalations:
+    multi_outcome: L2
+    release_channels: L3
+    independent_flag: L2
+  tiers:
+    - id: L0
+      kind: allowlist
+      match:
+        all_paths_match: true
+        max_files: 7
+        paths: ["README.md", "docs/**/*.md"]
+      policy:
+        intake: daemon
+        agent_tier: fast
+        batch: true
+        gates:
+          gate1: on_plan
+          gate2: { mode: ci_only }
+          gate3: { mode: ci_only }
+          gate4: { approve: auto, merge: auto_squash }
+    - id: L1
+      kind: allowlist
+      match:
+        max_files: 4
+        max_dirs: 1
+        ignore_lower_allowlists: true
+        exclude_paths: ["app/**", "engine/**", "security/**"]
+      policy:
+        intake: daemon
+        agent_tier: fast
+        batch: true
+        gates:
+          gate1: on_plan
+          gate2: { mode: local_cmd }
+          gate3: { mode: ci_only }
+          gate4: { approve: auto, merge: auto_squash }
+    - id: L2
+      kind: escalate
+      match:
+        allow_lower_allowlist: true
+        min_files: 5
+        min_dirs: 2
+        ignore_lower_allowlists: true
+        paths: ["app/**"]
+      policy:
+        intake: daemon
+        agent_tier: standard
+        batch: false
+        gates:
+          gate1: on_plan
+          gate2: { mode: local_cmd }
+          gate3: { mode: same_actor }
+          gate4: { approve: auto, merge: auto_squash }
+    - id: L3
+      kind: escalate
+      match:
+        paths: ["engine/**"]
+      policy:
+        intake: daemon
+        agent_tier: reasoning
+        batch: false
+        gates:
+          gate1: on_plan
+          gate2: { mode: local_cmd }
+          gate3: { mode: same_actor }
+          gate4: { approve: human, merge: auto_squash }
+    - id: L4
+      kind: escalate
+      match:
+        paths: ["security/**"]
+      policy:
+        intake: coordinator
+        agent_tier: reasoning
+        batch: false
+        gates:
+          gate1: required_human
+          gate2: { mode: local_cmd }
+          gate3: { mode: same_actor }
+          gate4: { approve: human, merge: manual }
+pr_guards:
+  - id: ui-visual
+    match_paths: ["app/**/*.tsx"]
+    require_pr_media: true
+    require_human_gate4: true
+ci:
+  required_workflows:
+    - name: "PR checks"
+      path: ".github/workflows/pr-checks.yml"
+""")
+        git("add", ".github/devloop.yml")
+        git("commit", "-qm", "add v2 5-tier policy")
+        git("push", "-q", "origin", "main")
+        env["BASE"] = env["HEAD_SHA"] = git("rev-parse", "HEAD")
+
+        # 1. check-escalation for L2+UI, L3, L4+UI, L4-non-UI, self-mod -> L4
+        def eval_files(*files, expect_code=3):
+            p = run_cmd(
+                [devloop, "check-escalation", "--base", "main", "--files", *files],
+                cwd=work, env=env, expect_code=expect_code,
+            )
+            return json.loads(p.stdout)
+
+        l2_ui = eval_files("app/Home.tsx")
+        assert l2_ui["level"] == "L2" and l2_ui["pr_guards"] == ["ui-visual"]
+        assert l2_ui["policy"]["gates"]["gate4"]["approve"] == "human"
+        assert l2_ui["policy"]["gates"]["gate4"]["merge"] == "auto_squash"
+        assert l2_ui["policy"]["gates"]["gate4"]["require_pr_media"] is True
+
+        l4_self = eval_files(".github/devloop.yml")
+        assert l4_self["level"] == "L4" and l4_self["self_modified"] is True
+
+        # Helper to publish gate receipts and run writer actions
+        def receipt_for(gate):
+            f = home / f"g{gate}.json"
+            f.write_text(json.dumps(dict(
+                issue=1, gate=gate, head=env["HEAD_SHA"], base=env["BASE"], result="passed",
+                environment="fixture", execution="v2-test", harness="ci", time="2026-12-16T01:00:00Z",
+            )))
+            return cli("receipts", "1", str(f))[0]
+
+        def transition(item_id, rev, action, data, *, actor="worker", ok=True):
+            env["ISSUE"] = "1"
+            env["GITHUB_ACTOR"] = actor
+            env["REQUEST"] = json.dumps(dict(v=1, id=item_id, revision=rev, action=action, data=data))
+            return cli("action", "transition", ok=ok)
+
+        # 2. Exercise L2 + ui-visual PR media guard and human Gate 4 approval + auto_squash!
+        env["TEST_PATH"] = "app/Home.tsx"
+        (work / "app").mkdir(exist_ok=True)
+        (work / "app/Home.tsx").write_text("export const Home = () => null;\n")
+        git("add", "app/Home.tsx")
+        git("commit", "-qm", "ui change")
+        env["HEAD_SHA"] = git("rev-parse", "HEAD")
+
+        transition("v2-c0", 0, "create", dict(required=["ui"], channels=[], level="L2"))
+        transition("v2-r1", 1, "ready", {})
+        transition("v2-cl2", 2, "claim", dict(capabilities=[]))
+        g2 = receipt_for(2)
+
+        # Missing PR media -> check fails closed!
+        env["TEST_PR_BODY"] = "Updated Home screen."
+        err_missing = transition("v2-chk-miss", 3, "check", dict(generation=1, outcome="ui", pr=2, head=env["HEAD_SHA"], base=env["BASE"], evidence=g2), ok=False)
+        assert "gh pr create --attach" in err_missing["error"]
+
+        # Local relative path -> check fails closed!
+        env["TEST_PR_BODY"] = "![local](./home.png)"
+        err_local = transition("v2-chk-local", 3, "check", dict(generation=1, outcome="ui", pr=2, head=env["HEAD_SHA"], base=env["BASE"], evidence=g2), ok=False)
+        assert "gh pr edit --attach" in err_local["error"]
+
+        # Real uploaded GitHub attachment -> check + verify succeed!
+        env["TEST_PR_BODY"] = "Screenshot:\nhttps://github.com/user-attachments/assets/51763d4a-1234-5678-9abc-def012345678"
+        transition("v2-chk3", 3, "check", dict(generation=1, outcome="ui", pr=2, head=env["HEAD_SHA"], base=env["BASE"], evidence=g2))
+        g3 = receipt_for(3)
+        transition("v2-ver4", 4, "verify", dict(generation=1, evidence=g3))
+        g4 = receipt_for(4)
+
+        # Non-admin worker approve must be rejected because ui-visual upgraded gate4.approve to human!
+        err_worker = transition("v2-app-worker", 5, "approve", dict(generation=1, evidence=g4), actor="worker", ok=False)
+        assert "maintainer must confirm approved head" in err_worker["error"]
+
+        # Admin without human_approval must also be rejected!
+        err_no_head = transition("v2-app-nohead", 5, "approve", dict(generation=1, evidence=g4), actor="admin", ok=False)
+        assert "maintainer must confirm approved head" in err_no_head["error"]
+
+        # Admin with human_approval succeeds!
+        approve_req = dict(v=1, id="v2-app5", revision=5, action="approve", data=dict(generation=1, human_approval=env["HEAD_SHA"], evidence=g4))
+        env["GITHUB_ACTOR"] = "admin"
+        env["REQUEST"] = json.dumps(approve_req)
+        assert cli("action", "transition")["integrate"] is True
+
+        # If PR media is stripped before integrate, integrate fails closed!
+        env["TEST_PR_BODY"] = "Removed screenshot"
+        err_int = cli("action", "integrate", ok=False)
+        assert "gh pr edit --attach" in err_int["error"]
+        assert not (home / "merged").exists()
+
+        # Restoring uploaded PR media lets integrate auto-squash!
+        env["TEST_PR_BODY"] = "![UI](https://github.com/user-attachments/assets/51763d4a-1234-5678-9abc-def012345678)"
+        int_res = cli("action", "integrate")
+        assert int_res["status"] == "merged" and (home / "merged").exists()
+
+        # 3. Exercise L3 (gate4.approve=human, gate4.merge=auto_squash) without PR media requirement
+        (home / "merged").unlink()
+        state.write_text(json.dumps(dict(number=1, state="open", created_at="2026-12-16T01:00:00Z", labels=[], history=[])))
+        env["TEST_PATH"] = "engine/sync.go"
+        env["TEST_PR_BODY"] = "No UI changes"
+        transition("l3-c0", 0, "create", dict(required=["eng"], channels=[], level="L3"))
+        transition("l3-r1", 1, "ready", {})
+        transition("l3-cl2", 2, "claim", dict(capabilities=[]))
+        transition("l3-chk3", 3, "check", dict(generation=1, outcome="eng", pr=2, head=env["HEAD_SHA"], base=env["BASE"], evidence=g2))
+        transition("l3-ver4", 4, "verify", dict(generation=1, evidence=g3))
+        err_l3 = transition("l3-app-worker", 5, "approve", dict(generation=1, evidence=g4), actor="worker", ok=False)
+        assert "maintainer must confirm approved head" in err_l3["error"]
+        l3_approve = dict(v=1, id="l3-app5", revision=5, action="approve", data=dict(generation=1, human_approval=env["HEAD_SHA"], evidence=g4))
+        env["GITHUB_ACTOR"] = "admin"
+        env["REQUEST"] = json.dumps(l3_approve)
+        assert cli("action", "transition")["integrate"] is True
+        assert cli("action", "integrate")["status"] == "merged" and (home / "merged").exists()
+
+        # 4. Exercise L4 create (proves L4 is accepted and requires Gate 1 plan!)
+        state.write_text(json.dumps(dict(number=1, state="open", created_at="2026-12-16T01:00:00Z", labels=[], history=[])))
+        transition("l4-c0", 0, "create", dict(required=["sec"], channels=[], level="L4"))
+        err_l4_ready = transition("l4-r1", 1, "ready", {}, ok=False)
+        assert "L4 requires an approved plan" in err_l4_ready["error"]
+
+        return {
+            "l2_ui_pr_guards": l2_ui["pr_guards"],
+            "l4_self_mod": l4_self["level"],
+            "l2_ui_auto_squashed_after_human_gate4": True,
+            "l3_auto_squashed_after_human_gate4": True,
+            "l4_requires_plan": True,
+        }
+
+    return delivery.exercise(devloop, scenario, filename="README.md")
 
 
 def exercise_l0_ci_only_lane_and_daemon(devloop, devloopd):
@@ -572,6 +805,7 @@ def main():
 
     cli_result = exercise_policy_cli_and_classification(devloop)
     daemon_result = exercise_l0_ci_only_lane_and_daemon(devloop, devloopd)
+    v2_result = exercise_v2_five_tier_and_pr_guards(devloop)
 
     receipt = dict(
         os=platform.platform(),
@@ -580,6 +814,7 @@ def main():
         elapsed_ms=int((time.monotonic() - start) * 1000),
         cli_and_classification=cli_result,
         l0_and_probes=daemon_result,
+        v2_tiers_and_pr_guards=v2_result,
         devloop_sha256=hashlib.sha256(devloop.read_bytes()).hexdigest(),
         devloopd_sha256=hashlib.sha256(devloopd.read_bytes()).hexdigest(),
         base=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),

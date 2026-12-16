@@ -1,4 +1,4 @@
-export type TaskLevel = "L3" | "L2" | "L1";
+export type TaskLevel = string;
 export type TaskGroup = "running" | "attention" | "completed" | "queued";
 
 export interface RepoItem {
@@ -111,6 +111,8 @@ export interface TaskProgress {
   missingCapabilities?: string[];
   missingChannels?: string[];
   actions?: string[];
+  prGuards?: string[];
+  requirePRMedia?: boolean;
   firstFailure?: string;
   repairs?: Record<string, number>;
   gates?: GateObservation[];
@@ -144,26 +146,64 @@ export interface DevLoopTask {
   progress?: TaskProgress;
 }
 
-export const LEVEL_META: Record<
-  TaskLevel,
-  { label: string; tone: "purple" | "info" | "neutral"; rule: string }
-> = {
+export interface LevelMeta {
+  label: string;
+  tone: "purple" | "info" | "neutral" | "warning";
+  rule: string;
+}
+
+export const LEVEL_META: Record<string, LevelMeta> = {
+  L4: {
+    label: "L4",
+    tone: "purple",
+    rule: "高风险架构/安全 · 需人工 Gate 1 方案审批、独立 Gate 3 与人工合入",
+  },
   L3: {
     label: "L3",
-    tone: "purple",
-    rule: "高复杂度 · 需先出规划方案并等待 Gate 1 人工审批",
+    tone: "warning",
+    rule: "高复杂度 · 独立 Gate 3 验证与 Gate 4 人工审批",
   },
   L2: {
     label: "L2",
     tone: "info",
-    rule: "中复杂度 · 标准实现与完整 CI 自动化验证",
+    rule: "中复杂度 · 标准实现与独立 Gate 3 自动化验证",
   },
   L1: {
     label: "L1",
     tone: "neutral",
-    rule: "低复杂度 · 单点改动或文档更新，快速收敛",
+    rule: "低复杂度 · 单目录改动，快速收敛",
+  },
+  L0: {
+    label: "L0",
+    tone: "neutral",
+    rule: "白名单文档/本地化 · 快速 CI 通道",
   },
 };
+
+export function getLevelMeta(level: string): LevelMeta {
+  if (LEVEL_META[level]) return LEVEL_META[level];
+  return {
+    label: level,
+    tone: "info",
+    rule: `策略层级 ${level}`,
+  };
+}
+
+export function sortLevelsDescending(levels: Iterable<string>): string[] {
+  const unique = Array.from(new Set(Array.from(levels).filter(Boolean)));
+  const parseNumeric = (lvl: string): number | null => {
+    const m = /^[A-Za-z](\d+)$/.exec(lvl);
+    return m ? Number(m[1]) : null;
+  };
+  return unique.sort((a, b) => {
+    const na = parseNumeric(a);
+    const nb = parseNumeric(b);
+    if (na !== null && nb !== null) return nb - na;
+    if (na !== null) return -1;
+    if (nb !== null) return 1;
+    return a.localeCompare(b);
+  });
+}
 
 export const INITIAL_TASKS: DevLoopTask[] = [
   {

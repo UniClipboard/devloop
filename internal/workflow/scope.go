@@ -11,10 +11,13 @@ import (
 )
 
 func levelWithPolicy(pol *policy.Config, files []string, floor, branch string, multiOutcome, hasChannels, independent bool) policy.EvalResult {
-	require(one(floor, "L0", "L1", "L2", "L3"), "invalid merge level")
 	if pol == nil {
 		pol = policy.BuiltinDefault()
 	}
+	if floor == "" {
+		floor = pol.LowestLevel()
+	}
+	require(pol.HasLevel(floor), "invalid merge level")
 	return pol.Evaluate(policy.EvalInput{
 		Files:        files,
 		Floor:        floor,
@@ -38,7 +41,8 @@ func gitPaths(args ...string) []string {
 }
 
 func escalation(args []string) object {
-	base, floor, branch, policyFile := "HEAD", "L0", "", strings.TrimSpace(os.Getenv("DEVLOOP_POLICY_FILE"))
+	base, floor, branch, policyFile := "HEAD", "", "", strings.TrimSpace(os.Getenv("DEVLOOP_POLICY_FILE"))
+	levelSet := false
 	var files []string
 	for len(args) > 0 {
 		if args[0] == "--files" {
@@ -52,6 +56,7 @@ func escalation(args []string) object {
 			require(text(base) && !strings.HasPrefix(base, "-"), "invalid base")
 		case "--level":
 			floor = args[1]
+			levelSet = true
 		case "--branch":
 			branch = args[1]
 		case "--policy":
@@ -86,6 +91,9 @@ func escalation(args []string) object {
 	if pol == nil {
 		pol = policy.BuiltinDefault()
 	}
+	if levelSet {
+		require(text(floor) && pol.HasLevel(floor), "invalid merge level")
+	}
 
 	res := levelWithPolicy(pol, files, floor, branch, false, false, false)
 	out := object{
@@ -96,9 +104,12 @@ func escalation(args []string) object {
 		"file_count": res.FileCount,
 		"reasons":    res.Reasons,
 	}
-	if customPolicy || res.SelfModified || len(res.VerificationProfiles) > 0 || len(res.RequiredCapabilities) > 0 {
+	if customPolicy || res.SelfModified || len(res.VerificationProfiles) > 0 || len(res.RequiredCapabilities) > 0 || len(res.PRGuards) > 0 {
 		out["policy"] = res.Policy
 		out["self_modified"] = res.SelfModified
+		if len(res.PRGuards) > 0 {
+			out["pr_guards"] = res.PRGuards
+		}
 		if len(res.VerificationProfiles) > 0 {
 			out["verification_profiles"] = res.VerificationProfiles
 		}

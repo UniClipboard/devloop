@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/UniClipboard/devloop/internal/policy"
 )
 
 func equal(a, b any) bool { return string(encode(a)) == string(encode(b)) }
@@ -155,11 +157,14 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 		r["missing_capabilities"] = missing
 		require(c.proof(i, r) == d["reason"], "unverified recovery")
 	}
+	var evalRes *policy.EvalResult
+	var evalPR object
 	if postMergeApproval(e) {
 		require(obj(d["evidence"])["base"] == obj(prior["candidate"])["base"], "wrong approval base")
 		require(admin && d["human_approval"] == obj(prior["candidate"])["head"], "administrator must confirm approved head")
-		l := c.decision(prior, str(nested(prior, "observations", "3")["actor"]))
-		require(pol.LevelSpecFor(l).Policy.Gates.Gate4.Merge == "manual", "post-merge approval requires L3")
+		res, prREST := c.decisionWithPR(prior, str(nested(prior, "observations", "3")["actor"]))
+		evalRes, evalPR = &res, prREST
+		require(res.Policy.Gates.Gate4.Merge == "manual", "post-merge approval requires a manual-merge level")
 	}
 	if acquire(a) || one(a, "create", "merge", "release") || postMergeApproval(e) {
 		pending := c.pending(n, s["dependencies"].([]int))
@@ -173,11 +178,18 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 		}
 	}
 	if a == "verify" {
-		c.decision(s, str(e["actor"]))
+		c.decisionResult(s, str(e["actor"]))
+	}
+	if a == "approve" && !postMergeApproval(e) {
+		res, prREST := c.decisionWithPR(prior, str(nested(prior, "observations", "3")["actor"]))
+		evalRes, evalPR = &res, prREST
+		if res.Policy.Gates.Gate4.Approve == "human" {
+			require(admin && d["human_approval"] == obj(prior["candidate"])["head"], "maintainer must confirm approved head")
+		}
 	}
 	if a == "merge" {
-		l := c.decision(prior, str(nested(prior, "observations", "3")["actor"]))
-		if pol.LevelSpecFor(l).Policy.Gates.Gate4.Merge == "manual" {
+		res := c.decisionResult(prior, str(nested(prior, "observations", "3")["actor"]))
+		if res.Policy.Gates.Gate4.Merge == "manual" {
 			require(admin && d["human_approval"] == obj(prior["candidate"])["head"], "maintainer must confirm approved head")
 		}
 	}
@@ -187,6 +199,13 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 			k = obj(prior["candidate"])
 		}
 		p := c.validatePR(n, k, a, d)
+		if a == "check" && pol.MayRequirePRMedia() {
+			res, prREST := c.evaluateCandidate(s)
+			validatePRMedia(p, prREST, res)
+		}
+		if a == "approve" && evalRes != nil {
+			validatePRMedia(p, evalPR, *evalRes)
+		}
 		if a != "requeue" && (len(list(s["channels"])) > 0 || len(list(s["required"])) > 1) {
 			for _, ref := range rows(p["closingIssuesReferences"]) {
 				repo := obj(ref["repository"])
@@ -333,7 +352,7 @@ func (c *client) writer(n int, p object, actor string) object {
 			}
 			lvl := str(scope["level"])
 			if lvl == "" {
-				lvl = "L0"
+				lvl = pol.LowestLevel()
 			}
 			require(pol.LevelSpecFor(lvl).Policy.Batch && len(list(scope["required"])) == 1 && len(list(scope["channels"])) == 0 && (scope["dependencies"] == nil || equal(scope["dependencies"], []int{})) && scope["independent"] != true, "batch requires L1 scope")
 		}

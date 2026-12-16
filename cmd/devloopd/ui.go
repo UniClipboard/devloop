@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	pol "github.com/UniClipboard/devloop/internal/policy"
 )
 
 // ============================================================
@@ -114,7 +116,7 @@ type UITask struct {
 	ID                int             `json:"id"`
 	ProjectID         string          `json:"projectId"`
 	RepoID            string          `json:"repoId"`
-	Level             string          `json:"level"` // "L1" | "L2" | "L3"
+	Level             string          `json:"level"` // policy tier ID (e.g. "L0".."L4" or custom)
 	Group             string          `json:"group"` // "running" | "attention" | "completed" | "queued"
 	Phase             string          `json:"phase,omitempty"`
 	Title             string          `json:"title"`
@@ -604,7 +606,7 @@ func (s *SQLiteWorkspaceStore) DispatchTask(projectID, repoID, title, level stri
 	if strings.TrimSpace(title) == "" {
 		return UITask{}, errors.New("title required")
 	}
-	if level != "L1" && level != "L2" && level != "L3" {
+	if !pol.IsValidTierID(level) {
 		level = "L2"
 	}
 	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS intake(issue INTEGER PRIMARY KEY, phase TEXT NOT NULL, receipt TEXT NOT NULL)`); err != nil {
@@ -774,7 +776,7 @@ func (f *FixtureWorkspaceStore) DispatchTask(projectID, repoID, title, level str
 	if strings.TrimSpace(title) == "" {
 		return UITask{}, errors.New("title required")
 	}
-	if level != "L1" && level != "L2" && level != "L3" {
+	if !pol.IsValidTierID(level) {
 		level = "L2"
 	}
 	maxID := 40

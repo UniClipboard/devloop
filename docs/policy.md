@@ -1,14 +1,14 @@
 # Repository Policy (`.github/devloop.yml`)
 
-Each repository owns its task classification (`L0`–`L3`), gate rules, cross-file invariants, verification capability requirements, CI policy and lifecycle thresholds in `.github/devloop.yml` on its trusted default branch.
+Each repository owns its ordered risk tiers (e.g. `L0`–`L3`, `L0`–`L4`, or custom names), orthogonal PR visual media guards (`pr_guards`), gate rules, cross-file invariants, verification capability requirements, CI policy and lifecycle thresholds in `.github/devloop.yml` on its trusted default branch.
 
-The machine-readable schema lives at [schemas/devloop.schema.json](../schemas/devloop.schema.json).
+The machine-readable schema lives at [schemas/devloop.schema.json](../schemas/devloop.schema.json). See [Policy v2 Design](policy-v2.md) for the full `version: 2` ordered-tier and `pr_guards` specification and `version: 1` compatibility contract.
 
 ## Trust and separation boundaries
 
 1. **Trusted default branch only.** `devloop` and the App writer read `.github/devloop.yml` only from the repository's default branch (`git show <default_branch>:.github/devloop.yml` locally or the GitHub Contents API at `ref=<default_branch>` remotely). Policy edits inside an incoming PR branch are never loaded.
-2. **Self-modification protection.** Any change touching `.github/devloop.yml` is unconditionally forced to `L3` (`policy_self_modification:L3`), regardless of the match rules declared in YAML.
-3. **Fail-closed parsing.** Unknown YAML keys, unsupported `version` values, invalid glob patterns, undeclared capabilities or `L3` auto-merge settings fail validation immediately.
+2. **Self-modification protection.** Any change touching `.github/devloop.yml` is unconditionally forced to the repository's highest-ranked tier (`policy_self_modification:<top>`), regardless of the match rules declared in YAML.
+3. **Fail-closed parsing.** Unknown YAML keys, unsupported `version` values (only `1` and `2` are supported), invalid glob patterns, undeclared capabilities, or top-tier settings with `batch: true`, `gate4.approve: auto`, or `gate4.merge: auto_squash` fail validation immediately.
 4. **No secrets or host topology in the repository.** Never put tokens, Ed25519 keys, SSH hosts, IP addresses, machine IDs or Lody workspace IDs into `.github/devloop.yml`. Repository YAML declares abstract *requirements* (`agent_tier`, `requires`); each host's private `devloopd` profile declares local *supply* (`Agents`, `Provides`, `Probes`).
 
 ## Quick start
@@ -22,16 +22,27 @@ devloop check-escalation --files docs/guide.md
 
 When a repository does not yet have `.github/devloop.yml` on its default branch, DevLoop falls back to its built-in default policy for backward compatibility.
 
-## Levels (`L0`–`L3`) and Gate automation
+## Ordered risk tiers (`levels.tiers`) and orthogonal `pr_guards`
 
-Classification is monotonic (`effective = max(declared_floor, escalations, matched_rule)`), evaluated in order `L3 -> L0 (when all_paths_match) -> L2 -> L1 -> default`:
+In `version: 2`, repositories declare an ordered `levels.tiers` array from lowest rank (`0`) to highest rank (`N-1`), each with `kind: allowlist | escalate`. `version: 1` (`L0`–`L3` map keys) remains fully supported and normalizes losslessly into the same ordered tier model.
 
-| Level | Typical scope | Gate 1 | Gate 2 | Gate 3 | Gate 4 / Merge |
+Classification is monotonic (`effective = max(declared_floor, escalations, matched_rule)`): `escalate` tiers are evaluated from highest to lowest (respecting `allow_lower_allowlist: true`), then `allowlist` tiers from lowest to highest, failing closed to the lowest `escalate` tier when files fall outside allowlists.
+
+Starter example (`L0`–`L3`; repositories may define any count/names such as `L0`–`L4` or `low`/`high`):
+
+| Tier | Kind | Gate 1 | Gate 2 | Gate 3 | Gate 4 / Merge |
 |---|---|---|---|---|---|
-| `L0` | Allowlisted docs / locales (`all_paths_match: true`) | `on_plan` | `ci_only` (no local E2E needed) | `ci_only` (0 Verifier sessions) | `auto` / `auto_squash` |
-| `L1` | Small single-directory code changes | `on_plan` | `local_cmd` | `ci_only` (0 Verifier sessions) | `auto` / `auto_squash` |
-| `L2` | Cross-module, UI, or larger changes | `on_plan` | `local_cmd` | `independent` (separate account or read-only Verifier + `session_proof`) | `auto` / `auto_squash` |
-| `L3` | Contracts, CI/CD, security, manifests, ≥25 files, `.github/devloop.yml` | `required_human` | `local_cmd` | `independent` or `same_actor` | `human` / `manual` |
+| `L0` | `allowlist` | `on_plan` | `ci_only` | `ci_only` (0 Verifier sessions) | `auto` / `auto_squash` |
+| `L1` | `allowlist` | `on_plan` | `local_cmd` | `ci_only` (0 Verifier sessions) | `auto` / `auto_squash` |
+| `L2` | `escalate` | `on_plan` | `local_cmd` | `independent` | `auto` / `auto_squash` |
+| `L3` (top) | `escalate` | `required_human` | `local_cmd` | `independent` | `human` / `manual` |
+
+### Orthogonal `pr_guards`
+
+`pr_guards` overlay path-matched Gate 4 constraints onto any resolved tier without duplicating tiers:
+
+- `require_pr_media: true`: fails closed in `check`, `approve`, and `integrate` unless the PR description contains uploaded HTTPS image or video attachments (e.g., via `gh pr create --attach` or `gh pr edit --attach`). Local relative paths and empty placeholders are rejected.
+- `require_human_gate4: true`: upgrades effective `gates.gate4.approve` to `"human"`, requiring administrator confirmation with `human_approval == candidate.head` on `approve` without altering `gate1` or `gate4.merge`.
 
 ## Two-layer verification capabilities & offline simulators
 
@@ -104,12 +115,14 @@ Map logical agent tiers (`fast`, `standard`, `reasoning`, `verifier`) and declar
 |---|---|
 | Unknown YAML key or unsupported `version` | Rejected fail-closed by `devloop policy validate` and runtime loaders |
 | Invalid glob pattern (backslash, `foo**bar`, unclosed `{`) | Rejected before evaluation |
-| `L3` configured with `merge: auto_squash` or `batch: true` | Rejected by schema validator |
-| PR edits `.github/devloop.yml` | Forced to `L3` (`self_modified: true`), even if YAML attempts to match `.github/**` as `L0` |
+| Top tier configured with `merge: auto_squash`, `approve: auto`, or `batch: true` | Rejected by schema validator |
+| PR edits `.github/devloop.yml` | Forced to the highest tier (`self_modified: true`), even if YAML attempts to match `.github/**` in an allowlist tier |
+| Non-admin or missing `human_approval` approves a `gate4.approve: human` candidate | Rejected fail-closed before integration |
+| PR matching `require_pr_media: true` lacks uploaded HTTPS image/video | Rejected fail-closed on `check`, `approve`, and `integrate` |
 | Tampered `.github/devloop.yml` in local worktree | Ignored when reading from trusted `default_branch` Git ref |
 | Verification profile references undeclared capability | Rejected by schema validator |
 | Machine lacks passing probe for required offline simulator | `devloopd` reports `capability_unavailable` with zero verifier launches |
-| `L0`/`L1` candidate with `gate3.mode: ci_only` | `devloopd` routes to `Agents["fast"]` and completes Gate 3 with zero Verifier LLM sessions |
+| Candidate with `gate3.mode: ci_only` | `devloopd` routes to configured `agent_tier` and completes Gate 3 with zero Verifier LLM sessions |
 
 ## Acceptance
 

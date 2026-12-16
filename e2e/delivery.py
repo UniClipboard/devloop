@@ -57,6 +57,7 @@ def transport(a):
             headRefName=branch,
             baseRefOid=base,
             baseRefName="main",
+            body=os.getenv("TEST_PR_BODY", ""),
             reviewDecision="APPROVED",
             isDraft=False,
             isCrossRepository=False,
@@ -186,6 +187,7 @@ def transport(a):
     if path.endswith("/pulls/2"):
         return dict(
             changed_files=1,
+            body=os.getenv("TEST_PR_BODY", ""),
             head=dict(sha=head, ref="change", repo=dict(full_name="example/project")),
             base=dict(ref="main"),
             user=dict(login="worker"),
