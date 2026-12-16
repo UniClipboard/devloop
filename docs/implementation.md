@@ -196,17 +196,25 @@ packages before `@uniclipboard/devloop` via `npm/scripts/publish.mjs`. Existing
 | Install with `--omit=optional` or unsupported OS/arch | Wrapper exits nonzero with an actionable reinstall or Go install message |
 | Retry after partial publish failure | Already-published exact versions are skipped; remaining packages publish in order |
 
-### npm acceptance and first publish setup
+### npm acceptance and Trusted Publishing (OIDC) setup
 
 1. Run `python3 e2e/npm_pack.py` locally for offline end-to-end verification
    (unit tests, staging failure modes, tarball executable bits, offline
    `--ignore-scripts` install, CLI/daemon execution, sibling discovery and
    `SIGTERM` shutdown). Inspect the printed `artifacts/e2e/npm-*/receipt.json`.
-2. Ensure the `@uniclipboard` scope exists on `npmjs.org` and configure either
-   npm Trusted Publishing (GitHub Actions OIDC with `id-token: write`) or a
-   repository secret `NPM_TOKEN` with publish permission for `@uniclipboard/*`.
+2. `.github/workflows/npm-release.yml` publishes via npm Trusted Publishing
+   (GitHub Actions OIDC with `id-token: write`, Node 24 / `npm >= 11.5.1`, and
+   `--provenance`, with no `NPM_TOKEN` secret). Because `npmjs.org` only
+   exposes per-package Trusted Publisher settings after a package exists on the
+   registry, bootstrap the 7 packages once from a local authenticated session
+   (for example `npm login`, cross-compile into `dist/`, stage with
+   `node npm/scripts/stage.mjs --version 0.0.1 --dist dist --out npm-stage --verify-checksums`,
+   and publish with `node npm/scripts/publish.mjs --stage npm-stage`), then link
+   GitHub Actions (`UniClipboard`, `devloop`, `npm-release.yml`) under
+   **Trusted Publisher** on all 7 package access pages (`@uniclipboard/devloop`
+   and the 6 `@uniclipboard/devloop-{darwin,linux,win32}-{arm64,x64}` packages).
 3. Rehearse via `workflow_dispatch` with `dry_run=true` before pushing the first
-   semver tag (for example `git tag v0.1.0 && git push origin v0.1.0`).
+   OIDC-published semver tag (for example `git tag v0.1.0 && git push origin v0.1.0`).
 4. After publication, confirm installation in a clean environment:
 
    ```sh

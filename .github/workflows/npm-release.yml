@@ -131,8 +131,20 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
+          node-version: 24
+      - name: Verify npm supports Trusted Publishing (OIDC >= 11.5.1)
+        shell: bash
+        run: |
+          npm_ver="$(npm --version)"
+          echo "Using npm $npm_ver"
+          node -e '
+            const [maj, min, pat] = process.argv[1].split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            if (!ok) {
+              console.error("npm >= 11.5.1 is required for Trusted Publishing (OIDC); got " + process.argv[1]);
+              process.exit(1);
+            }
+          ' "$npm_ver"
       - uses: actions/download-artifact@v4
         with:
           name: devloop-npm-dist
@@ -149,13 +161,12 @@ jobs:
             --out npm-stage \
             --verify-checksums \
             --commit "$GITHUB_SHA"
-      - name: Publish npm packages
+      - name: Publish npm packages via Trusted Publishing (OIDC)
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           DRY_RUN: ${{ inputs.dry_run }}
           DIST_TAG: ${{ inputs.dist_tag }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           args=(--stage npm-stage --receipt npm-stage/publish-receipt.json)
           if [[ -n "$DIST_TAG" ]]; then
