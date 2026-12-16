@@ -4,7 +4,7 @@ The DevLoop Web UI (`web/`) is built with MIT-licensed **affectUI** components a
 
 1. Which tasks are currently running (`1/1` single-slot cap and `0` idle model tokens).
 2. Task level (`L1` / `L2` / `L3`), revision count, and per-task / scoped token usage (`unknown` remains `unknown`).
-3. Hands-on operator controls (pause/resume, manual GUI confirmation, resolving `create_uncertain` holds, multi-repo binding per project, and synthetic task dispatch).
+3. Hands-on operator controls (pause/resume, resolving `create_uncertain` holds, multi-repo binding per project, and synthetic task dispatch).
 
 ## Running Locally (`devloop` CLI)
 
@@ -63,13 +63,13 @@ devloop enroll --server https://devloop-sync.<subdomain>.workers.dev --token dlv
 ```
 
 - **Offline-first**: Local changes accumulate in `sync_outbox` with monotonic `seq` + `event_id` deduplication and drain in order on reconnect with exponential backoff.
-- **Real-time & Cloud->Device commands**: Online devices sync every few seconds and consume queued `device_commands` (`pause`, `resume`, `gui_confirm`, `resolve`, `dispatch`) automatically.
+- **Real-time & Cloud->Device commands**: Online devices sync every few seconds and consume queued `device_commands` (`pause`, `resume`, `resolve`, `dispatch`) automatically.
 - **Pages Functions D1 binding**: Bind D1 `DB` (`devloop-cloud`) and env var `SYNC_SERVER_URL` on the Cloudflare Pages project so `devloop-web` reads all enrolled devices and aggregated tasks directly from D1 (even when machines are asleep).
 
 ### Per-device admission limits
 
-Apply `0002_lody_workspace.sql`, `0003_device_limit.sql` and
-`0004_lody_workspace_slug.sql` in order from
+Apply `0002_lody_workspace.sql`, `0003_device_limit.sql`,
+`0004_lody_workspace_slug.sql` and `0005_task_progress.sql` in order from
 `cloudflare/sync/migrations/` to D1 before deploying the sync Worker and Pages Functions. Upgrade
 `devloopd` for both sync and dispatch. Run them against the same SQLite file.
 The Pages deployment alone cannot change admission on an older daemon.
@@ -140,7 +140,7 @@ Set `{"mode": "primary"}` to switch back to the primary SQLite store. Without `-
 - **Navigation & Scope**: `workspace-shell` (`data-source`), `sidebar-org`, `nav-all`, `nav-running`, `nav-attention`, `project-row-<id>`, `repo-row-<id>`, `source-badge`
 - **Summary & List**: `summary-running`, `summary-tokens`, `summary-revisions`, `task-list`, `empty-task-list`, `task-row-<id>`, `task-level-<id>`, `task-revs-<id>`, `task-tokens-<id>`
 - **Devices & Enrollment**: `btn-add-device`, `device-row-<id>`, `device-manager-dialog`, `enroll-label-input`, `enroll-generate-btn`, `enroll-command-box`, `enroll-copy-btn`, `enroll-online-badge`, `device-limit-<id>`, `revoke-device-<id>`
-- **Actions & Drawer**: `btn-theme`, `btn-dispatch`, `btn-manage-repos`, `btn-sync`, `btn-pause`, `btn-lock`, `btn-confirm-gui`, `task-drawer`, `drawer-task-title`, `drawer-level`, `drawer-revisions`, `drawer-tokens`, `drawer-gui-status`, `decision-inbox`, `revision-card-<n>`, `dispatch-title-input`, `dispatch-submit-btn`, `bind-repo-input`, `bind-repo-submit`
+- **Actions & Detail Page**: `btn-theme`, `btn-dispatch`, `btn-manage-repos`, `btn-sync`, `btn-pause`, `btn-lock`, `btn-back-to-list`, `task-drawer`, `drawer-task-title`, `drawer-task-subtitle`, `task-progress-view`, `task-blocker-card`, `task-loop`, `task-live-monitor`, `task-trail`, `task-activity-log`, `drawer-level`, `drawer-revisions`, `drawer-tokens`, `decision-inbox`, `revision-card-<n>`, `dispatch-title-input`, `dispatch-submit-btn`, `bind-repo-input`, `bind-repo-submit`
 
 ## Failure Cases Covered
 
@@ -152,7 +152,7 @@ Set `{"mode": "primary"}` to switch back to the primary SQLite store. Without `-
 | `POST /api/v1/auth/otp/request` on Cloudflare Pages (`cf-access` mode) | Returns `400` JSON explaining Cloudflare Access edge OTP flow (never `405`) |
 | Non-allowlisted email or wrong OTP in `dev-otp` mode | `403` on request / `401` on verify |
 | Empty or fresh SQLite database without `intake` table | Returns empty `tasks: []`, UI renders `empty-task-list` without crashing |
-| Unknown token count or unverified GUI in SQLite receipt | `tokens: null` (`unknown`) and `guiConfirmed: false` (`unknown`) preserved faithfully |
+| Unknown token count in SQLite receipt | `tokens: null` (`unknown`) preserved faithfully |
 | Attempt to remove the last repository in a project | Rejected with `400` (`project must retain at least one repository`) |
 | Calling `/api/v1/__test__/datasource` when override flag is off | Returns `404` |
 
@@ -181,10 +181,36 @@ available without web fallback. Restart after restoring CLI access or
 renaming the workspace. The GitHub owner and CLI default are unrelated.
 
 For cloud sync, apply migrations `0002_lody_workspace.sql`,
-`0003_device_limit.sql` and
-`0004_lody_workspace_slug.sql` in order before deploying the sync Worker.
-Upgrade and restart the sync daemon to populate both fields on the next
-snapshot. Pages also reads pre-migration rows.
+`0003_device_limit.sql`, `0004_lody_workspace_slug.sql` and
+`0005_task_progress.sql` in order before deploying the sync Worker.
+Upgrade and restart the sync daemon to populate both fields and structured
+task progress (`progress_json`: workflow phase, blockers, missing channels,
+legal next actions, approved plan, Gate observations, control-comment timeline,
+and bounded read-only Lody coordinator/child session status with brief sanitized
+headlines — never raw transcripts) on the next snapshot. Pages also reads
+pre-migration rows cleanly when `progress_json` is absent.
+
+## Task Progress & Live Session Visibility
+
+The workbench uses a 2-column layout (sidebar + main workspace). Clicking any
+task row opens a dedicated full-width task detail page (`?task=<id>`, `Esc` or
+`btn-back-to-list` returns to the task list) arranged into a full-width
+blocker/approval banner (`ApprovalCard`), a full-width horizontal 5-stage
+`AgentLoop` pipeline with return arcs and Gate artifacts, and a 2-column grid
+pairing `AgentActivityLog` + approved plan on the left with `AgentMonitor`,
+`AgentTrail`, and execution context on the right:
+
+- Workflow `blocked:external` and `waiting` states surface in `attention` with
+  structured blocker context, missing channels/capabilities, lease expiry, and
+  suggested next actions instead of rendering as active running work.
+- Gate observations preserve their real `passed` / `failed` / `blocked` status
+  and full execution summary (up to 600 characters); `blocked` observations are
+  never displayed as running timers.
+- Lody session enrichment runs read-only argument-vector CLI probes (`status`,
+  `list --opened-by`, and bounded `history`) only for active bound tasks when a
+  trusted profile CLI and workspace are configured, with a 30-second cache TTL
+  and per-call timeouts. Unavailable CLI responses leave live session status
+  omitted rather than blocking sync or fabricating running state.
 
 Run the UI acceptance below with Chrome installed. Check
 `drawer_external_links` for bound issue 42, unbound issue 43 and legacy

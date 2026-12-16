@@ -14,22 +14,34 @@ import (
 	"github.com/UniClipboard/devloop/internal/workflow"
 )
 
+const devloopCommentMarker = "<!-- unic-devloop: "
+
 // issueEnrichment holds real GitHub Issue + DevLoop workflow metadata cached in SQLite.
 type issueEnrichment struct {
-	Issue        int          `json:"issue"`
-	Title        string       `json:"title"`
-	State        string       `json:"state"` // OPEN | CLOSED
-	Labels       []string     `json:"labels"`
-	Level        string       `json:"level"` // L1 | L2 | L3 | ""
-	Phase        string       `json:"phase"`
-	Revision     int          `json:"revision"`
-	PR           string       `json:"pr"`
-	Gate1Passed  bool         `json:"gate1_passed"`
-	Blockers     []string     `json:"blockers"`
-	MissingCaps  []string     `json:"missing_caps"`
-	MissingChans []string     `json:"missing_chans"`
-	RevHistory   []UIRevision `json:"rev_history"`
-	FetchedAt    int64        `json:"fetched_at"`
+	Issue        int                 `json:"issue"`
+	Title        string              `json:"title"`
+	State        string              `json:"state"` // OPEN | CLOSED
+	Labels       []string            `json:"labels"`
+	Level        string              `json:"level"` // L1 | L2 | L3 | ""
+	Phase        string              `json:"phase"`
+	Revision     int                 `json:"revision"`
+	Generation   int                 `json:"generation,omitempty"`
+	Owner        string              `json:"owner,omitempty"`
+	LeaseUntil   string              `json:"lease_until,omitempty"`
+	ActivityAt   string              `json:"activity_at,omitempty"`
+	Plan         string              `json:"plan,omitempty"`
+	PR           string              `json:"pr"`
+	Gate1Passed  bool                `json:"gate1_passed"`
+	Blockers     []string            `json:"blockers"`
+	MissingCaps  []string            `json:"missing_caps"`
+	MissingChans []string            `json:"missing_chans"`
+	Actions      []string            `json:"actions,omitempty"`
+	FirstFailure string              `json:"first_failure,omitempty"`
+	Repairs      map[string]int      `json:"repairs,omitempty"`
+	Gates        []UIGateObservation `json:"gates,omitempty"`
+	Events       []UIWorkflowEvent   `json:"events,omitempty"`
+	RevHistory   []UIRevision        `json:"rev_history"`
+	FetchedAt    int64               `json:"fetched_at"`
 }
 
 type enrichmentFetcher func(ctx context.Context, repo string, issue int) (issueEnrichment, error)
@@ -71,6 +83,27 @@ func (e *issueEnricher) enrichTasks(ctx context.Context, tasks []UITask) []UITas
 		enr, ok := e.getOrFetch(ctx, t.ID, t.Group == "completed")
 		if ok {
 			out[i] = applyEnrichment(t, enr)
+		} else {
+			out[i] = t
+		}
+	}
+	return out
+}
+
+// enrichTasksCachedOnly applies already-cached SQLite enrichment without shelling out on HTTP requests.
+func (e *issueEnricher) enrichTasksCachedOnly(tasks []UITask) []UITask {
+	if e == nil || e.repo == "" || len(tasks) == 0 {
+		return tasks
+	}
+	out := make([]UITask, len(tasks))
+	for i, t := range tasks {
+		var raw string
+		var cached issueEnrichment
+		if err := e.db.QueryRow(
+			`SELECT data_json FROM ui_issue_cache WHERE issue = ? AND repo = ?`,
+			t.ID, e.repo,
+		).Scan(&raw); err == nil && json.Unmarshal([]byte(raw), &cached) == nil && cached.Title != "" {
+			out[i] = applyEnrichment(t, cached)
 		} else {
 			out[i] = t
 		}
@@ -140,8 +173,42 @@ func applyEnrichment(t UITask, e issueEnrichment) UITask {
 	if e.Gate1Passed {
 		t.Gate1Approved = true
 	}
+	if e.Phase != "" {
+		t.Phase = e.Phase
+	}
 	if len(e.RevHistory) > 0 {
 		t.RevHistory = e.RevHistory
+	}
+
+	// Surface blocked issues in attention instead of showing them as actively running.
+	if t.Group == "running" && len(e.Blockers) > 0 {
+		t.Group = "attention"
+	}
+
+	// Build structured progress payload while preserving any already attached live session state.
+	var prevLive *UILiveSession
+	var prevChildren []UILiveSession
+	if t.Progress != nil {
+		prevLive = t.Progress.LiveSession
+		prevChildren = t.Progress.ChildSessions
+	}
+	t.Progress = &UITaskProgress{
+		Phase:               firstNonEmpty(e.Phase, t.Phase),
+		Owner:               e.Owner,
+		Generation:          e.Generation,
+		LeaseUntil:          e.LeaseUntil,
+		ActivityAt:          e.ActivityAt,
+		Plan:                e.Plan,
+		Blockers:            e.Blockers,
+		MissingCapabilities: e.MissingCaps,
+		MissingChannels:     e.MissingChans,
+		Actions:             e.Actions,
+		FirstFailure:        e.FirstFailure,
+		Repairs:             e.Repairs,
+		Gates:               e.Gates,
+		Events:              e.Events,
+		LiveSession:         prevLive,
+		ChildSessions:       prevChildren,
 	}
 
 	// Build a clean, readable Chinese subtitle instead of raw internal machine enums.
@@ -212,6 +279,10 @@ func humanReason(phase, reason string) string {
 	switch strings.TrimSpace(reason) {
 	case "planning":
 		return "方案规划中"
+	case "planning_turn_finished":
+		return "方案已生成，待 Gate 1 审批"
+	case "human_decision":
+		return "等待人工决策或外部条件"
 	case "awaiting_repository_closure":
 		return "已派发执行，等待仓库合入关闭"
 	case "closure_observed_integration_unverified":
@@ -226,6 +297,8 @@ func humanReason(phase, reason string) string {
 		switch phase {
 		case "bound":
 			return "执行中"
+		case "waiting":
+			return "等待人工处理"
 		case "pending", "queued":
 			return "等待派发"
 		case "closed":
@@ -256,13 +329,67 @@ func humanReasonFromSubtitle(sub, group string) string {
 	return sub
 }
 
+func parseDevLoopControlComment(body, createdAt string) (UIWorkflowEvent, bool) {
+	idx := strings.Index(body, devloopCommentMarker)
+	if idx < 0 {
+		return UIWorkflowEvent{}, false
+	}
+	rest := body[idx+len(devloopCommentMarker):]
+	end := strings.Index(rest, " -->")
+	if end < 0 {
+		return UIWorkflowEvent{}, false
+	}
+	rawJSON := strings.TrimSpace(rest[:end])
+	var payload struct {
+		Action   string `json:"action"`
+		Actor    string `json:"actor"`
+		At       string `json:"at"`
+		Revision int    `json:"revision"`
+		Data     struct {
+			Reason   string `json:"reason"`
+			Gate     int    `json:"gate"`
+			Plan     string `json:"plan"`
+			Evidence struct {
+				Result    string `json:"result"`
+				Execution string `json:"execution"`
+			} `json:"evidence"`
+		} `json:"data"`
+	}
+	if json.Unmarshal([]byte(rawJSON), &payload) != nil || payload.Action == "" {
+		return UIWorkflowEvent{}, false
+	}
+
+	ev := UIWorkflowEvent{
+		Revision: payload.Revision + 1,
+		Action:   strings.TrimSpace(payload.Action),
+		Actor:    strings.TrimSpace(payload.Actor),
+		At:       firstNonEmpty(strings.TrimSpace(payload.At), strings.TrimSpace(createdAt)),
+		Reason:   strings.TrimSpace(payload.Data.Reason),
+		Gate:     payload.Data.Gate,
+		Result:   strings.TrimSpace(payload.Data.Evidence.Result),
+		Summary:  clipText(firstNonEmpty(payload.Data.Evidence.Execution, payload.Data.Plan), 240),
+	}
+
+	// Parse transition arrow from header line (`@actor · action · from → to · revision N`).
+	headerLine := strings.TrimSpace(strings.SplitN(body, "\n", 2)[0])
+	for _, seg := range strings.Split(headerLine, "·") {
+		if strings.Contains(seg, "→") {
+			parts := strings.SplitN(seg, "→", 2)
+			ev.FromPhase = strings.TrimSpace(parts[0])
+			ev.ToPhase = strings.TrimSpace(parts[1])
+			break
+		}
+	}
+	return ev, true
+}
+
 func defaultFetchIssueEnrichment(ctx context.Context, repo string, issue int) (issueEnrichment, error) {
 	enr := issueEnrichment{Issue: issue}
 
-	// 1. Fetch real GitHub Issue title, labels & state via `gh issue view`
+	// 1. Fetch real GitHub Issue title, labels, state & control comments via `gh issue view`
 	if ghBin, err := exec.LookPath("gh"); err == nil {
 		cmd := exec.CommandContext(ctx, ghBin, "issue", "view", strconv.Itoa(issue),
-			"--repo", repo, "--json", "title,state,labels")
+			"--repo", repo, "--json", "title,state,labels,comments")
 		if out, err := cmd.Output(); err == nil {
 			var ghIssue struct {
 				Title  string `json:"title"`
@@ -270,6 +397,10 @@ func defaultFetchIssueEnrichment(ctx context.Context, repo string, issue int) (i
 				Labels []struct {
 					Name string `json:"name"`
 				} `json:"labels"`
+				Comments []struct {
+					Body      string `json:"body"`
+					CreatedAt string `json:"createdAt"`
+				} `json:"comments"`
 			}
 			if json.Unmarshal(out, &ghIssue) == nil {
 				enr.Title = strings.TrimSpace(ghIssue.Title)
@@ -288,22 +419,35 @@ func defaultFetchIssueEnrichment(ctx context.Context, repo string, issue int) (i
 						enr.Phase = strings.TrimPrefix(low, "status:")
 					}
 				}
+				for _, c := range ghIssue.Comments {
+					if ev, ok := parseDevLoopControlComment(c.Body, c.CreatedAt); ok {
+						enr.Events = append(enr.Events, ev)
+					}
+				}
 			}
 		}
 	}
 
-	// 2. Fetch real DevLoop App workflow status (level, revision, PR, blockers, Gate observations)
+	// 2. Fetch real DevLoop App workflow status (level, revision, PR, plan, blockers, Gate observations)
 	if wfRes, err := workflow.Run(repo, "", "status", []string{strconv.Itoa(issue)}); err == nil {
 		if raw, err := json.Marshal(wfRes); err == nil {
 			var st struct {
+				Actions             []string `json:"actions"`
 				MissingCapabilities []string `json:"missing_capabilities"`
 				MissingChannels     []string `json:"missing_channels"`
 				State               struct {
-					Level        string   `json:"level"`
-					Phase        string   `json:"phase"`
-					Revision     int      `json:"revision"`
-					Blockers     []string `json:"blockers"`
-					Labels       []string `json:"labels"`
+					Level        string         `json:"level"`
+					Phase        string         `json:"phase"`
+					Revision     int            `json:"revision"`
+					Generation   int            `json:"generation"`
+					Owner        string         `json:"owner"`
+					Activity     string         `json:"activity"`
+					Until        string         `json:"until"`
+					Plan         string         `json:"plan"`
+					Blockers     []string       `json:"blockers"`
+					Labels       []string       `json:"labels"`
+					Repairs      map[string]int `json:"repairs"`
+					FirstFailure map[string]any `json:"first_failure"`
 					Candidate    struct {
 						PR   int    `json:"pr"`
 						Head string `json:"head"`
@@ -326,6 +470,13 @@ func defaultFetchIssueEnrichment(ctx context.Context, repo string, issue int) (i
 				if st.State.Revision > 0 {
 					enr.Revision = st.State.Revision
 				}
+				if st.State.Generation > 0 {
+					enr.Generation = st.State.Generation
+				}
+				enr.Owner = strings.TrimSpace(st.State.Owner)
+				enr.ActivityAt = strings.TrimSpace(st.State.Activity)
+				enr.LeaseUntil = strings.TrimSpace(st.State.Until)
+				enr.Plan = clipText(st.State.Plan, 600)
 				if st.State.Candidate.PR > 0 {
 					enr.PR = fmt.Sprintf("#%d", st.State.Candidate.PR)
 				}
@@ -342,8 +493,19 @@ func defaultFetchIssueEnrichment(ctx context.Context, repo string, issue int) (i
 				enr.Blockers = st.State.Blockers
 				enr.MissingCaps = st.MissingCapabilities
 				enr.MissingChans = st.MissingChannels
+				enr.Actions = st.Actions
+				if len(st.State.Repairs) > 0 {
+					enr.Repairs = st.State.Repairs
+				}
+				if len(st.State.FirstFailure) > 0 {
+					if msg, ok := st.State.FirstFailure["summary"].(string); ok && strings.TrimSpace(msg) != "" {
+						enr.FirstFailure = clipText(msg, 240)
+					} else if msg, ok := st.State.FirstFailure["reason"].(string); ok && strings.TrimSpace(msg) != "" {
+						enr.FirstFailure = clipText(msg, 240)
+					}
+				}
 
-				// Convert real Gate observations into structured Revision/Gate cards
+				// Convert real Gate observations into structured Gates & fallback Revision cards
 				gateKeys := make([]int, 0, len(st.State.Observations))
 				for k := range st.State.Observations {
 					if n, err := strconv.Atoi(k); err == nil {
@@ -353,22 +515,39 @@ func defaultFetchIssueEnrichment(ctx context.Context, repo string, issue int) (i
 				sort.Ints(gateKeys)
 				for _, g := range gateKeys {
 					obs := st.State.Observations[strconv.Itoa(g)]
-					if g == 1 && obs.Result == "passed" {
+					res := strings.ToLower(strings.TrimSpace(obs.Result))
+					if res == "" {
+						res = "running"
+					}
+					if g == 1 && res == "passed" {
 						enr.Gate1Passed = true
 					}
+					fullExec := clipText(obs.Execution, 600)
+					enr.Gates = append(enr.Gates, UIGateObservation{
+						Gate:        g,
+						Result:      res,
+						Harness:     strings.TrimSpace(obs.Harness),
+						Execution:   fullExec,
+						Environment: strings.TrimSpace(obs.Environment),
+						Head:        strings.TrimSpace(obs.Head),
+						Actor:       strings.TrimSpace(obs.Actor),
+						Time:        strings.TrimSpace(obs.Time),
+					})
+
 					cardStatus := "running"
-					if obs.Result == "passed" {
+					errText := ""
+					if res == "passed" {
 						cardStatus = "success"
-					} else if obs.Result == "failed" {
+					} else if res == "failed" || res == "blocked" {
 						cardStatus = "error"
+						if res == "blocked" {
+							errText = firstNonEmpty(fullExec, "blocked")
+						}
 					}
-					summary := strings.TrimSpace(obs.Execution)
-					if len(summary) > 140 {
-						summary = summary[:137] + "..."
-					}
+					summary := clipText(obs.Execution, 140)
 					enr.RevHistory = append(enr.RevHistory, UIRevision{
 						Rev:     g,
-						Name:    fmt.Sprintf("Gate %d · %s", g, firstStr(obs.Harness, obs.Result)),
+						Name:    fmt.Sprintf("Gate %d · %s", g, firstStr(obs.Harness, res)),
 						Summary: summary,
 						Status:  cardStatus,
 						Tokens:  0,
@@ -378,9 +557,11 @@ func defaultFetchIssueEnrichment(ctx context.Context, repo string, issue int) (i
 							"time":        obs.Time,
 						},
 						Result: map[string]any{
-							"actor":  obs.Actor,
-							"result": obs.Result,
+							"actor":     obs.Actor,
+							"result":    res,
+							"execution": fullExec,
 						},
+						Error: errText,
 					})
 				}
 			}
@@ -414,11 +595,33 @@ func defaultFetchIssueEnrichment(ctx context.Context, repo string, issue int) (i
 	return enr, nil
 }
 
-func firstStr(vals ...string) string {
+func clipText(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if max <= 0 || len(s) <= max {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	if max <= 3 {
+		return string(runes[:max])
+	}
+	return strings.TrimSpace(string(runes[:max-3])) + "..."
+}
+
+func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if s := strings.TrimSpace(v); s != "" {
 			return s
 		}
+	}
+	return ""
+}
+
+func firstStr(vals ...string) string {
+	if s := firstNonEmpty(vals...); s != "" {
+		return s
 	}
 	return "recorded"
 }

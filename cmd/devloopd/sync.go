@@ -80,6 +80,7 @@ type cloudSyncAgent struct {
 	db           *sql.DB
 	store        *SQLiteWorkspaceStore
 	enricher     *issueEnricher
+	lodyEnricher *lodySessionEnricher
 	httpClient   *http.Client
 	maxParallel  int
 	orgName      string
@@ -144,6 +145,9 @@ func (a *cloudSyncAgent) stageIfChanged(ctx context.Context, force bool) (bool, 
 	tasks := snap.Tasks
 	if a.enricher != nil {
 		tasks = a.enricher.enrichTasks(ctx, tasks)
+	}
+	if a.lodyEnricher != nil {
+		tasks = a.lodyEnricher.enrichTasks(ctx, tasks)
 	}
 	// Hash tasks + paused state (ignoring volatile syncedAt timestamp).
 	hashInput, err := json.Marshal(struct {
@@ -349,16 +353,6 @@ func (a *cloudSyncAgent) applyCommand(cmd cloudDeviceCommand) (map[string]any, e
 			return nil, err
 		}
 		return map[string]any{"paused": false}, nil
-	case "gui_confirm":
-		id := jsonInt(cmd.Payload["task_id"])
-		if id <= 0 {
-			return nil, errors.New("missing task_id")
-		}
-		confirmed, err := a.store.ToggleGUIConfirm(id)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"task_id": id, "guiConfirmed": confirmed}, nil
 	case "resolve":
 		id := jsonInt(cmd.Payload["task_id"])
 		action, _ := cmd.Payload["action"].(string)
@@ -492,6 +486,7 @@ func runSyncLoop(devicePath, statePath, reportPath, configPath string, maxParall
 			agent.enricher = enr
 		}
 	}
+	agent.lodyEnricher = newLodySessionEnricher(cfg, nil)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

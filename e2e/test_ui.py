@@ -176,15 +176,15 @@ print(json.dumps({"ok": True, "workspaces": [
         code, snap = call("GET", "/api/v1/workspace")
         assert code == 200 and snap["source"] == "sqlite"
         by_id = {t["id"]: t for t in snap["tasks"]}
-        assert by_id[42]["group"] == "running" and by_id[42]["tokens"] == 91200 and by_id[42]["guiConfirmed"] is False
+        assert by_id[42]["group"] == "running" and by_id[42]["tokens"] == 91200
         assert by_id[42]["lodyWorkspaceId"] == "ws-test"
         assert by_id[42]["lodyWorkspaceSlug"] == "demo-team"
         assert by_id[43]["group"] == "attention" and by_id[43]["tokens"] is None
         checks.append({"check": "real_sqlite_read", "tasks": len(snap["tasks"]), "passed": True})
 
-        # 5. Mutations: GUI confirm + Multi-repo bind + Resolve uncertain + Dispatch
-        code, gui_res = call("POST", "/api/v1/tasks/42/gui-confirm")
-        assert code == 200 and gui_res["guiConfirmed"] is True
+        # 5. Mutations: Pause + Multi-repo bind + Resolve uncertain + Dispatch
+        code, pause_res = call("POST", "/api/v1/daemon/pause", {"paused": True})
+        assert code == 200 and pause_res["paused"] is True
 
         proj_id = snap["projects"][0]["id"]
         code, added_repo = call("POST", f"/api/v1/projects/{proj_id}/repos", {"fullName": "example-org/mobile"})
@@ -202,7 +202,7 @@ print(json.dumps({"ok": True, "workspaces": [
 
         code, snap2 = call("GET", "/api/v1/workspace")
         by_id2 = {t["id"]: t for t in snap2["tasks"]}
-        assert by_id2[42]["guiConfirmed"] is True
+        assert snap2["daemon"]["paused"] is True
         assert by_id2[43]["group"] == "completed"
         assert len(snap2["projects"][0]["repos"]) == 2
         checks.append({"check": "sqlite_mutations_and_multirepo", "passed": True})
@@ -243,9 +243,28 @@ print(json.dumps({"ok": True, "workspaces": [
             assert 'data-testid="workspace-shell"' in dom
             assert 'data-testid="task-row-42"' in dom
             assert 'data-testid="sidebar-org"' in dom
-            assert 'href="lody://session/lody-sess-042a?workspace=ws-demo"' in dom
-            assert 'href="https://lody.ai/demo-team/sessions/lody-sess-042a"' in dom
-            assert 'href="https://github.com/acme-org/core-daemon/issues/42"' in dom
+            assert 'data-testid="task-drawer"' not in dom
+            detail_42 = subprocess.run(
+                [chrome, "--headless=new", "--disable-gpu", "--virtual-time-budget=3000",
+                 "--dump-dom", f"{base}/?source=fixture&scenario=default&task=42"],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            assert 'data-testid="task-drawer"' in detail_42
+            assert 'data-testid="btn-back-to-list"' in detail_42
+            assert 'data-testid="task-loop"' in detail_42
+            assert 'data-testid="task-live-monitor"' in detail_42
+            assert 'data-testid="task-trail"' in detail_42
+            assert 'data-testid="task-activity-log"' in detail_42
+            assert 'href="lody://session/lody-sess-042a?workspace=ws-demo"' in detail_42
+            assert 'href="https://lody.ai/demo-team/sessions/lody-sess-042a"' in detail_42
+            assert 'href="https://github.com/acme-org/core-daemon/issues/42"' in detail_42
+            detail_44 = subprocess.run(
+                [chrome, "--headless=new", "--disable-gpu", "--virtual-time-budget=3000",
+                 "--dump-dom", f"{base}/?source=fixture&scenario=default&task=44"],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            assert 'data-testid="task-blocker-card"' in detail_44
+            assert 'data-testid="task-loop"' in detail_44
             uncertain = subprocess.run(
                 [chrome, "--headless=new", "--disable-gpu", "--virtual-time-budget=3000",
                  "--dump-dom", f"{base}/?source=fixture&scenario=uncertain&task=43"],
@@ -337,7 +356,7 @@ print(json.dumps({"ok": True, "workspaces": [
             try:
                 link_dom = subprocess.run(
                     [chrome, "--headless=new", "--disable-gpu", "--virtual-time-budget=6000",
-                     "--dump-dom", f"http://127.0.0.1:{spa_port}/links.html?source=fixture&scenario=default"],
+                     "--dump-dom", f"http://127.0.0.1:{spa_port}/links.html?source=fixture&scenario=default&task=42"],
                     capture_output=True, text=True, check=True,
                 ).stdout
                 assert 'data-fallback="passed"' in link_dom

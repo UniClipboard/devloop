@@ -87,14 +87,6 @@ export class HttpDataSource implements DevLoopDataSource {
     return res.paused;
   }
 
-  async toggleGuiConfirm(taskId: number): Promise<boolean> {
-    const res = await this.request<{ guiConfirmed: boolean }>(
-      `/api/v1/tasks/${taskId}/gui-confirm`,
-      { method: "POST" },
-    );
-    return res.guiConfirmed;
-  }
-
   async resolveUncertain(taskId: number, action: "rebind" | "stop"): Promise<void> {
     await this.request(`/api/v1/tasks/${taskId}/resolve`, {
       method: "POST",

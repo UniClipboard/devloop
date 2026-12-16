@@ -64,6 +64,61 @@ export interface RevisionRecord {
   error?: string;
 }
 
+export interface GateObservation {
+  gate: number;
+  result: "passed" | "failed" | "blocked" | "running" | string;
+  harness?: string;
+  execution?: string;
+  environment?: string;
+  head?: string;
+  actor?: string;
+  time?: string;
+}
+
+export interface WorkflowEvent {
+  revision: number;
+  action: string;
+  fromPhase?: string;
+  toPhase?: string;
+  actor?: string;
+  at?: string;
+  reason?: string;
+  gate?: number;
+  result?: string;
+  summary?: string;
+}
+
+export interface LiveSessionInfo {
+  id: string;
+  title?: string;
+  state: "busy" | "idle" | "unknown" | string;
+  machineOnline?: boolean;
+  branch?: string;
+  lastActivityAt?: string;
+  settledAt?: string;
+  latestSummary?: string;
+  observedAt?: string;
+}
+
+export interface TaskProgress {
+  phase?: string;
+  owner?: string;
+  generation?: number;
+  leaseUntil?: string;
+  activityAt?: string;
+  plan?: string;
+  blockers?: string[];
+  missingCapabilities?: string[];
+  missingChannels?: string[];
+  actions?: string[];
+  firstFailure?: string;
+  repairs?: Record<string, number>;
+  gates?: GateObservation[];
+  events?: WorkflowEvent[];
+  liveSession?: LiveSessionInfo;
+  childSessions?: LiveSessionInfo[];
+}
+
 export interface DevLoopTask {
   id: number;
   projectId: string;
@@ -72,6 +127,7 @@ export interface DevLoopTask {
   deviceName?: string;
   level: TaskLevel;
   group: TaskGroup;
+  phase?: string;
   title: string;
   subtitle: string;
   session: string;
@@ -83,9 +139,9 @@ export interface DevLoopTask {
   revisions: number;
   tokens: number | null;
   elapsed: string;
-  guiConfirmed: boolean;
   gate1Approved: boolean;
   revHistory: RevisionRecord[];
+  progress?: TaskProgress;
 }
 
 export const LEVEL_META: Record<
@@ -116,8 +172,9 @@ export const INITIAL_TASKS: DevLoopTask[] = [
     repoId: "repo-core",
     level: "L3",
     group: "running",
+    phase: "in-progress",
     title: "为 Relay 轮询增加确定性重试预算控制",
-    subtitle: "编码实现中 · lody-sess-042a",
+    subtitle: "PR #122 · 开发实施中",
     session: "lody-sess-042a",
     lodyWorkspaceId: "ws-demo",
     lodyWorkspaceSlug: "demo-team",
@@ -127,8 +184,44 @@ export const INITIAL_TASKS: DevLoopTask[] = [
     revisions: 2,
     tokens: 142400,
     elapsed: "14m",
-    guiConfirmed: false,
     gate1Approved: true,
+    progress: {
+      phase: "in-progress",
+      owner: "operator-a",
+      generation: 1,
+      plan: "Add bounded retry budget to relay lease poller, preserve backoff metrics, and verify recovery under transient 503.",
+      gates: [
+        {
+          gate: 1,
+          result: "passed",
+          harness: "DevLoop L3 human plan review",
+          execution: "Approved bounded retry budget plan and failure matrix.",
+          actor: "operator-a",
+          time: "2026-12-16T00:09:00Z",
+        },
+      ],
+      events: [
+        { revision: 1, action: "create", fromPhase: "new", toPhase: "triage", actor: "operator-a", at: "2026-12-16T00:01:00Z" },
+        { revision: 2, action: "ready", fromPhase: "planning", toPhase: "ready", actor: "operator-a", at: "2026-12-16T00:09:00Z", summary: "Approved bounded retry budget plan." },
+        { revision: 3, action: "claim", fromPhase: "ready", toPhase: "in-progress", actor: "operator-a", at: "2026-12-16T00:10:00Z" },
+      ],
+      liveSession: {
+        id: "lody-sess-042a",
+        state: "busy",
+        machineOnline: true,
+        branch: "intake-42",
+        latestSummary: "Delegated retry budget patch to isolated worker session.",
+      },
+      childSessions: [
+        {
+          id: "lody-worker-042b",
+          title: "#42 Retry budget implementation",
+          state: "busy",
+          branch: "feat/relay-retry-budget",
+          latestSummary: "Running deterministic 503 backoff unit tests.",
+        },
+      ],
+    },
     revHistory: [
       {
         rev: 1,
@@ -152,6 +245,81 @@ export const INITIAL_TASKS: DevLoopTask[] = [
     ],
   },
   {
+    id: 44,
+    projectId: "proj-clipboard",
+    repoId: "repo-core",
+    level: "L3",
+    group: "attention",
+    phase: "in-progress",
+    title: "Fedora 45: Make current RPMs available through COPR",
+    subtitle: "开发实施中 · 外部阻塞（缺少通道: copr-alpha, copr-stable）",
+    session: "lody-sess-044a",
+    lodyWorkspaceId: "ws-demo",
+    lodyWorkspaceSlug: "demo-team",
+    pr: "—",
+    executionKey: "202:44:intake",
+    deliveryGuid: "deliv-9c44-0044",
+    revisions: 6,
+    tokens: null,
+    elapsed: "7h",
+    gate1Approved: true,
+    progress: {
+      phase: "in-progress",
+      owner: "operator-a",
+      generation: 1,
+      leaseUntil: "2026-12-16T00:41:20Z",
+      plan: "Compare Fedora 45 metadata for Stable and Alpha, verify isolated rpmbuild on aarch64/x86_64, and confirm DNF install/upgrade.",
+      blockers: ["external"],
+      missingChannels: ["copr-alpha", "copr-stable"],
+      actions: ["unblock"],
+      gates: [
+        {
+          gate: 1,
+          result: "passed",
+          harness: "DevLoop L3 human plan review",
+          execution: "Explicit approval of 5-step Fedora 45 COPR diagnosis and verification plan.",
+          actor: "operator-a",
+          time: "2026-12-16T00:09:00Z",
+        },
+        {
+          gate: 2,
+          result: "blocked",
+          harness: "COPR metadata & repodata probe",
+          execution: "Stable build lacks Fedora 45 targets (HTTP 404). Alpha includes both fc45 targets. External COPR config required.",
+          actor: "operator-a",
+          time: "2026-12-16T00:16:51Z",
+        },
+      ],
+      events: [
+        { revision: 1, action: "create", fromPhase: "new", toPhase: "triage", actor: "operator-a", at: "2026-12-16T00:01:56Z" },
+        { revision: 3, action: "ready", fromPhase: "planning", toPhase: "ready", actor: "operator-a", at: "2026-12-16T00:10:48Z", summary: "Approved 5-step plan." },
+        { revision: 4, action: "claim", fromPhase: "ready", toPhase: "in-progress", actor: "operator-a", at: "2026-12-16T00:11:20Z" },
+        { revision: 5, action: "evidence", fromPhase: "in-progress", toPhase: "in-progress", actor: "operator-a", gate: 2, result: "blocked", at: "2026-12-16T00:18:28Z", summary: "Stable fc45 returned HTTP 404; external config required." },
+        { revision: 6, action: "block", fromPhase: "in-progress", toPhase: "in-progress", actor: "operator-a", reason: "external", at: "2026-12-16T00:19:10Z" },
+      ],
+      liveSession: {
+        id: "lody-sess-044a",
+        state: "idle",
+        machineOnline: true,
+        branch: "intake-44",
+        lastActivityAt: "2026-12-16T06:58:02Z",
+        latestSummary: "已复核本地 Fedora 45 RPM 构建与校验清单，等待外部 COPR Stable 启用 fc45 目标。",
+      },
+      childSessions: [
+        {
+          id: "lody-worker-044b",
+          title: "#44 Fedora 45 COPR 验证与修复",
+          state: "idle",
+          branch: "fix/fedora45-copr",
+          lastActivityAt: "2026-12-16T06:57:21Z",
+          settledAt: "2026-12-16T06:57:34Z",
+          latestSummary: "Fedora 45 aarch64 原生 rpmbuild 通过，17/17 文件与依赖摘要全部一致。",
+        },
+      ],
+    },
+    revHistory: [],
+  },
+  {
     id: 43,
     projectId: "proj-clipboard",
     repoId: "repo-macos",
@@ -166,7 +334,6 @@ export const INITIAL_TASKS: DevLoopTask[] = [
     revisions: 1,
     tokens: 18100,
     elapsed: "4m",
-    guiConfirmed: false,
     gate1Approved: false,
     revHistory: [
       {
@@ -196,7 +363,6 @@ export const INITIAL_TASKS: DevLoopTask[] = [
     revisions: 4,
     tokens: 284600,
     elapsed: "34m",
-    guiConfirmed: true,
     gate1Approved: true,
     revHistory: [
       {
@@ -256,7 +422,6 @@ export const INITIAL_TASKS: DevLoopTask[] = [
     revisions: 5,
     tokens: 412300,
     elapsed: "52m",
-    guiConfirmed: true,
     gate1Approved: true,
     revHistory: [
       {
@@ -326,7 +491,6 @@ export const INITIAL_TASKS: DevLoopTask[] = [
     revisions: 1,
     tokens: 64200,
     elapsed: "9m",
-    guiConfirmed: true,
     gate1Approved: true,
     revHistory: [
       {
@@ -356,7 +520,6 @@ export const INITIAL_TASKS: DevLoopTask[] = [
     revisions: 0,
     tokens: null,
     elapsed: "—",
-    guiConfirmed: false,
     gate1Approved: false,
     revHistory: [],
   },

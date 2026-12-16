@@ -141,9 +141,10 @@ async function upsertTask(db, deviceId, task, defaultProjId, defaultRepoId, time
   const revisions = Math.max(0, Number(task.revisions) || 0);
   const tokens = task.tokens === null || task.tokens === undefined ? null : Math.max(0, Number(task.tokens) || 0);
   const elapsed = String(task.elapsed || "—");
-  const guiConfirmed = task.guiConfirmed || task.gui_confirmed ? 1 : 0;
   const gate1Approved = task.gate1Approved || task.gate1_approved ? 1 : 0;
   const revHistoryJson = JSON.stringify(Array.isArray(task.revHistory) ? task.revHistory : []);
+  const progressJson =
+    task.progress && typeof task.progress === "object" ? JSON.stringify(task.progress) : null;
 
   await db
     .prepare(
@@ -151,7 +152,7 @@ async function upsertTask(db, deviceId, task, defaultProjId, defaultRepoId, time
          task_key, device_id, issue_id, project_id, repo_id,
          level, task_group, phase, title, subtitle, session, lody_workspace_id, lody_workspace_slug, pr,
          execution_key, delivery_guid, revisions, tokens, elapsed,
-         gui_confirmed, gate1_approved, rev_history_json, updated_at
+         gate1_approved, rev_history_json, progress_json, updated_at
        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(task_key) DO UPDATE SET
          project_id = excluded.project_id,
@@ -170,9 +171,9 @@ async function upsertTask(db, deviceId, task, defaultProjId, defaultRepoId, time
          revisions = excluded.revisions,
          tokens = excluded.tokens,
          elapsed = excluded.elapsed,
-         gui_confirmed = MAX(tasks.gui_confirmed, excluded.gui_confirmed),
          gate1_approved = MAX(tasks.gate1_approved, excluded.gate1_approved),
          rev_history_json = excluded.rev_history_json,
+         progress_json = excluded.progress_json,
          updated_at = excluded.updated_at`,
     )
     .bind(
@@ -195,9 +196,9 @@ async function upsertTask(db, deviceId, task, defaultProjId, defaultRepoId, time
       revisions,
       tokens,
       elapsed,
-      guiConfirmed,
       gate1Approved,
       revHistoryJson,
+      progressJson,
       timestamp,
     )
     .run();

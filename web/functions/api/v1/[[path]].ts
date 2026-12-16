@@ -511,6 +511,7 @@ export function createApiHandler(options?: {
           grp === "running" || grp === "attention" || grp === "completed" || grp === "queued"
             ? grp
             : "queued",
+        phase: String(r.phase || "") || undefined,
         title: String(r.title || `Issue #${r.issue_id}`),
         subtitle: String(r.subtitle || ""),
         session: String(r.session || "—"),
@@ -522,9 +523,9 @@ export function createApiHandler(options?: {
         revisions: Math.max(0, Number(r.revisions) || 0),
         tokens: r.tokens === null || r.tokens === undefined ? null : Number(r.tokens),
         elapsed: String(r.elapsed || "—"),
-        guiConfirmed: Number(r.gui_confirmed || 0) === 1,
         gate1Approved: Number(r.gate1_approved || 0) === 1,
         revHistory: safeJsonParse(r.rev_history_json, []),
+        progress: r.progress_json ? safeJsonParse(r.progress_json, undefined) : undefined,
       };
     });
 
@@ -691,23 +692,6 @@ export function createApiHandler(options?: {
       return jsonResponse({ paused });
     }
 
-    const guiMatch = rawPath.match(/^tasks\/(\d+)\/gui-confirm$/);
-    if (guiMatch && method === "POST") {
-      const issueId = Number(guiMatch[1]);
-      const row = await db
-        .prepare(`SELECT task_key, device_id, gui_confirmed FROM tasks WHERE issue_id = ? LIMIT 1`)
-        .bind(issueId)
-        .first<{ task_key: string; device_id: string; gui_confirmed: number }>();
-      if (!row) return jsonResponse({ error: "task not found" }, 404);
-      const nextVal = row.gui_confirmed === 1 ? 0 : 1;
-      await db
-        .prepare(`UPDATE tasks SET gui_confirmed = ?, updated_at = ? WHERE task_key = ?`)
-        .bind(nextVal, nowIso, row.task_key)
-        .run();
-      await enqueueCommand(db, row.device_id, "gui_confirm", { task_id: issueId }, email, nowIso);
-      return jsonResponse({ guiConfirmed: nextVal === 1 });
-    }
-
     const resolveMatch = rawPath.match(/^tasks\/(\d+)\/resolve$/);
     if (resolveMatch && method === "POST") {
       const issueId = Number(resolveMatch[1]);
@@ -755,8 +739,8 @@ export function createApiHandler(options?: {
 
       await db
         .prepare(
-          `INSERT INTO tasks(task_key, device_id, issue_id, project_id, repo_id, level, task_group, phase, title, subtitle, session, pr, execution_key, delivery_guid, revisions, tokens, elapsed, gui_confirmed, gate1_approved, rev_history_json, updated_at)
-           VALUES(?, ?, ?, ?, ?, ?, 'queued', 'queued', ?, '排队中 · 等待设备接收指令', '—', '—', ?, ?, 0, NULL, '—', 0, 0, '[]', ?)`,
+          `INSERT INTO tasks(task_key, device_id, issue_id, project_id, repo_id, level, task_group, phase, title, subtitle, session, pr, execution_key, delivery_guid, revisions, tokens, elapsed, gate1_approved, rev_history_json, updated_at)
+           VALUES(?, ?, ?, ?, ?, ?, 'queued', 'queued', ?, '排队中 · 等待设备接收指令', '—', '—', ?, ?, 0, NULL, '—', 0, '[]', ?)`,
         )
         .bind(
           `${deviceId}:${nextId}`,
@@ -794,7 +778,6 @@ export function createApiHandler(options?: {
           revisions: 0,
           tokens: null,
           elapsed: "—",
-          guiConfirmed: false,
           gate1Approved: false,
           revHistory: [],
         },
@@ -960,15 +943,6 @@ export function createApiHandler(options?: {
       return jsonResponse({ paused: snapshot.daemon.paused });
     }
 
-    const guiMatch = rawPath.match(/^tasks\/(\d+)\/gui-confirm$/);
-    if (guiMatch && method === "POST") {
-      const id = Number(guiMatch[1]);
-      const task = snapshot.tasks.find((t) => t.id === id);
-      if (!task) return jsonResponse({ error: "task not found" }, 404);
-      task.guiConfirmed = !task.guiConfirmed;
-      return jsonResponse({ guiConfirmed: task.guiConfirmed });
-    }
-
     const resolveMatch = rawPath.match(/^tasks\/(\d+)\/resolve$/);
     if (resolveMatch && method === "POST") {
       const id = Number(resolveMatch[1]);
@@ -1017,7 +991,6 @@ export function createApiHandler(options?: {
         revisions: 0,
         tokens: null,
         elapsed: "—",
-        guiConfirmed: false,
         gate1Approved: false,
         revHistory: [],
       };

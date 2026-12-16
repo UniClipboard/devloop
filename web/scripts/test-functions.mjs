@@ -269,6 +269,7 @@ try {
     sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0002_lody_workspace.sql"), "utf8"));
     sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0003_device_limit.sql"), "utf8"));
     sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0004_lody_workspace_slug.sql"), "utf8"));
+    sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0005_task_progress.sql"), "utf8"));
     const d1 = {
       prepare(sql) {
         return {
@@ -345,7 +346,7 @@ try {
               event_id: "evt-d1-1",
               seq: 1,
               kind: "task_snapshot",
-              tasks: [{ id: 88, session: "sess-88", lodyWorkspaceId: "ws-test", lodyWorkspaceSlug: "demo-team", level: "L2", group: "running", phase: "bound", title: "Issue #88 · Cloud D1 sync", revisions: 1, tokens: 12000 }],
+              tasks: [{ id: 88, session: "sess-88", lodyWorkspaceId: "ws-test", lodyWorkspaceSlug: "demo-team", level: "L2", group: "running", phase: "in-progress", title: "Issue #88 · Cloud D1 sync", revisions: 1, tokens: 12000, progress: { phase: "in-progress", blockers: ["external"], actions: ["unblock"] } }],
             },
           ],
         }),
@@ -370,6 +371,9 @@ try {
     assert.equal(ws.tasks[0].session, "sess-88");
     assert.equal(ws.tasks[0].lodyWorkspaceSlug, "demo-team");
     assert.equal(ws.tasks[0].lodyWorkspaceId, "ws-test");
+    assert.equal(ws.tasks[0].phase, "in-progress");
+    assert.deepEqual(ws.tasks[0].progress.blockers, ["external"]);
+    assert.deepEqual(ws.tasks[0].progress.actions, ["unblock"]);
     assert.equal(ws.tasks[0].deviceId, enrolled.device_id);
 
     // An offline edit survives stale heartbeats and leaves the other device untouched.
@@ -416,6 +420,7 @@ try {
     sqlite.exec("ALTER TABLE devices DROP COLUMN desired_max_parallel");
     sqlite.exec("ALTER TABLE tasks DROP COLUMN lody_workspace_slug");
     sqlite.exec("ALTER TABLE tasks DROP COLUMN lody_workspace_id");
+    sqlite.exec("ALTER TABLE tasks DROP COLUMN progress_json");
     const legacyRes = await handler({
       request: new Request("https://ui.example.org/api/v1/workspace", {
         headers: { "Cf-Access-Jwt-Assertion": validToken },
@@ -427,6 +432,7 @@ try {
     assert.equal(legacy.tasks[0].session, "sess-88");
     assert.equal(legacy.tasks[0].lodyWorkspaceSlug, undefined);
     assert.equal(legacy.tasks[0].lodyWorkspaceId, undefined);
+    assert.equal(legacy.tasks[0].progress, undefined);
     const legacyDevice = legacy.devices.find(d => d.id === enrolled.device_id);
     assert.equal(legacyDevice.maxParallel, 7);
     assert.equal(legacyDevice.desiredMaxParallel, undefined);

@@ -13,9 +13,9 @@ import { Select } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { TextField } from "@/components/ui/text-field";
 import { ThinkingLoader } from "@/components/ui/thinking-loader";
-import { ToolCallCard } from "@/components/ui/tool-call-card";
 import { Tooltip } from "@/components/ui/tooltip";
 import { AuthGate } from "@/components/AuthGate";
+import { TaskProgressView } from "@/components/TaskProgressView";
 import {
   AlertIcon,
   DeviceIcon,
@@ -162,7 +162,33 @@ export function App() {
   const [levelFilter, setLevelFilter] = useState<LevelFilter>("ALL");
   const [selection, setSelection] = useState({ id: initTask, key: "" });
   const selectedId = selection.id;
+  const isDetailOpen = selection.id > 0 || selection.key !== "";
   const [sortByTokens, setSortByTokens] = useState(false);
+
+  const openTask = useCallback((task: DevLoopTask) => {
+    setSelection({ id: task.id, key: taskKey(task) });
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set("task", String(task.id));
+    window.history.pushState({ taskId: task.id }, "", nextUrl.toString());
+  }, []);
+
+  const closeTask = useCallback(() => {
+    setSelection({ id: 0, key: "" });
+    const nextUrl = new URL(window.location.href);
+    if (nextUrl.searchParams.has("task")) {
+      nextUrl.searchParams.delete("task");
+      window.history.pushState({ taskId: 0 }, "", nextUrl.toString());
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => {
+      const id = Number(new URLSearchParams(window.location.search).get("task")) || 0;
+      setSelection({ id, key: "" });
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   // Dispatch modal
   const [dispatchOpen, setDispatchOpen] = useState(initDispatch);
@@ -388,6 +414,10 @@ export function App() {
       if (!session?.authenticated) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (e.key === "Escape" && isDetailOpen && !dispatchOpen && !repoModalOpen && !deviceModalOpen) {
+        closeTask();
+        return;
+      }
       if (e.key.toLowerCase() === "c") {
         e.preventDefault();
         openDispatchDialog();
@@ -395,7 +425,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [session?.authenticated, openDispatchDialog]);
+  }, [session?.authenticated, isDetailOpen, dispatchOpen, repoModalOpen, deviceModalOpen, closeTask, openDispatchDialog]);
 
   const scopedTasks = useMemo(() => {
     return tasks.filter((t) => {
@@ -431,12 +461,10 @@ export function App() {
   const orgRunningCount = tasks.filter((t) => t.group === "running").length;
   const orgAttentionCount = tasks.filter((t) => t.group === "attention").length;
 
-  const matchesSelection = (t: DevLoopTask) => selection.key ? taskKey(t) === selection.key : t.id === selectedId;
-  const selectedTask: DevLoopTask | undefined =
-    visibleTasks.find(matchesSelection) ??
-    scopedTasks.find(matchesSelection) ??
-    visibleTasks[0] ??
-    tasks[0];
+  const matchesSelection = (t: DevLoopTask) => (selection.key ? taskKey(t) === selection.key : t.id === selectedId);
+  const selectedTask: DevLoopTask | undefined = isDetailOpen
+    ? (visibleTasks.find(matchesSelection) ?? scopedTasks.find(matchesSelection) ?? tasks.find(matchesSelection))
+    : undefined;
 
   const activeProject = selectedProjectId ? findProject(selectedProjectId) : undefined;
   const activeRepo = selectedRepoId ? findRepo(selectedRepoId) : undefined;
@@ -478,11 +506,6 @@ export function App() {
     await refreshWorkspace();
   };
 
-  const handleToggleGui = async (taskId: number) => {
-    await dataSource.toggleGuiConfirm(taskId);
-    await refreshWorkspace();
-  };
-
   const handleResolveUncertain = async (taskId: number, action: "primary" | "secondary") => {
     await dataSource.resolveUncertain(taskId, action === "primary" ? "rebind" : "stop");
     await refreshWorkspace();
@@ -496,9 +519,9 @@ export function App() {
       title: newTitle.trim(),
       level: newLevel,
     });
-    setSelection({ id: created.id, key: taskKey(created) });
     setNewTitle("");
     setDispatchOpen(false);
+    openTask(created);
     await refreshWorkspace();
   };
 
@@ -589,8 +612,16 @@ export function App() {
     ? new Date(workspace.daemon.syncedAt).toLocaleTimeString("zh-CN", { hour12: false })
     : "—";
 
+  const isCreateUncertain =
+    Boolean(selectedTask) &&
+    selectedTask!.group === "attention" &&
+    !(selectedTask!.progress?.blockers?.length) &&
+    (selectedTask!.phase === "starting" ||
+      selectedTask!.subtitle.includes("create_uncertain") ||
+      selectedTask!.session.includes("待人工"));
+
   const attentionDecisions: Decision[] =
-    selectedTask && selectedTask.group === "attention"
+    isCreateUncertain && selectedTask
       ? [
           {
             id: `hold-${selectedTask.id}`,
@@ -613,7 +644,7 @@ export function App() {
         key={taskKey(t)}
         data-testid={`task-row-${t.id}`}
         className={`dl-row ${t === selectedTask ? "is-selected" : ""}`}
-        onClick={() => setSelection({ id: t.id, key: taskKey(t) })}
+        onClick={() => openTask(t)}
       >
         <div
           className="mono"
@@ -676,22 +707,30 @@ export function App() {
         </div>
 
         <div style={{ display: "flex", justifyContent: "flex-end" }}>
-          {t.group === "running" && (
-            <Badge tone="info" size="sm" live>
-              执行中 · {t.elapsed}
-            </Badge>
-          )}
-          {t.group === "attention" && (
+          {t.progress?.blockers?.length ? (
             <Badge tone="warning" size="sm" dot>
-              挂起待查
+              阻塞 · {t.elapsed}
             </Badge>
-          )}
-          {t.group === "completed" && (
+          ) : t.group === "running" ? (
+            t.progress?.liveSession?.state === "idle" &&
+            !t.progress?.childSessions?.some((c) => c.state === "busy") ? (
+              <Badge tone="neutral" size="sm" dot>
+                空闲 · {t.elapsed}
+              </Badge>
+            ) : (
+              <Badge tone="info" size="sm" live>
+                执行中 · {t.elapsed}
+              </Badge>
+            )
+          ) : t.group === "attention" ? (
+            <Badge tone="warning" size="sm" dot>
+              {t.phase === "waiting" ? "待处理" : "挂起待查"}
+            </Badge>
+          ) : t.group === "completed" ? (
             <Badge tone="success" size="sm" dot>
               已完成
             </Badge>
-          )}
-          {t.group === "queued" && (
+          ) : (
             <Badge tone="neutral" size="sm">
               排队中
             </Badge>
@@ -740,6 +779,7 @@ export function App() {
               data-testid="nav-all"
               className={`dl-nav-item ${!selectedProjectId && statusView === "all" ? "is-active" : ""}`}
               onClick={() => {
+                closeTask();
                 setSelectedProjectId(null);
                 setSelectedRepoId(null);
                 setStatusView("all");
@@ -756,6 +796,7 @@ export function App() {
               data-testid="nav-running"
               className={`dl-nav-item ${!selectedProjectId && statusView === "running" ? "is-active" : ""}`}
               onClick={() => {
+                closeTask();
                 setSelectedProjectId(null);
                 setSelectedRepoId(null);
                 setStatusView("running");
@@ -772,6 +813,7 @@ export function App() {
               data-testid="nav-attention"
               className={`dl-nav-item ${!selectedProjectId && statusView === "attention" ? "is-active" : ""}`}
               onClick={() => {
+                closeTask();
                 setSelectedProjectId(null);
                 setSelectedRepoId(null);
                 setStatusView("attention");
@@ -811,6 +853,7 @@ export function App() {
                   data-testid={`project-row-${proj.id}`}
                   className={`dl-proj-row ${isProjSelected ? "is-active" : ""}`}
                   onClick={() => {
+                    closeTask();
                     setSelectedProjectId(proj.id);
                     setSelectedRepoId(null);
                     setStatusView("all");
@@ -849,6 +892,7 @@ export function App() {
                           data-testid={`repo-row-${repo.id}`}
                           className={`dl-repo-item ${isRepoActive ? "is-active" : ""}`}
                           onClick={() => {
+                            closeTask();
                             setSelectedProjectId(proj.id);
                             setSelectedRepoId(repo.id);
                             setStatusView("all");
@@ -917,7 +961,10 @@ export function App() {
                       type="button"
                       data-testid={`device-row-${dev.id}`}
                       className={`dl-repo-item ${isActive ? "is-active" : ""}`}
-                      onClick={() => setSelectedDeviceId((prev) => (prev === dev.id ? null : dev.id))}
+                      onClick={() => {
+                        closeTask();
+                        setSelectedDeviceId((prev) => (prev === dev.id ? null : dev.id));
+                      }}
                     >
                       <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                         <span
@@ -1009,337 +1056,237 @@ export function App() {
         </div>
       </aside>
 
-      {/* 中栏 */}
-      <main className="dl-main">
-        <header className="dl-topbar">
-          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-            <Breadcrumb items={breadcrumbItems} />
-            <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)", whiteSpace: "nowrap" }}>
-              {syncedLabel}
-            </span>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-            {activeProject && (
+      {/* 主内容区：任务列表 ↔ 独立任务详情页 */}
+      {selectedTask ? (
+        <main className="dl-detail-page" data-testid="task-drawer">
+          <header className="dl-topbar">
+            <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
               <Button
                 variant="ghost"
                 size="sm"
-                icon={<PlusIcon />}
-                data-testid="topbar-manage-repos"
-                onClick={() => openRepoManager(activeProject.id)}
+                data-testid="btn-back-to-list"
+                onClick={closeTask}
               >
-                关联仓库
+                ← 任务列表
               </Button>
-            )}
-            <Button
-              variant="secondary"
-              size="sm"
-              data-testid="btn-sort"
-              onClick={() => setSortByTokens((s) => !s)}
-            >
-              {sortByTokens ? "排序：Token ↓" : "排序：状态"}
-            </Button>
-          </div>
-        </header>
-
-        <div className="dl-filter-bar">
-          {activeProject ? (
-            <SegmentedControl<string>
-              size="sm"
-              value={selectedRepoId ?? "ALL_REPOS"}
-              onChange={(val) => setSelectedRepoId(val === "ALL_REPOS" ? null : val)}
-              options={[
-                { value: "ALL_REPOS", label: "全部仓库", count: activeProject.repos.length },
-                ...activeProject.repos.map((r) => ({
-                  value: r.id,
-                  label: r.name,
-                  count: tasks.filter((t) => t.repoId === r.id).length,
-                })),
-              ]}
-            />
-          ) : (
-            <SegmentedControl<string>
-              size="sm"
-              value={selectedProjectId ?? "ALL_PROJECTS"}
-              onChange={(val) => {
-                setSelectedProjectId(val === "ALL_PROJECTS" ? null : val);
-                setSelectedRepoId(null);
-              }}
-              options={[
-                { value: "ALL_PROJECTS", label: "全部项目", count: projects.length },
-                ...projects.map((p) => ({
-                  value: p.id,
-                  label: p.name,
-                  count: tasks.filter((t) => t.projectId === p.id).length,
-                })),
-              ]}
-            />
-          )}
-
-          <SegmentedControl<LevelFilter>
-            size="sm"
-            value={levelFilter}
-            onChange={setLevelFilter}
-            options={[
-              { value: "ALL", label: "全评级" },
-              { value: "L3", label: "L3" },
-              { value: "L2", label: "L2" },
-              { value: "L1", label: "L1" },
-            ]}
-          />
-        </div>
-
-        <section className="dl-summary-strip" aria-label="当前范围执行与 Token 用量">
-          <div className="dl-summary-row">
-            <div className="dl-summary-metrics">
-              <span className="dl-metric" data-testid="summary-running">
-                <span>正在执行</span>
-                <strong className="mono">{scopeRunningCount} 个</strong>
+              <span style={{ color: "var(--border-strong)" }}>/</span>
+              <span className="mono" style={{ color: "var(--ink-2)", fontSize: 12.5, whiteSpace: "nowrap" }}>
+                {selectedTaskRepo?.fullName ?? selectedTaskRepo?.name ?? "repo"} #{selectedTask.id}
               </span>
-              <span className="dl-metric" data-testid="summary-tokens">
-                <span>Token 消耗</span>
-                <strong className="mono">
-                  <NumberTicker value={Math.round(totalTokens / 1000)} />k
-                </strong>
-                <Badge tone="success" size="sm">
-                  空闲 0
-                </Badge>
-              </span>
-              <span className="dl-metric" data-testid="summary-revisions">
-                <span>累计 Revision</span>
-                <strong className="mono">
-                  <NumberTicker value={totalRevisions} /> 轮
-                </strong>
+              <Badge tone={(LEVEL_META[selectedTask.level] ?? LEVEL_META.L2).tone} size="sm">
+                {selectedTask.level}
+              </Badge>
+              <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)", whiteSpace: "nowrap" }}>
+                {syncedLabel}
               </span>
             </div>
-            <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
-              L3:{scopedTasks.filter((t) => t.level === "L3").length} · L2:
-              {scopedTasks.filter((t) => t.level === "L2").length} · L1:
-              {scopedTasks.filter((t) => t.level === "L1").length}
-            </span>
-          </div>
-
-          <div className="dl-tok-stack">
-            {scopedTasks
-              .filter((t) => t.tokens)
-              .map((t) => (
-                <div
-                  key={taskKey(t)}
-                  style={{
-                    width: `${((t.tokens! / Math.max(totalTokens, 1)) * 100).toFixed(1)}%`,
-                    background:
-                      t.revisions >= 4
-                        ? "var(--amber)"
-                        : t.group === "completed"
-                          ? "var(--green)"
-                          : "var(--accent)",
-                  }}
-                />
-              ))}
-          </div>
-        </section>
-
-        <div className="dl-col-head">
-          <span>仓库 / ID</span>
-          <span>评级</span>
-          <span>任务</span>
-          <span style={{ textAlign: "right" }}>Revision</span>
-          <span style={{ textAlign: "right" }}>Token</span>
-          <span style={{ textAlign: "right" }}>状态</span>
-        </div>
-
-        <div className="dl-list" data-testid="task-list">
-          {visibleTasks.length === 0 ? (
-            <div
-              data-testid="empty-task-list"
-              style={{ padding: "48px 20px", textAlign: "center", color: "var(--ink-3)", fontSize: 12.5 }}
-            >
-              当前范围内暂无任务（空闲 0 token）。
-            </div>
-          ) : sortByTokens ? (
-            [...visibleTasks]
-              .sort((a, b) => (b.tokens ?? -1) - (a.tokens ?? -1))
-              .map(renderTaskRow)
-          ) : (
-            GROUPS.map((g) => {
-              const items = visibleTasks.filter((t) => t.group === g.id);
-              if (!items.length) return null;
-              const hasTokens = items.some((t) => t.tokens !== null);
-              const gTok = items.reduce((s, t) => s + (t.tokens ?? 0), 0);
-              const groupTitle =
-                g.id === "running"
-                  ? `${g.label} · ${workspace?.daemon.activeSlot ?? items.length} / ${workspace?.daemon.maxSlot ?? 4} 槽位`
-                  : g.label;
-              return (
-                <div key={g.id}>
-                  <div className="dl-group-head">
-                    <span>
-                      {groupTitle}{" "}
-                      <span className="mono" style={{ color: "var(--ink-3)", marginLeft: 4 }}>
-                        {items.length}
-                      </span>
-                    </span>
-                    <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
-                      {hasTokens ? `${formatTokens(gTok)} tokens` : "tokens 未上报"}
-                    </span>
-                  </div>
-                  {items.map(renderTaskRow)}
-                </div>
-              );
-            })
-          )}
-        </div>
-      </main>
-
-      {/* 右侧详情抽屉 */}
-      <aside className="dl-drawer" data-testid="task-drawer">
-        {selectedTask ? (
-          <>
-            <div className="dl-drawer-top">
-              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                <span className="mono" style={{ color: "var(--ink-2)", fontSize: 12, whiteSpace: "nowrap" }}>
-                  {selectedTaskRepo?.name ?? "repo"} #{selectedTask.id}
-                </span>
-                <Badge tone={(LEVEL_META[selectedTask.level] ?? LEVEL_META.L2).tone} size="sm">
-                  {selectedTask.level}
-                </Badge>
-              </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
               <TaskLinks task={selectedTask} repo={selectedTaskRepo} />
             </div>
+          </header>
 
-            <div className="dl-drawer-body">
-              <div>
-                <h2 style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.4 }} data-testid="drawer-task-title">
-                  {selectedTask.title}
-                </h2>
-                <p style={{ fontSize: 12, color: "var(--ink-2)", marginTop: 5 }}>
-                  {(LEVEL_META[selectedTask.level] ?? LEVEL_META.L2).rule}
-                </p>
-              </div>
-
-              {selectedTask.group === "running" && (
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-                  <ThinkingLoader
-                    size="sm"
-                    phases={[
-                      `Rev ${Math.max(selectedTask.revisions, 1)} 正在执行…`,
-                      "等待仓库状态检查…",
-                    ]}
-                  />
-                  <Button
-                    variant={selectedTask.guiConfirmed ? "secondary" : "primary"}
-                    size="sm"
-                    style={{ flexShrink: 0 }}
-                    data-testid="btn-confirm-gui"
-                    onClick={() => void handleToggleGui(selectedTask.id)}
-                  >
-                    {selectedTask.guiConfirmed ? "✓ GUI 已确认" : "确认 GUI 可见"}
-                  </Button>
-                </div>
+          <div className="dl-detail-scroll">
+            <TaskProgressView
+              task={selectedTask}
+              org={org}
+              project={selectedTaskProject}
+              repo={selectedTaskRepo}
+              githubUrl={githubIssueUrl(selectedTask, selectedTaskRepo)}
+              decisionSlot={
+                attentionDecisions.length > 0 ? (
+                  <div data-testid="decision-inbox">
+                    <DecisionInbox
+                      decisions={attentionDecisions}
+                      onDecide={(_, ans) => void handleResolveUncertain(selectedTask.id, ans)}
+                    />
+                  </div>
+                ) : undefined
+              }
+              onRefresh={() => void refreshWorkspace()}
+            />
+          </div>
+        </main>
+      ) : (
+        <main className="dl-main">
+          <header className="dl-topbar">
+            <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+              <Breadcrumb items={breadcrumbItems} />
+              <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)", whiteSpace: "nowrap" }}>
+                {syncedLabel}
+              </span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+              {activeProject && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<PlusIcon />}
+                  data-testid="topbar-manage-repos"
+                  onClick={() => openRepoManager(activeProject.id)}
+                >
+                  关联仓库
+                </Button>
               )}
+              <Button
+                variant="secondary"
+                size="sm"
+                data-testid="btn-sort"
+                onClick={() => setSortByTokens((s) => !s)}
+              >
+                {sortByTokens ? "排序：Token ↓" : "排序：状态"}
+              </Button>
+            </div>
+          </header>
 
-              {attentionDecisions.length > 0 && (
-                <div data-testid="decision-inbox">
-                  <DecisionInbox
-                    decisions={attentionDecisions}
-                    onDecide={(_, ans) => void handleResolveUncertain(selectedTask.id, ans)}
+          <div className="dl-filter-bar">
+            {activeProject ? (
+              <SegmentedControl<string>
+                size="sm"
+                value={selectedRepoId ?? "ALL_REPOS"}
+                onChange={(val) => setSelectedRepoId(val === "ALL_REPOS" ? null : val)}
+                options={[
+                  { value: "ALL_REPOS", label: "全部仓库", count: activeProject.repos.length },
+                  ...activeProject.repos.map((r) => ({
+                    value: r.id,
+                    label: r.name,
+                    count: tasks.filter((t) => t.repoId === r.id).length,
+                  })),
+                ]}
+              />
+            ) : (
+              <SegmentedControl<string>
+                size="sm"
+                value={selectedProjectId ?? "ALL_PROJECTS"}
+                onChange={(val) => {
+                  setSelectedProjectId(val === "ALL_PROJECTS" ? null : val);
+                  setSelectedRepoId(null);
+                }}
+                options={[
+                  { value: "ALL_PROJECTS", label: "全部项目", count: projects.length },
+                  ...projects.map((p) => ({
+                    value: p.id,
+                    label: p.name,
+                    count: tasks.filter((t) => t.projectId === p.id).length,
+                  })),
+                ]}
+              />
+            )}
+
+            <SegmentedControl<LevelFilter>
+              size="sm"
+              value={levelFilter}
+              onChange={setLevelFilter}
+              options={[
+                { value: "ALL", label: "全评级" },
+                { value: "L3", label: "L3" },
+                { value: "L2", label: "L2" },
+                { value: "L1", label: "L1" },
+              ]}
+            />
+          </div>
+
+          <section className="dl-summary-strip" aria-label="当前范围执行与 Token 用量">
+            <div className="dl-summary-row">
+              <div className="dl-summary-metrics">
+                <span className="dl-metric" data-testid="summary-running">
+                  <span>正在执行</span>
+                  <strong className="mono">{scopeRunningCount} 个</strong>
+                </span>
+                <span className="dl-metric" data-testid="summary-tokens">
+                  <span>Token 消耗</span>
+                  <strong className="mono">
+                    <NumberTicker value={Math.round(totalTokens / 1000)} />k
+                  </strong>
+                  <Badge tone="success" size="sm">
+                    空闲 0
+                  </Badge>
+                </span>
+                <span className="dl-metric" data-testid="summary-revisions">
+                  <span>累计 Revision</span>
+                  <strong className="mono">
+                    <NumberTicker value={totalRevisions} /> 轮
+                  </strong>
+                </span>
+              </div>
+              <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
+                L3:{scopedTasks.filter((t) => t.level === "L3").length} · L2:
+                {scopedTasks.filter((t) => t.level === "L2").length} · L1:
+                {scopedTasks.filter((t) => t.level === "L1").length}
+              </span>
+            </div>
+
+            <div className="dl-tok-stack">
+              {scopedTasks
+                .filter((t) => t.tokens)
+                .map((t) => (
+                  <div
+                    key={taskKey(t)}
+                    style={{
+                      width: `${((t.tokens! / Math.max(totalTokens, 1)) * 100).toFixed(1)}%`,
+                      background:
+                        t.revisions >= 4
+                          ? "var(--amber)"
+                          : t.group === "completed"
+                            ? "var(--green)"
+                            : "var(--accent)",
+                    }}
                   />
-                </div>
-              )}
+                ))}
+            </div>
+          </section>
 
-              <div className="dl-kv-grid">
-                <div className="dl-kv-box">
-                  <div className="dl-kv-label">任务评级</div>
-                  <div className="dl-kv-val mono" data-testid="drawer-level">
-                    {selectedTask.level}
-                  </div>
-                </div>
-                <div className="dl-kv-box">
-                  <div className="dl-kv-label">已执行 Revision</div>
-                  <div className="dl-kv-val mono" data-testid="drawer-revisions">
-                    {selectedTask.revisions} 轮
-                  </div>
-                </div>
-                <div className="dl-kv-box">
-                  <div className="dl-kv-label">Token 消耗</div>
-                  <div className="dl-kv-val mono" data-testid="drawer-tokens">
-                    {selectedTask.tokens === null ? "unknown" : formatTokens(selectedTask.tokens)}
-                  </div>
-                </div>
+          <div className="dl-col-head">
+            <span>仓库 / ID</span>
+            <span>评级</span>
+            <span>任务</span>
+            <span style={{ textAlign: "right" }}>Revision</span>
+            <span style={{ textAlign: "right" }}>Token</span>
+            <span style={{ textAlign: "right" }}>状态</span>
+          </div>
+
+          <div className="dl-list" data-testid="task-list">
+            {visibleTasks.length === 0 ? (
+              <div
+                data-testid="empty-task-list"
+                style={{ padding: "48px 20px", textAlign: "center", color: "var(--ink-3)", fontSize: 12.5 }}
+              >
+                当前范围内暂无任务（空闲 0 token）。
               </div>
-
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, color: "var(--ink-3)" }}>
-                  <span>Revision 执行明细（点击展开）</span>
-                  <span className="mono">累计耗时 {selectedTask.elapsed}</span>
-                </div>
-
-                {selectedTask.revHistory.length > 0 ? (
-                  selectedTask.revHistory.map((r) => (
-                    <div key={r.rev} data-testid={`revision-card-${r.rev}`}>
-                      <ToolCallCard
-                        name={r.name}
-                        summary={r.summary}
-                        status={r.status}
-                        duration={r.status === "running" ? undefined : r.durationMs}
-                        startedAt={r.status === "running" ? Date.now() - 180000 : undefined}
-                        args={r.args}
-                        result={r.result}
-                        error={r.error}
-                      />
-                    </div>
-                  ))
-                ) : (
-                  <Card>
-                    <CardContent>
-                      <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
-                        该任务当前在队列中等待，尚未触发模型调用（0 tokens）。
-                      </div>
-                    </CardContent>
-                  </Card>
-                )}
-              </div>
-
-              <Card>
-                <CardHeader title="归属与执行上下文" titleAs="h4" />
-                <CardContent>
-                  <div className="dl-prop-list">
-                    <div className="dl-prop-row">
-                      <span>所属组织</span>
-                      <span>{org.name}</span>
-                    </div>
-                    <div className="dl-prop-row">
-                      <span>所属项目</span>
-                      <span>{selectedTaskProject?.name ?? "—"}</span>
-                    </div>
-                    <div className="dl-prop-row">
-                      <span>代码仓库</span>
-                      <span className="mono">{selectedTaskRepo?.fullName ?? "—"}</span>
-                    </div>
-                    <div className="dl-prop-row">
-                      <span>Execution Key</span>
-                      <span className="mono">{selectedTask.executionKey}</span>
-                    </div>
-                    <div className="dl-prop-row">
-                      <span>Lody 会话</span>
-                      <span className="mono">{selectedTask.session}</span>
-                    </div>
-                    <div className="dl-prop-row">
-                      <span>GUI 可见确认</span>
-                      <span className="mono" data-testid="drawer-gui-status">
-                        {selectedTask.guiConfirmed ? "已人工确认" : "unknown"}
+            ) : sortByTokens ? (
+              [...visibleTasks]
+                .sort((a, b) => (b.tokens ?? -1) - (a.tokens ?? -1))
+                .map(renderTaskRow)
+            ) : (
+              GROUPS.map((g) => {
+                const items = visibleTasks.filter((t) => t.group === g.id);
+                if (!items.length) return null;
+                const hasTokens = items.some((t) => t.tokens !== null);
+                const gTok = items.reduce((s, t) => s + (t.tokens ?? 0), 0);
+                const groupTitle =
+                  g.id === "running"
+                    ? `${g.label} · ${workspace?.daemon.activeSlot ?? items.length} / ${workspace?.daemon.maxSlot ?? 4} 槽位`
+                    : g.label;
+                return (
+                  <div key={g.id}>
+                    <div className="dl-group-head">
+                      <span>
+                        {groupTitle}{" "}
+                        <span className="mono" style={{ color: "var(--ink-3)", marginLeft: 4 }}>
+                          {items.length}
+                        </span>
+                      </span>
+                      <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
+                        {hasTokens ? `${formatTokens(gTok)} tokens` : "tokens 未上报"}
                       </span>
                     </div>
+                    {items.map(renderTaskRow)}
                   </div>
-                </CardContent>
-              </Card>
-            </div>
-          </>
-        ) : (
-          <div style={{ padding: 24, color: "var(--ink-3)", fontSize: 12.5 }}>
-            暂无选中任务。
+                );
+              })
+            )}
           </div>
-        )}
-      </aside>
+        </main>
+      )}
 
       {/* Dialog 1: 派发新任务 */}
       <Dialog
