@@ -51,7 +51,7 @@ class Relay(http.server.BaseHTTPRequestHandler):
         issue = dict(
             number=42,
             state="open",
-            labels=[dict(name="devloop-dispatch")],
+            labels=[dict(name="devloop")],
             history=[],
             prs=[],
             created_at="2026-12-16T00:00:00Z",
@@ -81,7 +81,7 @@ def exercise(binary, fake):
                     Repository=600 + index,
                     HookID=700 + index,
                     Operator=101,
-                    Label="devloop-dispatch",
+                    Label="devloop",
                 )
                 server.token = secrets.token_hex(24)
                 server.queue = 2

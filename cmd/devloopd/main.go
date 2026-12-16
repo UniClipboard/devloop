@@ -95,7 +95,7 @@ func main() {
 	if err != nil || json.Unmarshal(raw, &c) != nil || c.Repository <= 0 || (!dispatch && (c.Issue <= 0 || c.Operator != 0)) || c.Label == "" || !regexp.MustCompile(`^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$`).MatchString(c.Name) || strings.HasSuffix(c.Name, "/.") || strings.HasSuffix(c.Name, "/..") || *state == "" || flag.NArg() != 1 {
 		fail("invalid scope, state, mode or consumer credential")
 	}
-	if dispatch && (c.HookID <= 0 || c.Operator <= 0 || c.Issue != 0 || c.Label != "devloop-dispatch" || (mode == "dispatch" && !strings.HasPrefix(c.Relay, "https://"))) {
+	if dispatch && (c.HookID <= 0 || c.Operator <= 0 || c.Issue != 0 || c.Label != "devloop" || (mode == "dispatch" && !strings.HasPrefix(c.Relay, "https://"))) {
 		fail("invalid dispatch scope")
 	}
 	if gates || c.Verifier != "" {
@@ -146,8 +146,24 @@ func main() {
 	identity, _ := json.Marshal([]any{mode, c})
 	_, err = db.Exec("CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY, identity TEXT); INSERT OR IGNORE INTO profile VALUES(1,?)", string(identity))
 	var saved string
-	if err != nil || db.QueryRow("SELECT identity FROM profile WHERE id=1").Scan(&saved) != nil || saved != string(identity) {
+	if err != nil || db.QueryRow("SELECT identity FROM profile WHERE id=1").Scan(&saved) != nil {
 		fail("state unavailable or profile changed")
+	}
+	if saved != string(identity) {
+		migrated := false
+		if dispatch && c.Label == "devloop" {
+			legacy := c
+			legacy.Label = "devloop-dispatch"
+			legacyID, _ := json.Marshal([]any{mode, legacy})
+			if saved == string(legacyID) {
+				if _, err = db.Exec("UPDATE profile SET identity=? WHERE id=1", string(identity)); err == nil {
+					migrated = true
+				}
+			}
+		}
+		if !migrated {
+			fail("state unavailable or profile changed")
+		}
 	}
 	if mode == "relay" {
 		host, _, e := net.SplitHostPort(*listen)

@@ -80,12 +80,15 @@ func (c *client) read(n int) object {
 		}
 		i["history"] = history
 		need := false
+		events := c.events(i)
+		cut := c.cutover()
+		preCutover := !cut.IsZero() && !stamp(i["created_at"]).IsZero() && stamp(i["created_at"]).Before(cut)
 		for _, l := range labels(i) {
-			if strings.HasPrefix(l, "blocked:") || l == "devloop-dispatch" {
+			if strings.HasPrefix(l, "blocked:") || (l == "devloop" && len(events) == 0 && preCutover) {
 				need = true
 			}
 		}
-		for _, e := range c.events(i) {
+		for _, e := range events {
 			if e["action"] == "block" {
 				need = true
 			}
@@ -109,7 +112,7 @@ func (c *client) labelEvents(i object) {
 		}
 		name := str(obj(e["label"])["name"])
 		actor := obj(e["actor"])
-		if name == "devloop-dispatch" {
+		if name == "devloop" {
 			i["dispatch_event"] = e
 		}
 		if !strings.HasPrefix(name, "blocked:") || !managed(name) {
