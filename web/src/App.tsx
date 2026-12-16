@@ -57,7 +57,7 @@ type StatusView = "all" | "running" | "attention";
 type LevelFilter = "ALL" | TaskLevel;
 
 const GROUPS: { id: TaskGroup; label: string }[] = [
-  { id: "running", label: "正在执行 · 1 / 1 槽位" },
+  { id: "running", label: "正在执行" },
   { id: "attention", label: "待人工处理" },
   { id: "completed", label: "已完成" },
   { id: "queued", label: "排队等待中" },
@@ -1089,18 +1089,23 @@ export function App() {
             GROUPS.map((g) => {
               const items = visibleTasks.filter((t) => t.group === g.id);
               if (!items.length) return null;
+              const hasTokens = items.some((t) => t.tokens !== null);
               const gTok = items.reduce((s, t) => s + (t.tokens ?? 0), 0);
+              const groupTitle =
+                g.id === "running"
+                  ? `${g.label} · ${workspace?.daemon.activeSlot ?? items.length} / ${workspace?.daemon.maxSlot ?? 4} 槽位`
+                  : g.label;
               return (
                 <div key={g.id}>
                   <div className="dl-group-head">
                     <span>
-                      {g.label}{" "}
+                      {groupTitle}{" "}
                       <span className="mono" style={{ color: "var(--ink-3)", marginLeft: 4 }}>
                         {items.length}
                       </span>
                     </span>
                     <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
-                      {formatTokens(gTok)} tokens
+                      {hasTokens ? `${formatTokens(gTok)} tokens` : "tokens 未上报"}
                     </span>
                   </div>
                   {items.map(renderTaskRow)}

@@ -78,6 +78,7 @@ type cloudSyncAgent struct {
 	creds        DeviceCredentials
 	db           *sql.DB
 	store        *SQLiteWorkspaceStore
+	enricher     *issueEnricher
 	httpClient   *http.Client
 	maxParallel  int
 	orgName      string
@@ -131,10 +132,14 @@ func newEventID() string {
 	return "evt_" + hex.EncodeToString(b[:])
 }
 
-func (a *cloudSyncAgent) stageIfChanged(force bool) (bool, error) {
+func (a *cloudSyncAgent) stageIfChanged(ctx context.Context, force bool) (bool, error) {
 	snap, err := a.store.Snapshot()
 	if err != nil {
 		return false, err
+	}
+	tasks := snap.Tasks
+	if a.enricher != nil {
+		tasks = a.enricher.enrichTasks(ctx, tasks)
 	}
 	// Hash tasks + paused state (ignoring volatile syncedAt timestamp).
 	hashInput, err := json.Marshal(struct {
@@ -142,7 +147,7 @@ func (a *cloudSyncAgent) stageIfChanged(force bool) (bool, error) {
 		Tasks  []UITask `json:"tasks"`
 	}{
 		Paused: snap.Daemon.Paused,
-		Tasks:  snap.Tasks,
+		Tasks:  tasks,
 	})
 	if err != nil {
 		return false, err
@@ -153,7 +158,7 @@ func (a *cloudSyncAgent) stageIfChanged(force bool) (bool, error) {
 		return false, nil
 	}
 
-	payload, err := json.Marshal(snap.Tasks)
+	payload, err := json.Marshal(tasks)
 	if err != nil {
 		return false, err
 	}
@@ -221,7 +226,7 @@ func (a *cloudSyncAgent) markSent(seqs []int64) error {
 }
 
 func (a *cloudSyncAgent) syncOnce(ctx context.Context, forceSnapshot bool) (syncPushResponse, error) {
-	if _, err := a.stageIfChanged(forceSnapshot); err != nil {
+	if _, err := a.stageIfChanged(ctx, forceSnapshot); err != nil {
 		return syncPushResponse{}, err
 	}
 
@@ -305,7 +310,7 @@ func (a *cloudSyncAgent) syncOnce(ctx context.Context, forceSnapshot bool) (sync
 
 	// If a command mutated local state, stage & flush immediately so Web UI sees updated state fast.
 	if mutated {
-		_, _ = a.stageIfChanged(true)
+		_, _ = a.stageIfChanged(ctx, true)
 	}
 
 	return parsed, nil
@@ -462,6 +467,11 @@ func runSyncLoop(devicePath, statePath, reportPath, configPath string, maxParall
 	agent, err := newCloudSyncAgent(creds, db, store, cfg, maxParallel, nil)
 	if err != nil {
 		return err
+	}
+	if cfg.Name != "" {
+		if enr, err := newIssueEnricher(db, cfg.Name, nil); err == nil {
+			agent.enricher = enr
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
