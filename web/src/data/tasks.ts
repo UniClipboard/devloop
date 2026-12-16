@@ -76,6 +76,7 @@ export interface DevLoopTask {
   subtitle: string;
   session: string;
   lodyWorkspaceId?: string;
+  lodyWorkspaceSlug?: string;
   pr: string;
   executionKey: string;
   deliveryGuid: string;
@@ -119,6 +120,7 @@ export const INITIAL_TASKS: DevLoopTask[] = [
     subtitle: "编码实现中 · lody-sess-042a",
     session: "lody-sess-042a",
     lodyWorkspaceId: "ws-demo",
+    lodyWorkspaceSlug: "demo-team",
     pr: "PR #122（草稿）",
     executionKey: "202:42:intake",
     deliveryGuid: "deliv-8f3a-0042",

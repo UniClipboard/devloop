@@ -68,7 +68,8 @@ devloop enroll --server https://devloop-sync.<subdomain>.workers.dev --token dlv
 
 ### Per-device admission limits
 
-Apply `0002_lody_workspace.sql` and then `0003_device_limit.sql` from
+Apply `0002_lody_workspace.sql`, `0003_device_limit.sql` and
+`0004_lody_workspace_slug.sql` in order from
 `cloudflare/sync/migrations/` to D1 before deploying the sync Worker and Pages Functions. Upgrade
 `devloopd` for both sync and dispatch. Run them against the same SQLite file.
 The Pages deployment alone cannot change admission on an older daemon.
@@ -164,16 +165,33 @@ number disables the link. Lody opens the bound session through the registered
 unconfirmed sessions have no link. Older snapshots without a workspace ID
 use the session URI without a query string.
 
-Use the matching worker profile with `devloopd -config profile.json ... ui`.
-For cloud sync, apply `cloudflare/sync/migrations/0002_lody_workspace.sql`
-before deploying the sync Worker. Upgrade the local sync daemon so its next
-snapshot includes `lodyWorkspaceId`. Pages also reads pre-migration rows.
+When the task has a valid `lodyWorkspaceSlug`, the web link opens
+`https://lody.ai/<workspaceSlug>/sessions/<sessionId>` in the current tab.
+A plain click on Lody tries the desktop URI first. After 1.8 seconds the
+drawer follows the web link unless the window loses focus, the page hides,
+the user interacts again or the selected session changes. Browsers do not
+report protocol launch success. A confirmation prompt can cancel the timer.
+Use the web link directly in that case.
 
-Run the UI acceptance below with Chrome installed. Check the
-`drawer_external_links` receipt entry for issue 42 and unbound issue 43.
-For live acceptance, select a bound task, open GitHub and compare the owner,
-repository and issue number. Click Lody and confirm the workspace and session
-in the desktop app. Repeat with a different task. Fixture IDs are synthetic.
+Use a trusted worker profile with `devloopd -config profile.json ... ui`
+and `sync`. At startup each process runs the configured CLI with
+`workspace list --json` once and matches the exact workspace ID. A missing
+CLI, a five-second timeout or a missing match leaves the desktop link
+available without web fallback. Restart after restoring CLI access or
+renaming the workspace. The GitHub owner and CLI default are unrelated.
+
+For cloud sync, apply migrations `0002_lody_workspace.sql`,
+`0003_device_limit.sql` and
+`0004_lody_workspace_slug.sql` in order before deploying the sync Worker.
+Upgrade and restart the sync daemon to populate both fields on the next
+snapshot. Pages also reads pre-migration rows.
+
+Run the UI acceptance below with Chrome installed. Check
+`drawer_external_links` for bound issue 42, unbound issue 43 and legacy
+issue 41. The `lody_blur_cancels_and_timeout_opens_web` scenario intercepts
+both navigations and simulates focus loss. For live acceptance, compare
+the GitHub issue, desktop session and web session with the selected task.
+Repeat in a browser without a registered handler. Fixture IDs are synthetic.
 
 ## Acceptance Verification
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -28,12 +29,37 @@ func (b *limited) Write(p []byte) (int, error) {
 }
 
 func cli(ctx context.Context, c Config, out any, op string, opts ...string) bool {
+	args := append([]string{"session", op}, opts...)
+	return runLodyJSON(ctx, c, out, append(args, "--workspace", c.Workspace)...)
+}
+
+// Resolve only the configured workspace. The CLI default may belong to another team.
+func lodyWorkspaceSlug(c Config) string {
+	if c.Workspace == "" || len(c.CLI) == 0 || !filepath.IsAbs(c.CLI[0]) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var result struct {
+		OK         bool
+		Workspaces []struct{ ID, Slug string }
+	}
+	if runLodyJSON(ctx, c, &result, "workspace", "list") && result.OK {
+		for _, workspace := range result.Workspaces {
+			if workspace.ID == c.Workspace {
+				return workspace.Slug
+			}
+		}
+	}
+	return ""
+}
+
+func runLodyJSON(ctx context.Context, c Config, out any, command ...string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	args := append([]string{}, c.CLI[1:]...)
-	args = append(args, "session", op)
-	args = append(args, opts...)
-	args = append(args, "--workspace", c.Workspace, "--json")
+	args = append(args, command...)
+	args = append(args, "--json")
 	cmd := exec.CommandContext(ctx, c.CLI[0], args...)
 	cmd.WaitDelay = time.Second
 	cmd.Env = []string{}

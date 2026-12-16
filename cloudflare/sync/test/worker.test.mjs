@@ -9,6 +9,7 @@ function createLocalD1(schemaPath) {
   sqlite.exec(fs.readFileSync(schemaPath, "utf8"));
   sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0002_lody_workspace.sql"), "utf8"));
   sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0003_device_limit.sql"), "utf8"));
+  sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0004_lody_workspace_slug.sql"), "utf8"));
 
   return {
     sqlite,
