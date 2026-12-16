@@ -68,6 +68,8 @@ export interface DevLoopTask {
   id: number;
   projectId: string;
   repoId: string;
+  deviceId?: string;
+  deviceName?: string;
   level: TaskLevel;
   group: TaskGroup;
   title: string;

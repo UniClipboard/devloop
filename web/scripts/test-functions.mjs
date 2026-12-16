@@ -3,6 +3,7 @@ import { webcrypto } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
@@ -257,7 +258,134 @@ try {
     assert.equal(upstreamCalls[0].url, "https://daemon.example.org/api/v1/workspace");
   }
 
-  console.log("CLOUDFLARE PAGES FUNCTIONS TESTS PASSED (7/7)");
+  // 8. Full D1 multi-device flow: mint enroll token -> sync worker enroll & push -> Pages Function reads D1 workspace -> revoke
+  {
+    const schemaPath = path.resolve(rootDir, "../cloudflare/sync/migrations/0001_init.sql");
+    const syncWorkerPath = path.resolve(rootDir, "../cloudflare/sync/src/worker.js");
+    const { createSyncHandler } = await import(pathToFileURL(syncWorkerPath).href);
+
+    const sqlite = new DatabaseSync(":memory:");
+    sqlite.exec(fs.readFileSync(schemaPath, "utf8"));
+    const d1 = {
+      prepare(sql) {
+        return {
+          _params: [],
+          bind(...p) {
+            this._params = p;
+            return this;
+          },
+          async first() {
+            return sqlite.prepare(sql).get(...this._params) ?? null;
+          },
+          async all() {
+            return { results: sqlite.prepare(sql).all(...this._params) };
+          },
+          async run() {
+            const info = sqlite.prepare(sql).run(...this._params);
+            return { meta: { changes: Number(info.changes ?? 0) } };
+          },
+        };
+      },
+    };
+
+    const d1Env = {
+      ...configuredEnv,
+      DB: d1,
+      SYNC_SERVER_URL: "https://devloop-sync.example.workers.dev",
+    };
+
+    // 8a. Mint one-time enrollment command from Pages Function
+    const mintRes = await handler({
+      request: new Request("https://ui.example.org/api/v1/devices/enroll-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Cf-Access-Jwt-Assertion": validToken },
+        body: JSON.stringify({ label: "Studio Mac" }),
+      }),
+      env: d1Env,
+    });
+    assert.equal(mintRes.status, 201);
+    const minted = await mintRes.json();
+    assert.ok(minted.command.includes("devloop enroll --server https://devloop-sync.example.workers.dev --token "));
+
+    // 8b. Machine enrolls & pushes real tasks via Sync Worker sharing the same D1
+    const syncHandler = createSyncHandler({ nowFn: () => now * 1000 });
+    const enrRes = await syncHandler(
+      new Request("https://devloop-sync.example.workers.dev/v1/devices/enroll", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: minted.token, hostname: "studio.local", os: "darwin", arch: "arm64" }),
+      }),
+      { DB: d1 },
+    );
+    assert.equal(enrRes.status, 201);
+    const enrolled = await enrRes.json();
+
+    // 8c. Poll enrollment status from Pages Function -> shows used & device online
+    const stRes = await handler({
+      request: new Request(`https://ui.example.org/api/v1/devices/enroll-token/${minted.id}`, {
+        headers: { "Cf-Access-Jwt-Assertion": validToken },
+      }),
+      env: d1Env,
+    });
+    const st = await stRes.json();
+    assert.equal(st.used, true);
+    assert.equal(st.deviceId, enrolled.device_id);
+
+    const pushRes = await syncHandler(
+      new Request("https://devloop-sync.example.workers.dev/v1/sync/push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${enrolled.device_token}` },
+        body: JSON.stringify({
+          device: { hostname: "studio.local", os: "darwin", arch: "arm64", org_name: "ExampleOrg", repo_full_name: "example-org/demo", repo_num_id: 202 },
+          events: [
+            {
+              event_id: "evt-d1-1",
+              seq: 1,
+              kind: "task_snapshot",
+              tasks: [{ id: 88, level: "L2", group: "running", phase: "bound", title: "Issue #88 · Cloud D1 sync", revisions: 1, tokens: 12000 }],
+            },
+          ],
+        }),
+      }),
+      { DB: d1 },
+    );
+    assert.equal(pushRes.status, 200);
+
+    // 8d. Web UI workspace reads aggregated D1 data with device online + task #88
+    const wsRes = await handler({
+      request: new Request("https://ui.example.org/api/v1/workspace", {
+        headers: { "Cf-Access-Jwt-Assertion": validToken },
+      }),
+      env: d1Env,
+    });
+    assert.equal(wsRes.status, 200);
+    const ws = await wsRes.json();
+    assert.equal(ws.source, "d1");
+    assert.equal(ws.devices.length, 1);
+    assert.equal(ws.devices[0].status, "online");
+    assert.equal(ws.tasks[0].id, 88);
+    assert.equal(ws.tasks[0].deviceId, enrolled.device_id);
+
+    // 8e. Revoking device from Web UI removes it and blocks sync worker with 401
+    const revRes = await handler({
+      request: new Request(`https://ui.example.org/api/v1/devices/${enrolled.device_id}`, {
+        method: "DELETE",
+        headers: { "Cf-Access-Jwt-Assertion": validToken },
+      }),
+      env: d1Env,
+    });
+    assert.equal(revRes.status, 204);
+
+    const blockedPush = await syncHandler(
+      new Request("https://devloop-sync.example.workers.dev/v1/sync/commands", {
+        headers: { Authorization: `Bearer ${enrolled.device_token}` },
+      }),
+      { DB: d1 },
+    );
+    assert.equal(blockedPush.status, 401);
+  }
+
+  console.log("CLOUDFLARE PAGES FUNCTIONS TESTS PASSED (8/8)");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

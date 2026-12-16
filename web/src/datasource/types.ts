@@ -28,11 +28,41 @@ export interface DaemonStatus {
   syncedAt: string;
 }
 
+export interface DeviceItem {
+  id: string;
+  name: string;
+  hostname: string;
+  os: string;
+  arch: string;
+  status: "online" | "offline" | "revoked";
+  paused: boolean;
+  maxParallel: number;
+  lastSeenAt: string;
+  taskCount: number;
+}
+
+export interface EnrollTokenResult {
+  id: string;
+  token: string;
+  expiresAt: string;
+  server: string;
+  command: string;
+}
+
+export interface EnrollTokenStatus {
+  id: string;
+  used: boolean;
+  expired: boolean;
+  deviceId?: string;
+  deviceName?: string;
+}
+
 export interface WorkspaceSnapshot {
-  source: string; // "sqlite" | "fixture" | "custom"
+  source: string; // "d1" | "sqlite" | "fixture" | "custom"
   org: OrgProfile;
   projects: ProjectItem[];
   tasks: DevLoopTask[];
+  devices?: DeviceItem[];
   daemon: DaemonStatus;
 }
 
@@ -57,4 +87,7 @@ export interface DevLoopDataSource {
   dispatchTask(input: DispatchInput): Promise<DevLoopTask>;
   addRepo(projectId: string, fullName: string): Promise<RepoItem>;
   removeRepo(projectId: string, repoId: string): Promise<void>;
+  createEnrollToken?(label?: string): Promise<EnrollTokenResult>;
+  checkEnrollStatus?(id: string): Promise<EnrollTokenStatus>;
+  revokeDevice?(deviceId: string): Promise<void>;
 }

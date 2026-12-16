@@ -101,3 +101,10 @@ export const SlidersIcon = () => (
     <circle cx="6.5" cy="11.5" r="1.2" fill="var(--sidebar)" />
   </svg>
 );
+
+export const DeviceIcon = () => (
+  <svg {...base} width={14} height={14}>
+    <rect x="2.5" y="3" width="11" height="7.5" rx="1.2" />
+    <path d="M1.5 12.5h13" />
+  </svg>
+);

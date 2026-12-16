@@ -18,6 +18,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { AuthGate } from "@/components/AuthGate";
 import {
   AlertIcon,
+  DeviceIcon,
   FolderIcon,
   LayersIcon,
   LockIcon,
@@ -45,7 +46,9 @@ import {
   HttpDataSource,
   resolveInitialDataSource,
   type AuthSession,
+  type DeviceItem,
   type DevLoopDataSource,
+  type EnrollTokenResult,
   type FixtureScenarioName,
   type WorkspaceSnapshot,
 } from "@/datasource";
@@ -54,7 +57,7 @@ type StatusView = "all" | "running" | "attention";
 type LevelFilter = "ALL" | TaskLevel;
 
 const GROUPS: { id: TaskGroup; label: string }[] = [
-  { id: "running", label: "正在执行 · 1 / 1 槽位" },
+  { id: "running", label: "正在执行" },
   { id: "attention", label: "待人工处理" },
   { id: "completed", label: "已完成" },
   { id: "queued", label: "排队等待中" },
@@ -99,6 +102,16 @@ export function App() {
   const [repoModalOpen, setRepoModalOpen] = useState(initReposModal);
   const [manageProjectId, setManageProjectId] = useState<string>(initProject || "");
   const [newRepoSlug, setNewRepoSlug] = useState("");
+
+  // Multi-Device filter & Add Device enrollment modal
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const [deviceModalOpen, setDeviceModalOpen] = useState(false);
+  const [enrollLabel, setEnrollLabel] = useState("");
+  const [enrollResult, setEnrollResult] = useState<EnrollTokenResult | null>(null);
+  const [enrollOnlineName, setEnrollOnlineName] = useState<string | null>(null);
+  const [enrollLoading, setEnrollLoading] = useState(false);
+  const [enrollError, setEnrollError] = useState("");
+  const [copiedCmd, setCopiedCmd] = useState(false);
 
   useEffect(() => {
     const html = document.documentElement;
@@ -190,8 +203,77 @@ export function App() {
 
   const projects: ProjectItem[] = workspace?.projects ?? [];
   const tasks: DevLoopTask[] = workspace?.tasks ?? [];
+  const devices: DeviceItem[] = workspace?.devices ?? [];
   const org = workspace?.org ?? session?.org ?? CURRENT_ORG;
   const paused = workspace?.daemon.paused ?? false;
+
+  // Live workspace refresh when connected to cloud API/D1 and tab is visible
+  useEffect(() => {
+    if (!session?.authenticated || dataSource.kind !== "api") return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshWorkspace();
+      }
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [session?.authenticated, dataSource.kind, refreshWorkspace]);
+
+  // Poll enrollment status until the newly enrolled machine comes online
+  useEffect(() => {
+    if (!deviceModalOpen || !enrollResult || enrollOnlineName || !dataSource.checkEnrollStatus) {
+      return;
+    }
+    const check = async () => {
+      try {
+        const st = await dataSource.checkEnrollStatus!(enrollResult.id);
+        if (st.used) {
+          setEnrollOnlineName(st.deviceName || st.deviceId || "新设备");
+          await refreshWorkspace();
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    };
+    const timer = window.setInterval(() => void check(), 2500);
+    return () => window.clearInterval(timer);
+  }, [deviceModalOpen, enrollResult, enrollOnlineName, dataSource, refreshWorkspace]);
+
+  const handleCreateEnrollToken = async () => {
+    if (!dataSource.createEnrollToken) {
+      setEnrollError("当前数据源不支持云端设备注册");
+      return;
+    }
+    setEnrollLoading(true);
+    setEnrollError("");
+    setEnrollOnlineName(null);
+    setCopiedCmd(false);
+    try {
+      const res = await dataSource.createEnrollToken(enrollLabel.trim());
+      setEnrollResult(res);
+    } catch (err) {
+      setEnrollError(err instanceof Error ? err.message : "生成上线命令失败");
+    } finally {
+      setEnrollLoading(false);
+    }
+  };
+
+  const handleCopyCommand = async () => {
+    if (!enrollResult) return;
+    try {
+      await navigator.clipboard.writeText(enrollResult.command);
+      setCopiedCmd(true);
+      setTimeout(() => setCopiedCmd(false), 2000);
+    } catch {
+      setCopiedCmd(false);
+    }
+  };
+
+  const handleRevokeDevice = async (deviceId: string) => {
+    if (!dataSource.revokeDevice) return;
+    await dataSource.revokeDevice(deviceId);
+    if (selectedDeviceId === deviceId) setSelectedDeviceId(null);
+    await refreshWorkspace();
+  };
 
   const findProject = useCallback(
     (id: string): ProjectItem | undefined => projects.find((p) => p.id === id) ?? projects[0],
@@ -246,9 +328,10 @@ export function App() {
     return tasks.filter((t) => {
       if (selectedProjectId && t.projectId !== selectedProjectId) return false;
       if (selectedRepoId && t.repoId !== selectedRepoId) return false;
+      if (selectedDeviceId && t.deviceId !== selectedDeviceId) return false;
       return true;
     });
-  }, [tasks, selectedProjectId, selectedRepoId]);
+  }, [tasks, selectedProjectId, selectedRepoId, selectedDeviceId]);
 
   const visibleTasks = useMemo(() => {
     return scopedTasks.filter((t) => {
@@ -717,6 +800,68 @@ export function App() {
               </div>
             );
           })}
+
+          <div className="dl-nav-label" style={{ marginTop: 10 }}>
+            <span>设备</span>
+            <Tooltip content="添加或管理同步设备" side="right">
+              <IconButton
+                icon={<PlusIcon />}
+                label="添加设备"
+                size="sm"
+                data-testid="btn-add-device"
+                onClick={() => {
+                  setEnrollError("");
+                  setEnrollOnlineName(null);
+                  setDeviceModalOpen(true);
+                }}
+              />
+            </Tooltip>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+            {devices.length === 0 ? (
+              <button
+                type="button"
+                className="dl-repo-item"
+                data-testid="btn-empty-add-device"
+                onClick={() => setDeviceModalOpen(true)}
+              >
+                <span style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--ink-3)" }}>
+                  <DeviceIcon />
+                  <span>点击添加第一台设备</span>
+                </span>
+              </button>
+            ) : (
+              devices
+                .filter((d) => d.status !== "revoked")
+                .map((dev) => {
+                  const isActive = selectedDeviceId === dev.id;
+                  const isOnline = dev.status === "online";
+                  return (
+                    <button
+                      key={dev.id}
+                      type="button"
+                      data-testid={`device-row-${dev.id}`}
+                      className={`dl-repo-item ${isActive ? "is-active" : ""}`}
+                      onClick={() => setSelectedDeviceId((prev) => (prev === dev.id ? null : dev.id))}
+                    >
+                      <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                        <span
+                          className={`dl-hb-dot ${isOnline ? "" : "is-paused"}`}
+                          style={{ width: 6, height: 6, flexShrink: 0 }}
+                        />
+                        <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {dev.name}
+                        </span>
+                      </span>
+                      <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)", flexShrink: 0 }}>
+                        {dev.taskCount}
+                      </span>
+                    </button>
+                  );
+                })
+            )}
+          </div>
         </div>
 
         <div className="dl-sidebar-foot">
@@ -944,18 +1089,23 @@ export function App() {
             GROUPS.map((g) => {
               const items = visibleTasks.filter((t) => t.group === g.id);
               if (!items.length) return null;
+              const hasTokens = items.some((t) => t.tokens !== null);
               const gTok = items.reduce((s, t) => s + (t.tokens ?? 0), 0);
+              const groupTitle =
+                g.id === "running"
+                  ? `${g.label} · ${workspace?.daemon.activeSlot ?? items.length} / ${workspace?.daemon.maxSlot ?? 4} 槽位`
+                  : g.label;
               return (
                 <div key={g.id}>
                   <div className="dl-group-head">
                     <span>
-                      {g.label}{" "}
+                      {groupTitle}{" "}
                       <span className="mono" style={{ color: "var(--ink-3)", marginLeft: 4 }}>
                         {items.length}
                       </span>
                     </span>
                     <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
-                      {formatTokens(gTok)} tokens
+                      {hasTokens ? `${formatTokens(gTok)} tokens` : "tokens 未上报"}
                     </span>
                   </div>
                   {items.map(renderTaskRow)}
@@ -1271,6 +1421,145 @@ export function App() {
             >
               绑定仓库
             </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Dialog 3: 多设备管理与添加设备（生成一行上线命令） */}
+      <Dialog
+        open={deviceModalOpen}
+        onOpenChange={setDeviceModalOpen}
+        title="设备管理与添加设备"
+        description="生成 15 分钟一次性注册命令，在任意 Mac 或 Linux 机器上执行即可自动上线并实时/离线同步到云端 D1。"
+        size="md"
+        footer={
+          <Button variant="secondary" size="sm" onClick={() => setDeviceModalOpen(false)}>
+            完成
+          </Button>
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }} data-testid="device-manager-dialog">
+          <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+            <div style={{ flex: 1 }}>
+              <TextField
+                label="新设备名称（可选）"
+                value={enrollLabel}
+                onChange={(e) => setEnrollLabel(e.target.value)}
+                placeholder="例如：MacBook Pro · 办公室"
+                size="md"
+                error={enrollError || undefined}
+                data-testid="enroll-label-input"
+              />
+            </div>
+            <Button
+              variant="primary"
+              size="md"
+              loading={enrollLoading}
+              data-testid="enroll-generate-btn"
+              onClick={() => void handleCreateEnrollToken()}
+            >
+              生成上线命令
+            </Button>
+          </div>
+
+          {enrollResult && (
+            <div
+              data-testid="enroll-command-panel"
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+                padding: 12,
+                borderRadius: 8,
+                border: "1px solid var(--line)",
+                background: "var(--bg-subtle)",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: 12, fontWeight: 500, color: "var(--ink)" }}>
+                  在目标机器终端执行以下一行命令
+                </span>
+                {enrollOnlineName ? (
+                  <Badge tone="success" size="sm" dot data-testid="enroll-online-badge">
+                    {enrollOnlineName} 已上线
+                  </Badge>
+                ) : (
+                  <Badge tone="info" size="sm" live>
+                    等待上线 · 15 分钟有效
+                  </Badge>
+                )}
+              </div>
+              <pre
+                className="mono"
+                data-testid="enroll-command-box"
+                style={{
+                  margin: 0,
+                  padding: "9px 10px",
+                  borderRadius: 6,
+                  background: "var(--panel)",
+                  border: "1px solid var(--line)",
+                  fontSize: 11.5,
+                  color: "var(--ink)",
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-all",
+                }}
+              >
+                {enrollResult.command}
+              </pre>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: 11, color: "var(--ink-3)" }}>
+                  单次有效，执行后自动换取该设备独立凭证并开启后台同步
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="enroll-copy-btn"
+                  onClick={() => void handleCopyCommand()}
+                >
+                  {copiedCmd ? "已复制" : "复制命令"}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ fontSize: 12, color: "var(--ink-2)" }}>
+              已注册设备（{devices.filter((d) => d.status !== "revoked").length}）
+            </div>
+            {devices.filter((d) => d.status !== "revoked").length === 0 ? (
+              <div style={{ fontSize: 12, color: "var(--ink-3)", padding: "8px 0" }}>
+                暂无已注册设备，点击上方「生成上线命令」接入第一台机器。
+              </div>
+            ) : (
+              devices
+                .filter((d) => d.status !== "revoked")
+                .map((dev) => (
+                  <div key={dev.id} className="dl-repo-chip-row" data-testid={`managed-device-${dev.id}`}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                      <DeviceIcon />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <span style={{ fontWeight: 500, fontSize: 12.5 }}>{dev.name}</span>
+                          <Badge tone={dev.status === "online" ? "success" : "neutral"} size="sm" dot>
+                            {dev.status === "online" ? "在线" : "离线"}
+                          </Badge>
+                        </div>
+                        <div className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
+                          {dev.hostname || dev.id} · {dev.os}/{dev.arch} · {dev.taskCount} 条任务
+                        </div>
+                      </div>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      data-testid={`revoke-device-${dev.id}`}
+                      onClick={() => void handleRevokeDevice(dev.id)}
+                    >
+                      吊销
+                    </Button>
+                  </div>
+                ))
+            )}
           </div>
         </div>
       </Dialog>

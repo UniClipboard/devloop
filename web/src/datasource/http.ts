@@ -3,6 +3,8 @@ import type {
   AuthSession,
   DevLoopDataSource,
   DispatchInput,
+  EnrollTokenResult,
+  EnrollTokenStatus,
   WorkspaceSnapshot,
 } from "./types";
 
@@ -116,6 +118,23 @@ export class HttpDataSource implements DevLoopDataSource {
 
   async removeRepo(projectId: string, repoId: string): Promise<void> {
     await this.request(`/api/v1/projects/${projectId}/repos/${repoId}`, {
+      method: "DELETE",
+    });
+  }
+
+  createEnrollToken(label?: string): Promise<EnrollTokenResult> {
+    return this.request<EnrollTokenResult>("/api/v1/devices/enroll-token", {
+      method: "POST",
+      body: JSON.stringify({ label: label || "" }),
+    });
+  }
+
+  checkEnrollStatus(id: string): Promise<EnrollTokenStatus> {
+    return this.request<EnrollTokenStatus>(`/api/v1/devices/enroll-token/${encodeURIComponent(id)}`);
+  }
+
+  async revokeDevice(deviceId: string): Promise<void> {
+    await this.request(`/api/v1/devices/${encodeURIComponent(deviceId)}`, {
       method: "DELETE",
     });
   }

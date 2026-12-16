@@ -419,10 +419,7 @@ func receiptToUITask(
 			session = "—"
 		}
 	}
-	subtitle := fmt.Sprintf("%s · %s", phase, r.Reason)
-	if r.Reason == "" {
-		subtitle = fmt.Sprintf("%s · %s", phase, session)
-	}
+	subtitle := humanReason(phase, r.Reason)
 
 	guiConfirmed := a.GuiConfirmed
 	if r.GUI != nil && *r.GUI {

@@ -27,6 +27,7 @@ Options:
   --static DIR          Optional built web/dist directory to serve locally
   --ui-only             Run only the UI/API server (skip dispatch loop)
   --no-ui               Run only the dispatch loop (skip UI/API server)
+  --no-sync             Disable automatic cloud sync even when device.json exists
   --tunnel              Enable Cloudflare Tunnel for this run
   --no-tunnel           Disable Cloudflare Tunnel for this run
   --tunnel-mode MODE    Tunnel mode: named or quick
@@ -41,6 +42,7 @@ type startOptions struct {
 	StaticDir   string
 	UIOnly      bool
 	NoUI        bool
+	NoSync      bool
 	TunnelOn    bool
 	TunnelOff   bool
 	TunnelMode  string
@@ -65,6 +67,7 @@ type startPlan struct {
 	AuthMode   string
 	RunUI      bool
 	RunDisp    bool
+	RunSync    bool
 	RunTunnel  bool
 	TunnelMode string
 	Children   []childSpec
@@ -96,6 +99,8 @@ func parseStartOptions(args []string) (startOptions, bool, error) {
 			opts.UIOnly = true
 		case "--no-ui":
 			opts.NoUI = true
+		case "--no-sync":
+			opts.NoSync = true
 		case "--tunnel":
 			opts.TunnelOn = true
 		case "--no-tunnel":
@@ -143,6 +148,9 @@ func (o startOptions) toArgs() []string {
 	}
 	if o.NoUI {
 		out = append(out, "--no-ui")
+	}
+	if o.NoSync {
+		out = append(out, "--no-sync")
 	}
 	if o.TunnelOn {
 		out = append(out, "--tunnel")
@@ -246,6 +254,14 @@ func buildStartPlan(opts startOptions) (startPlan, error) {
 		return startPlan{}, err
 	}
 
+	workerPath := filepath.Join(home, "worker.json")
+	_, hasDeviceCreds := loadDeviceCreds(home)
+	runSync := hasDeviceCreds && !opts.NoSync
+	if runDisp && !fileExists(workerPath) && runSync {
+		// Newly enrolled machines without a GitHub webhook dispatcher yet still sync & run UI cleanly.
+		runDisp = false
+	}
+
 	plan := startPlan{
 		Home:       home,
 		Config:     cfg,
@@ -253,11 +269,11 @@ func buildStartPlan(opts startOptions) (startPlan, error) {
 		AuthMode:   authMode,
 		RunUI:      runUI,
 		RunDisp:    runDisp,
+		RunSync:    runSync,
 		RunTunnel:  runTunnel,
 		TunnelMode: tunnelMode,
 	}
 
-	workerPath := filepath.Join(home, "worker.json")
 	if runDisp {
 		if !fileExists(workerPath) {
 			return startPlan{}, fmt.Errorf("worker profile not found at %s (pass --ui-only to start UI/API without dispatcher)", workerPath)
@@ -274,6 +290,26 @@ func buildStartPlan(opts startOptions) (startPlan, error) {
 				"dispatch",
 			},
 			Dir: home,
+		})
+	}
+
+	if runSync {
+		syncArgs := []string{
+			"-device", deviceCredsPath(home),
+			"-state", "intake.sqlite",
+			"-report", "status.json",
+			"-max-parallel", strconv.Itoa(maxParallel),
+			"-poll", "3s",
+		}
+		if fileExists(workerPath) {
+			syncArgs = append([]string{"-config", "worker.json"}, syncArgs...)
+		}
+		syncArgs = append(syncArgs, "sync")
+		plan.Children = append(plan.Children, childSpec{
+			Name: "sync",
+			Bin:  devloopdBin,
+			Args: syncArgs,
+			Dir:  home,
 		})
 	}
 
@@ -377,8 +413,8 @@ func runStart(args []string) (any, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer stop()
 
-	fmt.Fprintf(os.Stderr, "[devloop] starting in %s (dispatch=%v ui=%v listen=%s auth=%s tunnel=%v)\n",
-		plan.Home, plan.RunDisp, plan.RunUI, plan.Listen, plan.AuthMode, plan.RunTunnel)
+	fmt.Fprintf(os.Stderr, "[devloop] starting in %s (dispatch=%v ui=%v sync=%v listen=%s auth=%s tunnel=%v)\n",
+		plan.Home, plan.RunDisp, plan.RunUI, plan.RunSync, plan.Listen, plan.AuthMode, plan.RunTunnel)
 
 	var (
 		mu       sync.Mutex

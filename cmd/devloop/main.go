@@ -15,7 +15,8 @@ import (
 const overview = `Usage: devloop [--repo OWNER/NAME] COMMAND
 
   login     Authenticate and save runtime config (Cloudflare; OAuth planned)
-  start     Run DevLoop in the foreground (dispatcher + UI/API, Ctrl+C to stop)
+  enroll    Enroll this machine into DevLoop Cloud with a one-time Web UI token
+  start     Run DevLoop in the foreground (dispatcher + sync + UI/API, Ctrl+C to stop)
   daemon    Manage background service (start | stop | restart | status | logs)
   l1        Start or finish a small single-worker change
   action    Run a trusted workflow step
@@ -166,6 +167,11 @@ func run(args []string) (any, error) {
 			return nil, errors.New("unexpected global options")
 		}
 		return runLogin(args)
+	case "enroll":
+		if repo != "" {
+			return nil, errors.New("unexpected global options")
+		}
+		return runEnroll(args)
 	case "start":
 		if repo != "" {
 			return nil, errors.New("unexpected global options")

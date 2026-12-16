@@ -5,7 +5,10 @@ on:
     branches: [main]
     paths:
       - 'web/**'
+      - 'cloudflare/sync/**'
+      - 'cmd/devloop/**'
       - 'cmd/devloopd/ui*.go'
+      - 'cmd/devloopd/sync*.go'
       - 'cmd/devloopd/main.go'
       - 'e2e/test_ui.py'
       - '.github/workflows/web.yml'
@@ -13,7 +16,10 @@ on:
     branches: [main]
     paths:
       - 'web/**'
+      - 'cloudflare/sync/**'
+      - 'cmd/devloop/**'
       - 'cmd/devloopd/ui*.go'
+      - 'cmd/devloopd/sync*.go'
       - 'cmd/devloopd/main.go'
       - 'e2e/test_ui.py'
       - '.github/workflows/web.yml'
@@ -49,8 +55,9 @@ jobs:
           npm run test:functions
       - name: Verify Go backend and UI tests
         run: |
+          node cloudflare/sync/test/worker.test.mjs
           go vet ./...
-          go test -v ./cmd/devloopd/...
+          go test -v ./cmd/devloop/... ./cmd/devloopd/...
       - name: Run UI E2E acceptance
         run: python3 e2e/test_ui.py
       - uses: actions/upload-artifact@v4
