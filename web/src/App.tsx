@@ -1534,7 +1534,7 @@ export function App() {
               devices
                 .filter((d) => d.status !== "revoked")
                 .map((dev) => (
-                  <div key={dev.id} className="dl-repo-chip-row" data-testid={`managed-device-${dev.id}`}>
+                  <div key={dev.id} className="dl-repo-chip-row dl-device-row" data-testid={`managed-device-${dev.id}`}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                       <DeviceIcon />
                       <div style={{ minWidth: 0 }}>
@@ -1557,6 +1557,13 @@ export function App() {
                     >
                       吊销
                     </Button>
+                    <DeviceLimit
+                      device={dev}
+                      onSave={async (limit) => {
+                        await dataSource.setDeviceLimit(dev.id, limit);
+                        await refreshWorkspace();
+                      }}
+                    />
                   </div>
                 ))
             )}
@@ -1564,5 +1571,65 @@ export function App() {
         </div>
       </Dialog>
     </div>
+  );
+}
+
+function DeviceLimit({ device, onSave }: {
+  device: DeviceItem;
+  onSave: (limit: number) => Promise<void>;
+}) {
+  const saved = device.desiredMaxParallel ?? device.maxParallel;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const value = draft ?? String(saved);
+  const limit = Number(value);
+  const valid = Number.isSafeInteger(limit) && limit > 0;
+
+  async function save() {
+    if (!valid || saving || limit === saved) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(limit);
+      setDraft(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="dl-device-limit" onSubmit={(event) => {
+      event.preventDefault();
+      void save();
+    }}>
+      <label>
+        并发任务上限
+        <input
+          type="number"
+          min={1}
+          step={1}
+          required
+          aria-label={`${device.name} 并发任务上限`}
+          data-testid={`device-limit-${device.id}`}
+          value={value}
+          disabled={saving}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setError("");
+          }}
+        />
+      </label>
+      <Button type="submit" size="sm" variant="secondary" disabled={saving || !valid || limit === saved}>
+        {saving ? "保存中…" : "保存"}
+      </Button>
+      {error || !valid ? (
+        <span role="alert">{error || "请输入正整数"}</span>
+      ) : saved !== device.maxParallel ? (
+        <span role="status">待同步 · 上次上报 {device.maxParallel}</span>
+      ) : null}
+    </form>
   );
 }

@@ -37,6 +37,7 @@ export interface DeviceItem {
   status: "online" | "offline" | "revoked";
   paused: boolean;
   maxParallel: number;
+  desiredMaxParallel?: number;
   lastSeenAt: string;
   taskCount: number;
 }
@@ -89,5 +90,6 @@ export interface DevLoopDataSource {
   removeRepo(projectId: string, repoId: string): Promise<void>;
   createEnrollToken?(label?: string): Promise<EnrollTokenResult>;
   checkEnrollStatus?(id: string): Promise<EnrollTokenStatus>;
+  setDeviceLimit(deviceId: string, maxParallel: number): Promise<void>;
   revokeDevice?(deviceId: string): Promise<void>;
 }

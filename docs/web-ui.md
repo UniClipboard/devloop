@@ -66,6 +66,30 @@ devloop enroll --server https://devloop-sync.<subdomain>.workers.dev --token dlv
 - **Real-time & Cloud->Device commands**: Online devices sync every few seconds and consume queued `device_commands` (`pause`, `resume`, `gui_confirm`, `resolve`, `dispatch`) automatically.
 - **Pages Functions D1 binding**: Bind D1 `DB` (`devloop-cloud`) and env var `SYNC_SERVER_URL` on the Cloudflare Pages project so `devloop-web` reads all enrolled devices and aggregated tasks directly from D1 (even when machines are asleep).
 
+### Per-device admission limits
+
+Apply `cloudflare/sync/migrations/0002_device_limit.sql` to the existing D1
+database before deploying the sync Worker and Pages Functions. Upgrade
+`devloopd` for both sync and dispatch. Run them against the same SQLite file.
+The Pages deployment alone cannot change admission on an older daemon.
+
+Open the device manager with the plus button beside Devices. Edit a device's
+concurrent task limit and save. The authenticated endpoint
+`POST /api/v1/devices/{id}/max-parallel` accepts a positive safe integer in
+`{"maxParallel": 3}`. It returns 204 on save, 400 for invalid values and 404
+for missing or revoked devices.
+
+D1 stores the latest request separately from the reported limit. Each sync
+push returns the requesting device's `desired_max_parallel`, including after
+an offline edit. Dispatch reads the cached setting on its next poll. The UI
+shows a pending change until a heartbeat reports the same value. The workspace
+total uses reported values. A matching report does not establish task completion.
+
+Run `cd web && npm run test:functions` from the repository root to check
+two devices, stale heartbeats, invalid requests and revocation. Run
+`python3 e2e/run.py` from the root to check live admission and restart.
+The dispatch receipt records reported limits of 2, 1, 2 and 3.
+
 ### Cloudflare Pages Deployment (`web/` + `web/functions/api/v1/[[path]].ts`)
 
 When connecting Cloudflare Pages directly to GitHub (`Root directory: web`, `Build command: npm run build`, `Build output directory: dist`, `NODE_VERSION=22`), Cloudflare Pages automatically deploys `web/functions/api/v1/[[path]].ts`:
@@ -114,7 +138,7 @@ Set `{"mode": "primary"}` to switch back to the primary SQLite store. Without `-
 - **Auth**: `auth-screen`, `auth-email-input`, `auth-send-btn`, `auth-otp-wrap`, `auth-fill-demo-pin`, `auth-verify-btn`
 - **Navigation & Scope**: `workspace-shell` (`data-source`), `sidebar-org`, `nav-all`, `nav-running`, `nav-attention`, `project-row-<id>`, `repo-row-<id>`, `source-badge`
 - **Summary & List**: `summary-running`, `summary-tokens`, `summary-revisions`, `task-list`, `empty-task-list`, `task-row-<id>`, `task-level-<id>`, `task-revs-<id>`, `task-tokens-<id>`
-- **Devices & Enrollment**: `btn-add-device`, `device-row-<id>`, `device-manager-dialog`, `enroll-label-input`, `enroll-generate-btn`, `enroll-command-box`, `enroll-copy-btn`, `enroll-online-badge`, `revoke-device-<id>`
+- **Devices & Enrollment**: `btn-add-device`, `device-row-<id>`, `device-manager-dialog`, `enroll-label-input`, `enroll-generate-btn`, `enroll-command-box`, `enroll-copy-btn`, `enroll-online-badge`, `device-limit-<id>`, `revoke-device-<id>`
 - **Actions & Drawer**: `btn-theme`, `btn-dispatch`, `btn-manage-repos`, `btn-sync`, `btn-pause`, `btn-lock`, `btn-confirm-gui`, `task-drawer`, `drawer-task-title`, `drawer-level`, `drawer-revisions`, `drawer-tokens`, `drawer-gui-status`, `decision-inbox`, `revision-card-<n>`, `dispatch-title-input`, `dispatch-submit-btn`, `bind-repo-input`, `bind-repo-submit`
 
 ## Failure Cases Covered

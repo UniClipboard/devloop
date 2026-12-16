@@ -46,6 +46,7 @@ interface DeviceItem {
   status: "online" | "offline" | "revoked";
   paused: boolean;
   maxParallel: number;
+  desiredMaxParallel?: number;
   lastSeenAt: string;
   taskCount: number;
 }
@@ -398,7 +399,7 @@ export function createApiHandler(options?: {
     const [devRows, projRows, repoRows, taskRows] = await Promise.all([
       db
         .prepare(
-          `SELECT id, name, hostname, os, arch, status, paused, max_parallel, last_seen_at, revoked_at
+          `SELECT id, name, hostname, os, arch, status, paused, max_parallel, desired_max_parallel, last_seen_at, revoked_at
            FROM devices
            WHERE revoked_at IS NULL
            ORDER BY created_at ASC`,
@@ -451,6 +452,7 @@ export function createApiHandler(options?: {
         arch: String(r.arch || ""),
         status,
         paused: Number(r.paused || 0) === 1,
+        desiredMaxParallel: r.desired_max_parallel == null ? undefined : Number(r.desired_max_parallel),
         maxParallel: Math.max(1, Number(r.max_parallel) || 4),
         lastSeenAt,
         taskCount: taskCountByDev.get(id) || 0,
@@ -642,6 +644,23 @@ export function createApiHandler(options?: {
         deviceId: row.device_id ? String(row.device_id) : undefined,
         deviceName: row.device_name ? String(row.device_name) : undefined,
       });
+    }
+
+    const limitMatch = rawPath.match(/^devices\/([^/]+)\/max-parallel$/);
+    if (limitMatch && method === "POST") {
+      const body = (await request.json().catch(() => null)) as { maxParallel?: unknown } | null;
+      const limit = body?.maxParallel;
+      if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1) {
+        return jsonResponse({ error: "并发任务上限必须是正整数" }, 400);
+      }
+      const result = await db
+        .prepare("UPDATE devices SET desired_max_parallel = ? WHERE id = ? AND revoked_at IS NULL")
+        .bind(limit, decodeURIComponent(limitMatch[1]))
+        .run();
+      if (!(result.meta?.changes ?? result.changes)) {
+        return jsonResponse({ error: "设备不存在或已吊销" }, 404);
+      }
+      return new Response(null, { status: 204 });
     }
 
     const delDevMatch = rawPath.match(/^devices\/([^/]+)$/);

@@ -43,7 +43,7 @@ async function authenticateDevice(db, request) {
   const hash = await sha256Hex(token);
   const row = await db
     .prepare(
-      `SELECT id, org_id, name, hostname, os, arch, status, paused, max_parallel, last_seen_at, sync_cursor
+      `SELECT id, org_id, name, hostname, os, arch, status, paused, max_parallel, desired_max_parallel, last_seen_at, sync_cursor
        FROM devices
        WHERE token_hash = ? AND revoked_at IS NULL`,
     )
@@ -447,6 +447,7 @@ export function createSyncHandler(options = {}) {
         device_id: device.id,
         accepted,
         deduplicated,
+        desired_max_parallel: device.desired_max_parallel,
         sync_cursor: maxSeq,
         commands,
         server_time: ts,

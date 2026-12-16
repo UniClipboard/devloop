@@ -252,6 +252,16 @@ export class FixtureDataSource implements DevLoopDataSource {
     return { id, used: false, expired: false };
   }
 
+  async setDeviceLimit(deviceId: string, maxParallel: number): Promise<void> {
+    const device = this.snapshot.devices?.find((d) => d.id === deviceId && d.status !== "revoked");
+    if (!device) throw new Error("设备不存在或已吊销");
+    device.desiredMaxParallel = maxParallel;
+    if (device.status === "online") {
+      this.snapshot.daemon.maxSlot += maxParallel - device.maxParallel;
+      device.maxParallel = maxParallel;
+    }
+  }
+
   async revokeDevice(deviceId: string): Promise<void> {
     this.snapshot.devices = (this.snapshot.devices || []).map((d) =>
       d.id === deviceId ? { ...d, status: "revoked" } : d,

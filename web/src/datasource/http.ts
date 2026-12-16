@@ -133,6 +133,13 @@ export class HttpDataSource implements DevLoopDataSource {
     return this.request<EnrollTokenStatus>(`/api/v1/devices/enroll-token/${encodeURIComponent(id)}`);
   }
 
+  async setDeviceLimit(deviceId: string, maxParallel: number): Promise<void> {
+    await this.request(`/api/v1/devices/${encodeURIComponent(deviceId)}/max-parallel`, {
+      method: "POST",
+      body: JSON.stringify({ maxParallel }),
+    });
+  }
+
   async revokeDevice(deviceId: string): Promise<void> {
     await this.request(`/api/v1/devices/${encodeURIComponent(deviceId)}`, {
       method: "DELETE",
