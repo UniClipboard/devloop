@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -240,5 +242,65 @@ func TestDaemonPIDLifecycleEndToEnd(t *testing.T) {
 	after := runCLI("daemon", "status")
 	if after["running"] != false {
 		t.Fatalf("expected running=false after stop, got: %+v", after)
+	}
+}
+
+func TestEnrollSavesCredentialsAndEnablesSyncPlan(t *testing.T) {
+	home := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/devices/enroll" {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["token"] != "dlv_enr_valid" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"invalid token"}`))
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":           true,
+				"device_id":    "dev_abc123",
+				"device_token": "dlv_dev_secret_xyz",
+				"org_id":       "org-acme",
+				"name":         body["name"],
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	// Invalid token rejected
+	if _, err := runEnroll([]string{"--home", home, "--server", srv.URL, "--token", "bad", "--no-daemon"}); err == nil {
+		t.Fatal("expected enrollment rejection for invalid token")
+	}
+
+	// Valid enrollment saves device.json (0600)
+	resAny, err := runEnroll([]string{"--home", home, "--server", srv.URL, "--token", "dlv_enr_valid", "--name", "Studio-Mac", "--no-daemon"})
+	if err != nil {
+		t.Fatalf("runEnroll failed: %v", err)
+	}
+	res := resAny.(map[string]any)
+	if res["device_id"] != "dev_abc123" || res["name"] != "Studio-Mac" {
+		t.Fatalf("unexpected enroll result: %+v", res)
+	}
+	creds, ok := loadDeviceCreds(home)
+	if !ok || creds.DeviceID != "dev_abc123" || creds.DeviceToken != "dlv_dev_secret_xyz" {
+		t.Fatalf("unexpected saved creds: %+v (ok=%v)", creds, ok)
+	}
+
+	// Start plan automatically includes `sync` child when device.json exists (even without worker.json)
+	fakeBin := filepath.Join(home, "devloopd")
+	if runtime.GOOS == "windows" {
+		fakeBin += ".exe"
+	}
+	_ = os.WriteFile(fakeBin, []byte("#!/bin/sh\n"), 0755)
+	opts, _, _ := parseStartOptions([]string{"--home", home, "--devloopd", fakeBin})
+	plan, err := buildStartPlan(opts)
+	if err != nil {
+		t.Fatalf("buildStartPlan after enroll failed: %v", err)
+	}
+	if !plan.RunSync || plan.RunDisp {
+		t.Fatalf("expected RunSync=true RunDisp=false without worker.json, got %+v", plan)
 	}
 }

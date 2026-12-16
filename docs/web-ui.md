@@ -52,6 +52,20 @@ cd web && npm run dev
 | `cf-access` (local `devloopd ui` or Cloudflare Pages Functions) | Verifies RS256 `Cf-Access-Jwt-Assertion` (or `CF_Authorization` cookie) against `${CF_ACCESS_TEAM_URL}/cdn-cgi/access/certs`, checking `aud` (`CF_ACCESS_AUD`), `iss`, `exp`, and optional `DEVLOOP_UI_ALLOWLIST`. Email OTP is sent and verified by Cloudflare Access at the edge; logout redirects to `/cdn-cgi/access/logout`. |
 | `dev-otp` (loopback only) | Loopback-only 6-digit email OTP (`482910` or `DEVLOOP_UI_DEV_PIN`) issuing an HttpOnly `devloop_session` cookie. Rejects emails outside `DEVLOOP_UI_ALLOWLIST` with `403`. |
 
+### Cloud-First Multi-Device Sync (`cloudflare/sync/` + Cloudflare D1)
+
+Machines act as lightweight local staging caches (`intake.sqlite` + `sync_outbox`) and push idempotent deltas outbound over HTTPS to `devloop-sync` Worker + Cloudflare D1 (`devloop-cloud`), requiring no `cloudflared` tunnel or custom domain:
+
+```sh
+# 1. Generate a 15-minute single-use command in Web UI ("设备" -> "+")
+# 2. Run on any Mac / Linux machine:
+devloop enroll --server https://devloop-sync.<subdomain>.workers.dev --token dlv_enr_... --name "MacBook Pro"
+```
+
+- **Offline-first**: Local changes accumulate in `sync_outbox` with monotonic `seq` + `event_id` deduplication and drain in order on reconnect with exponential backoff.
+- **Real-time & Cloud->Device commands**: Online devices sync every few seconds and consume queued `device_commands` (`pause`, `resume`, `gui_confirm`, `resolve`, `dispatch`) automatically.
+- **Pages Functions D1 binding**: Bind D1 `DB` (`devloop-cloud`) and env var `SYNC_SERVER_URL` on the Cloudflare Pages project so `devloop-web` reads all enrolled devices and aggregated tasks directly from D1 (even when machines are asleep).
+
 ### Cloudflare Pages Deployment (`web/` + `web/functions/api/v1/[[path]].ts`)
 
 When connecting Cloudflare Pages directly to GitHub (`Root directory: web`, `Build command: npm run build`, `Build output directory: dist`, `NODE_VERSION=22`), Cloudflare Pages automatically deploys `web/functions/api/v1/[[path]].ts`:
@@ -100,6 +114,7 @@ Set `{"mode": "primary"}` to switch back to the primary SQLite store. Without `-
 - **Auth**: `auth-screen`, `auth-email-input`, `auth-send-btn`, `auth-otp-wrap`, `auth-fill-demo-pin`, `auth-verify-btn`
 - **Navigation & Scope**: `workspace-shell` (`data-source`), `sidebar-org`, `nav-all`, `nav-running`, `nav-attention`, `project-row-<id>`, `repo-row-<id>`, `source-badge`
 - **Summary & List**: `summary-running`, `summary-tokens`, `summary-revisions`, `task-list`, `empty-task-list`, `task-row-<id>`, `task-level-<id>`, `task-revs-<id>`, `task-tokens-<id>`
+- **Devices & Enrollment**: `btn-add-device`, `device-row-<id>`, `device-manager-dialog`, `enroll-label-input`, `enroll-generate-btn`, `enroll-command-box`, `enroll-copy-btn`, `enroll-online-badge`, `revoke-device-<id>`
 - **Actions & Drawer**: `btn-theme`, `btn-dispatch`, `btn-manage-repos`, `btn-sync`, `btn-pause`, `btn-lock`, `btn-confirm-gui`, `task-drawer`, `drawer-task-title`, `drawer-level`, `drawer-revisions`, `drawer-tokens`, `drawer-gui-status`, `decision-inbox`, `revision-card-<n>`, `dispatch-title-input`, `dispatch-submit-btn`, `bind-repo-input`, `bind-repo-submit`
 
 ## Failure Cases Covered

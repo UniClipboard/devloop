@@ -7,8 +7,11 @@ import {
 } from "@/data/tasks";
 import type {
   AuthSession,
+  DeviceItem,
   DevLoopDataSource,
   DispatchInput,
+  EnrollTokenResult,
+  EnrollTokenStatus,
   FixtureScenarioName,
   WorkspaceSnapshot,
 } from "./types";
@@ -21,18 +24,51 @@ function clone<T>(v: T): T {
 }
 
 export function buildFixtureScenario(name: FixtureScenarioName): WorkspaceSnapshot {
+  const nowIso = new Date().toISOString();
+  const sampleDevices: DeviceItem[] = [
+    {
+      id: "dev_macbook_01",
+      name: "MacBook Pro · 办公室",
+      hostname: "macbook-pro.local",
+      os: "darwin",
+      arch: "arm64",
+      status: "online",
+      paused: false,
+      maxParallel: 4,
+      lastSeenAt: nowIso,
+      taskCount: INITIAL_TASKS.length,
+    },
+    {
+      id: "dev_linux_02",
+      name: "Ubuntu Build Box",
+      hostname: "build-02.internal",
+      os: "linux",
+      arch: "amd64",
+      status: "offline",
+      paused: false,
+      maxParallel: 2,
+      lastSeenAt: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
+      taskCount: 0,
+    },
+  ];
+
   const base: WorkspaceSnapshot = {
     source: `fixture:${name}`,
     org: clone(CURRENT_ORG),
     projects: clone(PROJECTS),
-    tasks: clone(INITIAL_TASKS),
+    tasks: clone(INITIAL_TASKS).map((t: DevLoopTask) => ({
+      ...t,
+      deviceId: "dev_macbook_01",
+      deviceName: "MacBook Pro · 办公室",
+    })),
+    devices: sampleDevices,
     daemon: {
       running: true,
       paused: false,
       idleTokens: 0,
       activeSlot: 1,
-      maxSlot: 1,
-      syncedAt: new Date().toISOString(),
+      maxSlot: 4,
+      syncedAt: nowIso,
     },
   };
 
@@ -197,5 +233,28 @@ export class FixtureDataSource implements DevLoopDataSource {
     if (!proj) throw new Error("project not found");
     if (proj.repos.length <= 1) throw new Error("项目至少保留一个仓库");
     proj.repos = proj.repos.filter((r) => r.id !== repoId);
+  }
+
+  async createEnrollToken(label?: string): Promise<EnrollTokenResult> {
+    const token = `dlv_enr_fixture_${Date.now().toString(36)}`;
+    const server = "https://devloop-sync.example.workers.dev";
+    const nameArg = label?.trim() ? ` --name "${label.trim()}"` : "";
+    return {
+      id: `enr_${Date.now()}`,
+      token,
+      expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      server,
+      command: `devloop enroll --server ${server} --token ${token}${nameArg}`,
+    };
+  }
+
+  async checkEnrollStatus(id: string): Promise<EnrollTokenStatus> {
+    return { id, used: false, expired: false };
+  }
+
+  async revokeDevice(deviceId: string): Promise<void> {
+    this.snapshot.devices = (this.snapshot.devices || []).map((d) =>
+      d.id === deviceId ? { ...d, status: "revoked" } : d,
+    );
   }
 }

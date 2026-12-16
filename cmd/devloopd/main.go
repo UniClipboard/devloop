@@ -60,9 +60,24 @@ func main() {
 	staticDir := flag.String("static", "", "built web/dist static directory for ui mode")
 	authMode := flag.String("auth", "dev-otp", "ui auth mode: dev-otp or cf-access")
 	allowTestOverride := flag.Bool("allow-test-override", false, "enable loopback /api/v1/__test__/datasource override")
+	deviceFile := flag.String("device", "", "device credentials JSON file for sync mode")
+	syncOnce := flag.Bool("once", false, "run one sync push cycle and exit (sync mode)")
 	flag.Parse()
 	fail := func(reason string) { fmt.Fprintln(os.Stderr, reason); os.Exit(2) }
 	mode := flag.Arg(0)
+	if mode == "sync" {
+		if flag.NArg() != 1 {
+			fail("invalid sync arguments")
+		}
+		syncInterval := *poll
+		if syncInterval == 60*time.Second {
+			syncInterval = 3 * time.Second
+		}
+		if err := runSyncLoop(*deviceFile, *state, *report, *config, *parallel, syncInterval, *syncOnce); err != nil {
+			fail(err.Error())
+		}
+		return
+	}
 	if mode == "ui" {
 		if flag.NArg() != 1 {
 			fail("invalid ui arguments")

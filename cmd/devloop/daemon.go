@@ -288,6 +288,7 @@ func daemonStatus(args []string) (any, error) {
 		driver = "launchd"
 	}
 
+	creds, enrolled := loadDeviceCreds(home)
 	return map[string]any{
 		"ok":             true,
 		"driver":         driver,
@@ -295,6 +296,9 @@ func daemonStatus(args []string) (any, error) {
 		"pid":            pid,
 		"home":           home,
 		"auth_provider":  cfg.Auth.Provider,
+		"cloud_enrolled": enrolled,
+		"device_id":      creds.DeviceID,
+		"sync_server":    creds.Server,
 		"ui_listen":      cfg.UI.Listen,
 		"ui_healthy":     probeUIHealth(cfg.UI.Listen),
 		"tunnel_enabled": cfg.Tunnel.Enabled,
