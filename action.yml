@@ -30,7 +30,6 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.token }}
         REPO_BOT_TOKEN: ${{ inputs.merge-token }}
-        DEVLOOP_GATE_PUBLIC_KEY: ${{ vars.DEVLOOP_GATE_PUBLIC_KEY }}
         OPERATION: ${{ inputs.operation }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: '"$RUNNER_TEMP/devloop" action "$OPERATION"'

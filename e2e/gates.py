@@ -1,11 +1,12 @@
 """Run the service, CLI, Git evidence branch and App against isolated transports."""
 
+import hashlib
 import json
 import os
+from pathlib import Path
+import re
 import subprocess
 import sys
-import hashlib
-from pathlib import Path
 import tempfile
 import time
 
@@ -351,6 +352,9 @@ def scenario(home, work, env, state, git, cli):
     env["REQUEST"] = json.dumps(request)
     public = env.pop("DEVLOOP_GATE_PUBLIC_KEY")
     assert "proof" in cli("action", "transition", ok=False)["error"]
+    env["DEVLOOP_GATE_PUBLIC_KEY"] = ""
+    assert "proof" in cli("action", "transition", ok=False)["error"]
+    assert state.read_text() == before
     env["DEVLOOP_GATE_PUBLIC_KEY"] = public
     for change in ("unsigned", "tamper", "same"):
         req = json.loads(json.dumps(request))
@@ -470,6 +474,7 @@ def scenario(home, work, env, state, git, cli):
             "L2-reject-post-merge",
             "unsigned",
             "no-key",
+            "empty-key",
             "stale-signature",
             "tamper",
             "same-session",
@@ -488,12 +493,27 @@ def scenario(home, work, env, state, git, cli):
     )
 
 
+def check_action_metadata(root):
+    # GitHub composite actions reject the `vars` and `secrets` contexts at load time.
+    action = (root / "action.yml").read_text()
+    assert "using: composite" in action
+    for expr in re.findall(r"\$\{\{(.*?)\}\}", action, re.DOTALL):
+        scrubbed = re.sub(r"'(?:''|[^'])*'", "", expr)
+        assert not re.search(r"\b(vars|secrets)\s*(?:\.|\[|$)", scrubbed), (
+            "unsupported composite action context",
+            expr.strip(),
+        )
+    workflow = (root / "examples/workflows/devloop.yml").read_text()
+    assert "DEVLOOP_GATE_PUBLIC_KEY: ${{ vars.DEVLOOP_GATE_PUBLIC_KEY }}" in workflow
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["session"]:
         fake(sys.argv[1:])
     else:
         assert __debug__
         root = Path(__file__).resolve().parents[1]
+        check_action_metadata(root)
         out = root / "artifacts/e2e"
         out.mkdir(parents=True, exist_ok=True)
         run = Path(tempfile.mkdtemp(prefix="gates-", dir=out))
@@ -503,6 +523,7 @@ if __name__ == "__main__":
                 ["go", "build", "-o", run / name, "./cmd/" + name], cwd=root, check=True
             )
         record = delivery.exercise(run / "devloop", scenario)
+        record["scenarios"].append("action-metadata")
         for level, filename in (("L0", "README.md"), ("L1", "fix.go")):
             delivery.exercise(run / "devloop", filename=filename)
             record["scenarios"].append(level + "-integration")
