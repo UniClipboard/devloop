@@ -1,8 +1,9 @@
 # Integrating UniClipboard
 
 This is the first target repository, not a required dependency for other users.
-The standalone orchestrator does not replace its existing GitHub App or
-reimplement the repository's state machine.
+The Go CLI implements the state machine against the newer
+[migration baseline](cli-migration.md). Keep the existing GitHub App
+as the authority. This historical guide describes the original launcher.
 
 ## Reference baseline
 
@@ -16,7 +17,7 @@ default branch before any live integration.
 
 Here `./devloop` means the target repository's existing script. Use a trusted
 checkout of its default branch. Never run policy code from an incoming PR.
-The future daemon should have a distinct executable name such as `devloopd`.
+The daemon devloopd uses the installed sibling CLI. See [dispatch](dispatch.md).
 
 ## Replace the trigger
 

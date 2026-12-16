@@ -114,7 +114,7 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 		}
 		return "open"
 	}
-	if issue.Number != c.Issue || issue.State != "open" || issue.PR != nil || (c.Operator != 0 && (issue.Locked || len(issue.Assignees) > 0)) {
+	if issue.Number != c.Issue || issue.RepositoryURL != repo || issue.State != "open" || issue.PR != nil || (c.Operator != 0 && (issue.Locked || len(issue.Assignees) > 0)) {
 		return "issue_ineligible"
 	}
 	for _, label := range issue.Labels {

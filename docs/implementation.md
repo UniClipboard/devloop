@@ -3,9 +3,34 @@
 ## Current state
 
 [Dispatch mode](dispatch.md) adds a maintainer-gated, parallel
-coordinator service. The local acceptance run covers migration from the single-slot index, bounded admission, human waits, duplicate deliveries and restart. Follow the dispatch runbook to provision the policy checkout before upgrading. The hosted pilot reached a live repository coordinator
+coordinator service. The local acceptance run covers migration from the single-slot index, bounded admission, human waits, duplicate deliveries and restart. Follow the dispatch runbook to install matching CLI and daemon binaries before upgrading. The hosted pilot reached a live repository coordinator
 with the expected delivery ID. Technical acceptance, actual merge and issue
 completion require separate evidence. No existing schedule was modified.
+
+## Repository CLI handoff
+
+See the [migration ledger](cli-migration.md) for source contracts, failure
+cases and remaining work. Run `go vet ./...`, `python3 e2e/cli.py` and
+`python3 e2e/run.py`. Each end-to-end run prints its receipt path. Inspect
+the CLI receipt for the binary and source hashes. A null reference means
+the upstream creation scenario was not run.
+
+The CLI writes JSON to stdout, except for plain-text help. Errors return
+a nonzero exit code and a JSON error field. The issue create alias retains
+the original template, preview and success shapes. Init reports changed,
+path and next. Doctor reports the Go runtime instead of Python. The daemon now
+uses its sibling CLI for intake. The target repository remains unchanged.
+
+Run `python3 e2e/migration.py PATH --stage 6` to exercise the full CLI,
+including the Go writer against a stand-in GitHub transport. PATH is the
+reference Git repository. The harness compares 37 outputs and exercises
+batches, interrupted projection, evidence races, PR integration and
+concurrent dispatch in isolated repositories. Local acceptance uses fake
+Lody sessions. Next, repeat this run at the proposed cutover revision and
+follow the operator-selected hosted rehearsal in the Actions guide.
+The initial Alpha rehearsal reused a merged fixture. Independent PR state
+now separates the Alpha case from the L1 retry. See [Actions](actions.md)
+for installation and remaining hosted checks.
 
 ## Smoke baseline
 
@@ -83,11 +108,27 @@ Before production, resolve these questions with measured evidence:
 The first production target has an [integration and rollback guide](uniclipboard.md).
 The pilot must not alter that repository's existing schedule.
 
+## Migration acceptance on 2026-12-16
+
+Against b88fbbad0, stage 6 passed 37 output comparisons and 19 scenarios
+covering all 13 issuebus suites. The run checked 37 writer cases and
+matched all 11 lifecycle rejections in order. Stage 5 also passed.
+Inspect the coverage, lifecycle, authority, followup and external fields
+of the receipt. The first exact comparison caught three premature stale
+generation errors in triage. Check the phase before the generation.
+Reject legacy status separately from an existing PR. See the
+[full baseline audit](cli-migration.md#full-baseline-audit) for the mapping.
+CLI acceptance with --reference passed nine scenarios plus the upstream
+creation check. Dispatch passed 15 scenarios. An additional L1 rehearsal
+with trunk as the default branch passed through closure and retry. Daily
+Alpha remains restricted to main. Go vet and Ruff passed. See the scoped
+actionlint exception in [Actions](actions.md). No target was switched.
+
 ## Daemon releases
 
 [Release devloopd](../.github/workflows/release.yml) runs on pushes to
-`main` that change Go files under `cmd/devloopd/`, `go.mod`, `go.sum` or
-the workflow itself. This includes the first merge of the workflow.
+`main` that change Go files under `cmd/devloopd/`, `cmd/devloop/` or
+`internal/workflow/`, or change `go.mod`, `go.sum` or the workflow itself.
 Documentation, fixtures and Cloudflare changes alone do not publish a
 daemon. Matching pull requests build the binaries without publishing them.
 
@@ -102,7 +143,7 @@ Acceptance after a matching push:
 
 1. Confirm that both jobs passed. Check that the release tag resolves to
    the push commit. A failed check or build must skip publication.
-2. In an empty directory, download the seven assets and verify all six
+2. In an empty directory, download the 13 assets and verify all 12
    binaries. Set `SHA` to the full push commit first.
 
    ```sh
@@ -110,6 +151,8 @@ Acceptance after a matching push:
    shasum -a 256 -c SHA256SUMS
    ```
 
-3. On Unix, mark the selected binary executable with `chmod +x` and run
-   it with `-h`. Cross-compilation alone does not verify host operation.
+3. Install the matching pair in one directory as `devloop` and `devloopd`
+   (keep the .exe extension on Windows). On Unix run `chmod +x` on both.
+   Verify `devloop --help` and `devloopd -h` before starting dispatch.
+   A missing or mismatched CLI can prevent admission.
 4. Confirm that a documentation-only push does not start the workflow.

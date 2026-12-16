@@ -13,7 +13,10 @@
 
 ## Deployment contract
 
-Use this mode only for UniClipboard/UniClipboard. The repository owns claim,
+Run one daemon per repository. Give each its own relay scope, secrets,
+service directory, database, reports and configured Lody target. The capacity
+limit applies per process. Size the combined limits for the host.
+The repository owns claim,
 planning, implementation, verification, merge and release policy. A dedicated
 repository webhook sends Issues events to the Cloudflare Worker. The relay
 verifies the raw signature, hook, repository, open issue, exact label and
@@ -35,27 +38,32 @@ Keep its profile stable. A change to SCOPE selects a different Durable Object.
    Operator. Match the relay scope and origin. Pin the workspace, machine,
    agent config and absolute CLI argv. Supply DEVLOOP_CONSUMER in a private
    environment. The public API reads need no GitHub writer token.
-4. Install the binary outside the checkout. On macOS use a user LaunchAgent
-   with a private working directory, RunAtLoad, KeepAlive and a restart
-   throttle. Supply the standalone CLI endpoints from the signed-in account.
-   Provide Git, Python 3 and an authenticated gh CLI on the service PATH.
-   The private policy checkout tracks trusted main. The daemon verifies its
-   origin and clean branch, fast-forwards it and runs the read-only scanner
-   without relay or Lody environment variables. A failed scan prevents starts.
-   Never pass a parent session. Keep the service files and environment private.
+4. Build both binaries from the same reviewed revision. Install them together
+   outside the target checkout. Make devloop available on the coordinator
+   and worker PATH too. Install Git and authenticated gh. Set DEVLOOP_BOT_LOGIN,
+   DEVLOOP_BOT_ID, DEVLOOP_APP_ID and the optional DEVLOOP_CUTOVER in each
+   environment as described in [Actions](actions.md). The daemon strips
+   DevLoop variables from its Lody invocation. Configure agents separately.
+   The scanner receives public policy settings and needs read access only.
+   Keep App keys and merge credentials out of the service.
+
+   On macOS use a user LaunchAgent with a private working directory,
+   RunAtLoad, KeepAlive and a restart throttle. Supply the standalone CLI
+   endpoints from the signed-in account. Never pass a parent session.
+   The daemon runs its sibling devloop with --repo OWNER/NAME scan. No
+   target checkout is executed. Any scan diagnostics prevent admission.
 
    ```sh
+   go build -o devloop ./cmd/devloop
    go build -o devloopd ./cmd/devloopd
-   git clone --depth=1 --filter=blob:none --sparse --branch main https://github.com/UniClipboard/UniClipboard.git policy
-   git -C policy sparse-checkout set tools/issuebus
    ./devloopd -max-parallel 4 -config worker.json -state intake.sqlite -report status.json -poll 60s dispatch
    ```
 
 5. Apply the label to each selected issue as the configured operator.
    Match the delivery GUID, Acknowledged flag, issue key and session ID.
    Open the coordinator to check its actual worktree, scan, enrollment,
-   confirmed lease and child receipt. The coordinator runs the repository
-   skill and obtains any required human approval. The daemon never supplies
+   confirmed lease and child receipt. The coordinator reads AGENTS.md, follows
+   devloop --help and obtains any required human approval. The daemon never supplies
    approval or starts a coding worker directly.
 6. Audit the App history, exact PR head, checks and merge independently.
    Inspect `status-<number>.json` for each issue. The shared report shows
@@ -103,8 +111,8 @@ not provide unattended pre-login startup or automatic repair of stuck tasks.
 A legacy one-slot database must retain its original binding. A fifth runnable
 issue must wait with four active reservations. A decision hold or completed
 planning turn must free one slot without losing the session. Resuming the
-same issue must never call create again. Missing policy evidence, a stale
-checkout, failed reads and unconfirmed starts must not authorize new work.
+same issue must never call create again. Missing policy evidence, a missing
+scanner, failed reads and unconfirmed starts must not authorize new work.
 An unoffered historical issue must stay queued without blocking newer work.
 
 ## Automatic relay updates

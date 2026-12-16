@@ -1,0 +1,197 @@
+// Command devloop provides repository onboarding and issue reporting.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/UniClipboard/devloop/internal/workflow"
+	"os"
+	"os/exec"
+	"runtime"
+	"slices"
+)
+
+const overview = `Usage: devloop [--repo OWNER/NAME] COMMAND
+
+  l1        Start or finish a small single-worker change
+  action    Run a trusted workflow step
+  check-escalation  Classify changed files and detect required review
+  request   Submit a revision-bound App transition
+  receipts  Publish a batch of evidence to an issue branch
+  metrics   Inspect attempts and observed usage
+  budget    Check advisory usage thresholds
+  scan      Discover actionable issues in priority order
+  recover   Request one verified automatic unblock
+  status    Inspect confirmed history, blockers and delivery state
+  summary   Show compact handoff state
+  next      List possible transitions for an enrolled issue
+  reconcile Compare labels and closure without writing
+  init      Add discovery instructions to AGENTS.md in this directory
+  doctor    Inspect local tools and platform
+  issue     Prepare and submit development reports
+  create    Alias for issue create
+
+Run devloop COMMAND --help for the next step.
+Use --fixture FILE before a read command to replay an offline issue array.`
+
+const issueHelp = `Usage: devloop issue COMMAND
+
+  create    Prepare, preview or submit one GitHub issue
+
+Run devloop issue create --help. Opening a report does not claim work.`
+
+const createHelp = `Usage:
+  devloop issue create --template
+  devloop issue create FILE --dry-run
+  devloop [--repo OWNER/NAME] issue create FILE
+
+1. Save the JSON template outside the checkout. Use the reporter's language.
+   Set type to bug, documentation or enhancement. Supply a single-line title
+   (up to 256 characters), context, expected and a nonempty acceptance array
+   of single-line checks. Bugs also require reproduction and actual.
+   Use scope for exclusions. Omit private information.
+2. Preview the Markdown and fixed labels offline with --dry-run.
+3. Check for duplicates and confirm the target and authorization before posting.
+   Without --repo, gh repo view selects the repository. Submission needs gh
+   access and the devloop, status:triage and type labels.
+4. Return the confirmed URL and labels. Stop for a creation-only request.
+   For missing labels, repair the existing report. For an uncertain response,
+   check GitHub before retrying. Creation never confirms a lease.`
+
+func main() {
+	result, err := run(os.Args[1:])
+	if err != nil {
+		json.NewEncoder(os.Stdout).Encode(map[string]string{"error": err.Error()})
+		if len(os.Args) > 1 && (os.Args[1] == "check-escalation" || os.Args[1] == "check-automerge") {
+			os.Exit(2)
+		}
+		os.Exit(1)
+	}
+	if help, ok := result.(string); ok {
+		fmt.Println(help)
+		return
+	}
+	if r, ok := result.(map[string]any); ok && r["escalate"] == true {
+		json.NewEncoder(os.Stdout).Encode(result)
+		os.Exit(3)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		os.Exit(1)
+	}
+}
+
+func run(args []string) (any, error) {
+	repo, fixture := "", ""
+	for len(args) > 0 && (args[0] == "--repo" || args[0] == "--fixture") {
+		if len(args) < 3 || args[1] == "" {
+			return nil, errors.New("expected option value and command")
+		}
+		if args[0] == "--fixture" {
+			fixture = args[1]
+		} else {
+			if !validRepo(args[1]) {
+				return nil, errors.New("invalid repository")
+			}
+			repo = args[1]
+		}
+		args = args[2:]
+	}
+	if len(args) == 0 || args[0] == "--help" {
+		return overview, nil
+	}
+	cmd, args := args[0], args[1:]
+	help := slices.Contains(args, "--help")
+	switch cmd {
+	case "l1":
+		if help || len(args) == 0 {
+			if len(args) > 0 && args[0] == "start" {
+				return "Usage: devloop l1 start NUMBER --plan TEXT --paths FILE...\nUse a clean default-branch revision. Describe reproduction, invariant and acceptance in at most 500 characters. Reuse identical arguments after interruption. Confirm ownership before delegation.", nil
+			}
+			if len(args) > 0 && args[0] == "finish" {
+				return "Usage: devloop l1 finish NUMBER --pr PR --test COMMAND ARG...\nUse a trusted noninteractive test and a clean checkout. Check the budget first. This publishes evidence and requests approval, which can merge automatically. Stop before this step to defer delivery.", nil
+			}
+			return "Usage: devloop l1 start|finish --help\nOnly for eligible single-outcome local changes. Escalate cross-module work, public contracts and independent approvals.", nil
+		}
+		return workflow.Run(repo, fixture, cmd, args)
+	case "action", "check-escalation":
+		if help {
+			if cmd == "action" {
+				return "Usage: devloop action transition|integrate|review|daily-alpha\nTrusted default-branch workflows only. Supply the authenticated actor, issue and request via Actions environment.", nil
+			}
+			return "Usage: devloop check-escalation [--base REF] [--level L0|L1|L2|L3] [--files PATH...]\nExit 3 requires standard review. Check both sides of a rename.", nil
+		}
+		if fixture != "" || repo != "" {
+			return nil, errors.New("unexpected global options")
+		}
+		return workflow.Run("", "", cmd, args)
+	case "metrics", "budget", "request", "receipts":
+		if help {
+			switch cmd {
+			case "request":
+				return requestDetails(args)
+			case "receipts":
+				return "Usage: devloop receipts NUMBER FILE...\nPublish public-safe JSON in one push to evidence/NUMBER. Include issue, gate, head, base, result, environment, execution, harness and UTC time. Use returned observations in input order.", nil
+			default:
+				return "Usage: devloop " + cmd + " NUMBER [--usage-log FILE]...\nRead local usage deltas from task-specific logs or the current thread. Missing data stays null. Review scope if the advisory budget is exceeded.", nil
+			}
+		}
+		return workflow.Run(repo, fixture, cmd, args)
+	case "scan", "recover":
+		if help {
+			if cmd == "scan" {
+				return "Usage: devloop scan\nRead eligible issues in priority order. Check stderr before treating [] as idle. Select at most one issue. A create offer permits intake only. Check status for enrolled work.", nil
+			}
+			return "Usage: devloop recover NUMBER\nRequest one revision-bound unblock for a verified dependency, capability or proof. Leave manual holds intact. Inspect pending requests before retrying.", nil
+		}
+		return workflow.Run(repo, fixture, cmd, args)
+	case "status", "summary", "next", "reconcile":
+		if help {
+			return "Usage: devloop " + cmd + " NUMBER\nRead verified App events. Use summary for handoff, status for details, next for possible actions, reconcile for drift. Stop on holds or stale ownership. No writes.", nil
+		}
+		return workflow.Run(repo, fixture, cmd, args)
+	}
+	if fixture != "" {
+		return nil, errors.New("offline inputs are read only")
+	}
+	switch cmd {
+	case "init":
+		if help {
+			return "Usage: devloop init\nCreate or update only the managed block in ./AGENTS.md. Run at the project root. No remote changes. Next: devloop --help", nil
+		}
+		if len(args) == 0 && repo == "" {
+			return initAgents()
+		}
+	case "doctor":
+		if help {
+			return "Usage: devloop doctor\nReport local tools and runtime. Tool presence does not establish authentication or device access.", nil
+		}
+		if len(args) == 0 && repo == "" {
+			tools := map[string]bool{}
+			for _, name := range []string{"gh", "git", "go", "bun"} {
+				_, err := exec.LookPath(name)
+				tools[name] = err == nil
+			}
+			platform := runtime.GOOS
+			if platform == "windows" {
+				platform = "win32"
+			}
+			return map[string]any{"platform": platform, "go": runtime.Version(), "tools": tools}, nil
+		}
+	case "issue":
+		if len(args) == 0 || args[0] == "--help" {
+			return issueHelp, nil
+		}
+		if args[0] != "create" {
+			return nil, errors.New("unknown issue command, see devloop issue --help")
+		}
+		args = args[1:]
+		fallthrough
+	case "create":
+		if help {
+			return createHelp, nil
+		}
+		return create(repo, args)
+	}
+	return nil, errors.New("unsupported command or arguments, see devloop --help")
+}

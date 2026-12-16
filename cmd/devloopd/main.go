@@ -62,7 +62,7 @@ func main() {
 	if err != nil || json.Unmarshal(raw, &c) != nil || c.Repository <= 0 || (!dispatch && (c.Issue <= 0 || c.Operator != 0)) || c.Label == "" || !regexp.MustCompile(`^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$`).MatchString(c.Name) || strings.HasSuffix(c.Name, "/.") || strings.HasSuffix(c.Name, "/..") || *state == "" || flag.NArg() != 1 {
 		fail("invalid scope, state, mode or consumer credential")
 	}
-	if dispatch && (c.HookID <= 0 || c.Operator <= 0 || c.Issue != 0 || c.Label != "devloop-dispatch" || (mode == "dispatch" && (c.Name != "UniClipboard/UniClipboard" || !strings.HasPrefix(c.Relay, "https://")))) {
+	if dispatch && (c.HookID <= 0 || c.Operator <= 0 || c.Issue != 0 || c.Label != "devloop-dispatch" || (mode == "dispatch" && !strings.HasPrefix(c.Relay, "https://"))) {
 		fail("invalid dispatch scope")
 	}
 	if replay {

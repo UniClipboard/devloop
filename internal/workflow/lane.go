@@ -1,0 +1,207 @@
+package workflow
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+func event(n, rev int, a string, d object) object {
+	return object{"v": 1, "id": fmt.Sprintf("l1-%d-%d-%s", n, rev, a), "revision": rev, "action": a, "data": d}
+}
+func (c *client) send(n int, items ...object) object {
+	p := items[0]
+	if len(items) > 1 {
+		p = object{"action": "batch", "requests": items}
+	}
+	result := c.dispatch(n, p, true)
+	require(result["status"] == "confirmed", "pending request, inspect history")
+	return result
+}
+func (c *client) lane(args []string) object {
+	require(len(args) >= 2 && !c.offline, "expected start or finish with issue number")
+	n := number(args[1])
+	stage := args[0]
+	args = args[2:]
+	c.origin()
+	c.defaultBranch = str(api("repos/" + c.repo)["default_branch"])
+	require(text(c.defaultBranch), "missing repository default branch")
+	i := c.read(n)
+	events := c.events(i)
+	usage := budget(i, samples(nil))
+	head := git("rev-parse", "HEAD")
+	if stage == "start" {
+		require(len(args) >= 4 && args[0] == "--plan" && args[2] == "--paths", "expected --plan TEXT --paths FILE...")
+		plan := strings.TrimSpace(args[1])
+		files := scope(args[3:])
+		require(text(plan) && utf8.RuneCountInString(plan) <= 500 && len(missingCaps([]string{"git", "gh"})) == 0, "invalid plan or tools")
+		require(len(events) <= 3, "inspect existing work")
+		require(gh(nil, "api", "repos/"+c.repo+"/commits/"+c.branch(), "--jq", ".sha") == head && git("status", "--porcelain") == "", "start on clean default branch revision")
+		caps := []string{"git", "gh"}
+		r := c.send(n, event(n, 0, "create", object{"required": []string{"l1"}, "channels": []string{}, "capabilities": caps}), event(n, 1, "ready", object{"plan": plan, "paths": files, "base": head}), event(n, 2, "claim", object{"capabilities": caps}))
+		require(r["phase"] == "in-progress" && text(r["owner"]) && num(r["revision"]) == 3, "unconfirmed L1 lease")
+		return object{"number": n, "revision": r["revision"], "owner": r["owner"], "base": head, "plan": plan, "paths": files, "budget": usage}
+	}
+	require(stage == "finish" && len(args) >= 2 && args[0] == "--pr" && (len(args) == 2 || args[2] == "--test"), "expected finish NUMBER --pr PR [--test COMMAND...]")
+	pr := number(args[1])
+	r := c.inspect(i)
+	s := obj(r["state"])
+	require(len(events) >= 3 && events[0]["id"] == fmt.Sprintf("l1-%d-0-create", n) && events[1]["action"] == "ready" && equal(s["required"], []string{"l1"}), "not an L1 task")
+	require(clean(r) && len(list(r["holds"])) == 0 && len(list(s["blockers"])) == 0, "resolve holds or drift")
+	ready := obj(events[1]["data"])
+	base := str(ready["base"])
+	require(sha(base), "invalid L1 base")
+	k := object{"pr": pr, "base": base, "head": head}
+	if s["phase"] != "merged" {
+		require(s["owner"] == gh(nil, "api", "user", "--jq", ".login"), "wrong owner")
+		switch s["phase"] {
+		case "in-progress":
+			require(len(args) > 3 && git("status", "--porcelain") == "", "provide an E2E command on a clean checkout")
+			files := scope(gitPaths("diff", "--no-renames", "--name-only", "-z", base, head))
+			for _, p := range files {
+				require(one(p, list(ready["paths"])...), "scope changed, reassess")
+			}
+			require(git("merge-base", base, head) == base, "wrong ancestry")
+			view := c.validatePR(n, k, "check", nil)
+			require(view["isDraft"] == false && len(rows(view["closingIssuesReferences"])) == 0, "use a ready PR with Refs only")
+			c.finish(n, k, s, args[3:], files)
+		case "verified":
+			for key, v := range k {
+				require(equal(obj(s["candidate"])[key], v), "wrong candidate")
+			}
+			for j := len(events) - 1; j >= 0; j-- {
+				e := events[j]
+				if e["action"] == "approve" {
+					p := object{}
+					for _, key := range strings.Fields("v id revision action data") {
+						p[key] = e[key]
+					}
+					c.send(n, p)
+					break
+				}
+			}
+		default:
+			require(false, "resume partial gates with standard requests")
+		}
+		delete(c.issues, n)
+		s = replay(c.events(c.read(n)))
+	}
+	require(s["phase"] == "merged" && num(nested(s, "prs", "l1")["pr"]) == pr, "inspect integration or manual approval")
+	return object{"number": n, "phase": "merged", "budget": usage}
+}
+func (c *client) laneReceipts(n int, k object, test []string, run string, failed bool) []object {
+	dir := must(os.MkdirTemp("", "devloop-gates-"))
+	defer os.RemoveAll(dir)
+	files := []string{}
+	now := iso(time.Now())
+	for j, h := range []string{"local E2E", "PR checks", "delivery"} {
+		gate := j + 2
+		env, result := "GitHub", "passed"
+		if gate == 2 {
+			env = platform()
+		}
+		if failed {
+			result = "failed"
+		}
+		v := object{"issue": n, "gate": gate, "base": k["base"], "head": k["head"], "pr": k["pr"], "result": result, "time": now, "harness": h, "execution": fmt.Sprintf("l1-%s-%d", run, gate), "environment": env, "ci_run": run, "test_sha256": fmt.Sprintf("%x", sha256.Sum256(encode(test)))}
+		file := filepath.Join(dir, strconv.Itoa(gate)+".json")
+		require(os.WriteFile(file, encode(v), 0600) == nil, "cannot save receipt")
+		files = append(files, file)
+		if failed {
+			break
+		}
+	}
+	return c.publish(n, files)
+}
+func (c *client) finish(n int, k, s object, test, files []string) {
+	rev, generation, head := num(s["revision"]), s["generation"], str(k["head"])
+	cmd := exec.Command(test[0], test[1:]...)
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	if cmd.Run() != nil {
+		if obj(s["first_failure"])["2"] == nil {
+			obs := c.laneReceipts(n, k, test, "local-"+head[:12], true)
+			c.send(n, event(n, rev, "evidence", object{"gate": 2, "generation": generation, "evidence": obs[0]}))
+		}
+		require(false, "local verification failed")
+	}
+	require(git("rev-parse", "HEAD") == head && git("status", "--porcelain") == "", "checkout changed")
+	var view object
+	for attempt := 0; attempt < 24; attempt++ {
+		view = c.validatePR(n, k, "check", nil)
+		found := false
+		for _, row := range rows(view["statusCheckRollup"]) {
+			if row["workflowName"] == "PR checks" {
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+		time.Sleep(5 * time.Second)
+	}
+	run := c.ci(k, view, true)
+	checks := c.checks(k)
+	skips := conditional(checks)
+	for _, row := range checks {
+		if row["name"] == "CodeQL" && row["isRequired"] == false && row["conclusion"] == "NEUTRAL" {
+			skips["CodeQL"] = c.languagePolicy(head, files, checks)
+		}
+	}
+	k["skips"] = skips
+	c.validatePR(n, k, "approve", nil)
+	o := c.laneReceipts(n, k, test, run, false)
+	c.send(n, event(n, rev, "check", object{"generation": generation, "pr": k["pr"], "head": head, "base": k["base"], "outcome": "l1", "evidence": o[0]}), event(n, rev+1, "verify", object{"generation": generation, "evidence": o[1]}), event(n, rev+2, "approve", object{"generation": generation, "evidence": o[2], "skips": skips}))
+}
+func (c *client) languagePolicy(head string, files []string, checks []object) object {
+	languages := map[string]string{"go": ".go", "csharp": ".cs", "java-kotlin": ".java .kt", "javascript-typescript": ".cjs .cts .js .jsx .mjs .mts .ts .tsx", "python": ".py .pyi .pyw"}
+	selected := map[string]bool{}
+	for _, p := range files {
+		if strings.HasSuffix(p, ".md") || docs.MatchString(p) {
+			continue
+		}
+		matched := false
+		for l, ext := range languages {
+			if one(filepath.Ext(p), strings.Fields(ext)...) {
+				selected[l] = true
+				matched = true
+			}
+		}
+		require(matched, "unknown CodeQL coverage")
+	}
+	require(len(selected) > 0 && len(selected) < len(languages), "incomplete language coverage")
+	included, omitted := []string{}, []string{}
+	for l := range languages {
+		if !selected[l] {
+			omitted = append(omitted, l)
+			continue
+		}
+		included = append(included, l)
+		ok := false
+		for _, row := range checks {
+			if row["name"] == "codeql / Analyze ("+l+")" && passed(row) {
+				ok = true
+			}
+		}
+		require(ok, "missing language check")
+	}
+	runs := api("repos/" + c.repo + "/commits/" + head + "/check-runs?check_name=CodeQL&filter=latest")
+	entries := rows(runs["check_runs"])
+	require(num(runs["total_count"]) == 1 && len(entries) == 1, "ambiguous CodeQL result")
+	r := entries[0]
+	output := obj(r["output"])
+	reported := []string{}
+	for _, m := range regexp.MustCompile("/language:([^\x60]+)\x60").FindAllStringSubmatch(str(output["summary"]), -1) {
+		reported = append(reported, m[1])
+	}
+	require(obj(r["app"])["slug"] == "github-advanced-security" && r["head_sha"] == head && r["conclusion"] == "neutral" && output["title"] == fmt.Sprintf("%d configurations not found", len(omitted)) && equal(sorted(reported), sorted(omitted)), "unexpected CodeQL summary")
+	return object{"policy": "Affected CodeQL languages", "reason": "Passed " + strings.Join(sorted(included), ", ") + ". Outside scope: " + strings.Join(omitted, ", ")}
+}
