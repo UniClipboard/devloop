@@ -449,9 +449,12 @@ print(json.dumps(resp))
         db = home / "gate.sqlite"
         report = home / "report.json"
 
+        # These launch-only steps expect one turn and a budget exit. Polling
+        # again before the fixture can publish its reply races the deadline.
+        launch_window = ["-budget", "4s", "-poll", "5s"]
         # Step 1: in-progress -> devloopd launches flash-agent (tier=fast for L0!)
         p1 = subprocess.run(
-            [bindir / "devloopd", "-config", cfg, "-state", db, "-report", report, "-budget", "2s", "-poll", "1s", "gates"],
+            [bindir / "devloopd", "-config", cfg, "-state", db, "-report", report, *launch_window, "gates"],
             cwd=work, env=env, capture_output=True, text=True,
         )
         assert p1.returncode == 4, (p1.returncode, p1.stderr)
@@ -504,10 +507,11 @@ print(json.dumps(resp))
             CLI=[str(lody)],
         )))
         # Launch standard-agent in-progress
-        subprocess.run(
-            [bindir / "devloopd", "-config", cfg_fail_probe, "-state", db2, "-report", report, "-budget", "2s", "-poll", "1s", "gates"],
+        launch = subprocess.run(
+            [bindir / "devloopd", "-config", cfg_fail_probe, "-state", db2, "-report", report, *launch_window, "gates"],
             cwd=work, env=env, capture_output=True, text=True,
         )
+        assert launch.returncode == 4, (launch.returncode, launch.stderr)
         req("mchk3", 3, "check", dict(generation=1, outcome="ios", pr=2, head=env["HEAD_SHA"], base=env["BASE"], evidence=obs2))
         (work / "impl.reply").write_text(f"example/project issue #1 generation 1 {env['HEAD_SHA']} {obs2['sha256']}")
 
