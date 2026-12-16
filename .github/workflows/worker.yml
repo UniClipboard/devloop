@@ -1,0 +1,62 @@
+name: Deploy relay Worker
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'cloudflare/relay.js'
+      - 'cloudflare/wrangler.json'
+      - '.github/workflows/worker.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'cloudflare/relay.js'
+      - 'cloudflare/wrangler.json'
+      - '.github/workflows/worker.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-worker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build without the smoke profile
+        working-directory: cloudflare
+        env:
+          WORKER_NAME: ${{ github.event_name == 'pull_request' && 'relay-preview' || vars.CLOUDFLARE_WORKER_NAME }}
+        run: |
+          : "${WORKER_NAME:?Set CLOUDFLARE_WORKER_NAME}"
+          jq -e --arg name "$WORKER_NAME" 'select(.name != $name) | .name = $name | del(.vars)' wrangler.json > deploy.json
+          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund wrangler@4.173.1
+          echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/cli/node_modules/.bin/wrangler" deploy -c deploy.json --keep-vars --dry-run
+      - name: Update the existing relay
+        if: github.ref == 'refs/heads/main'
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID}"
+          : "${CLOUDFLARE_API_TOKEN:?Set CLOUDFLARE_API_TOKEN}"
+          version=$(wrangler deployments list -c deploy.json --json |
+            jq -er 'max_by(.created_on).versions | select(length == 1 and .[0].percentage == 100) | .[0].version_id')
+          wrangler versions view "$version" -c deploy.json --json |
+            jq -e '.resources.bindings | map({key: .name, value: .type}) | from_entries |
+              .INBOX == "durable_object_namespace" and .SCOPE == "json" and
+              .WEBHOOK == "secret_text" and .CONSUMER == "secret_text"'
+          wrangler deploy -c deploy.json --keep-vars --message "$GITHUB_SHA"

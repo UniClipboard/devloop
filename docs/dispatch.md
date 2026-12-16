@@ -106,3 +106,28 @@ planning turn must free one slot without losing the session. Resuming the
 same issue must never call create again. Missing policy evidence, a stale
 checkout, failed reads and unconfirmed starts must not authorize new work.
 An unoffered historical issue must stay queued without blocking newer work.
+
+## Automatic relay updates
+
+[Deploy relay Worker](../.github/workflows/worker.yml) updates an existing
+deployment. Complete the initial setup above first. Set the GitHub Actions
+repository variables `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_WORKER_NAME`
+to the account and existing Worker. Store a deployment token with Workers
+Scripts edit access for that account in the Actions secret
+`CLOUDFLARE_API_TOKEN`. Keep `WEBHOOK` and `CONSUMER` in Cloudflare.
+
+A push to `main` that changes `cloudflare/relay.js`,
+`cloudflare/wrangler.json` or the deployment workflow builds and deploys
+the relay. Matching pull requests run a dry build without deployment credentials.
+A Go-only push skips it. The workflow removes the sample
+variables, uses the configured name and preserves remote variables with
+`--keep-vars`. Missing credentials, a split deployment or missing required
+bindings must stop the update. Manage scope changes separately because
+the serialized scope determines the inbox identity.
+
+To verify or retry after provisioning, run
+`gh workflow run worker.yml --ref main`. Check the Actions result and
+the active Cloudflare version. Require 100% traffic and the expected
+commit SHA in the version message. Compare the serialized SCOPE with the
+previous version privately. An unsigned POST to `/github/webhook` must
+return 401. This check does not claim a delivery or start an agent.
