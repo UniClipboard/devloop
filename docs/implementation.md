@@ -164,3 +164,54 @@ Acceptance after a matching push:
    Verify `devloop --help` and `devloopd -h` before starting dispatch.
    A missing or mismatched CLI can prevent admission.
 4. Confirm that a documentation-only push does not start the workflow.
+
+## npm package releases
+
+`@uniclipboard/devloop` distributes matching `devloop` and `devloopd` binaries
+on public `npmjs.org` without `postinstall` scripts. Six platform packages
+(`@uniclipboard/devloop-{darwin,linux,win32}-{arm64,x64}`) are declared in
+`optionalDependencies` and pinned to the exact main package version. Each
+platform package ships both native binaries in one `bin/` directory so sibling
+lookup (`devloop` to `devloopd` and `devloopd` to `devloop`) and macOS
+LaunchAgent paths resolve the same native release without depending on Node at
+daemon runtime. Linux packages omit `libc` because Go builds static binaries
+(`CGO_ENABLED=0`) compatible with glibc and musl.
+
+[Publish npm package](../.github/workflows/npm-release.yml) runs read-only
+verification on pull requests touching `npm/`, `e2e/npm_pack.py` or the
+workflow itself. Pushing a semver tag (`v0.1.0`, `v0.1.0-rc.1`) or dispatching
+the workflow manually builds all 12 static binaries, verifies `SHA256SUMS`,
+stages all 7 packages via `npm/scripts/stage.mjs`, and publishes the 6 platform
+packages before `@uniclipboard/devloop` via `npm/scripts/publish.mjs`. Existing
+`main` branch `devloopd-<full commit SHA>` GitHub Releases remain unchanged.
+
+### npm packaging failure cases
+
+| Scenario | Expected observation |
+|---|---|
+| Invalid semver or leading `v` passed to `stage.mjs` | Rejected before staging |
+| Missing binary or corrupted `SHA256SUMS` | Staging fails before packaging |
+| Non-executable Unix binary or incomplete target set | `publish.mjs` refuses to publish |
+| Install with `--ignore-scripts` | Succeeds cleanly because no lifecycle scripts exist |
+| Install with `--omit=optional` or unsupported OS/arch | Wrapper exits nonzero with an actionable reinstall or Go install message |
+| Retry after partial publish failure | Already-published exact versions are skipped; remaining packages publish in order |
+
+### npm acceptance and first publish setup
+
+1. Run `python3 e2e/npm_pack.py` locally for offline end-to-end verification
+   (unit tests, staging failure modes, tarball executable bits, offline
+   `--ignore-scripts` install, CLI/daemon execution, sibling discovery and
+   `SIGTERM` shutdown). Inspect the printed `artifacts/e2e/npm-*/receipt.json`.
+2. Ensure the `@uniclipboard` scope exists on `npmjs.org` and configure either
+   npm Trusted Publishing (GitHub Actions OIDC with `id-token: write`) or a
+   repository secret `NPM_TOKEN` with publish permission for `@uniclipboard/*`.
+3. Rehearse via `workflow_dispatch` with `dry_run=true` before pushing the first
+   semver tag (for example `git tag v0.1.0 && git push origin v0.1.0`).
+4. After publication, confirm installation in a clean environment:
+
+   ```sh
+   npm install -g @uniclipboard/devloop
+   devloop --help
+   devloop doctor
+   devloopd -h
+   ```
