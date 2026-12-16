@@ -23,6 +23,7 @@ const overview = `Usage: devloop [--repo OWNER/NAME] COMMAND
   budget    Check advisory usage thresholds
   scan      Discover actionable issues in priority order
   recover   Request one verified automatic unblock
+  gate-status  Check the current candidate and worker eligibility
   status    Inspect confirmed history, blockers and delivery state
   summary   Show compact handoff state
   next      List possible transitions for an enrolled issue
@@ -145,7 +146,7 @@ func run(args []string) (any, error) {
 			return "Usage: devloop recover NUMBER\nRequest one revision-bound unblock for a verified dependency, capability or proof. Leave manual holds intact. Inspect pending requests before retrying.", nil
 		}
 		return workflow.Run(repo, fixture, cmd, args)
-	case "status", "summary", "next", "reconcile":
+	case "gate-status", "status", "summary", "next", "reconcile":
 		if help {
 			return "Usage: devloop " + cmd + " NUMBER\nRead verified App events. Use summary for handoff, status for details, next for possible actions, reconcile for drift. Stop on holds or stale ownership. No writes.", nil
 		}

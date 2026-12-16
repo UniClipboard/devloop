@@ -157,7 +157,7 @@ func (c *client) decision(s object, verifier string) string {
 		floor = "L3"
 	}
 	l := level(sorted(paths), floor)
-	if l == "L2" {
+	if l == "L2" && k["session_verified"] != true {
 		for _, login := range []any{obj(pr["user"])["login"], s["owner"], k["author"]} {
 			require(text(verifier) && text(login) && !strings.EqualFold(verifier, str(login)), "independent Gate 3 required")
 		}

@@ -14,6 +14,8 @@ first. Never run the writer from PR code.
    Set DEVLOOP_CUTOVER to a UTC timestamp if historical intake must be
    restricted. Use the same identity and cutoff for local clients.
    The original repository retains its pinned identity and cutoff.
+   To accept [session-signed verification](gate3.md), set the repository
+   variable DEVLOOP_GATE_PUBLIC_KEY to the signer public PEM.
 3. Provide DEVLOOP_APP_PRIVATE_KEY for the writer. Configure REPO_BOT_TOKEN
    separately for the authorized merge executor. Only the integration step
    receives this token. No transition may fall back to the default token.

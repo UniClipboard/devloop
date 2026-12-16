@@ -194,6 +194,9 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 		}
 		r := c.inspect(c.read(n))
 		switch cmd {
+		case "gate-status":
+			require(!c.offline, "live repository required")
+			return c.gateStatus(n, r)
 		case "status":
 			return r
 		case "summary":

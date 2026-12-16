@@ -27,6 +27,10 @@ def transport(a):
         req = json.loads(a[-1].removeprefix("request="))
         env = dict(os.environ, REQUEST=json.dumps(req), ISSUE="1")
 
+        public = directory / "public.pem"
+        if public.exists():
+            env["DEVLOOP_GATE_PUBLIC_KEY"] = public.read_text()
+
         def action(name):
             subprocess.run(
                 [env["BINARY"], "action", name], env=env, check=True, stdout=sys.stderr
@@ -198,7 +202,7 @@ def transport(a):
     )
 
 
-def exercise(binary):
+def exercise(binary, gates=None):
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder)
         gh = home / "gh"
@@ -263,6 +267,8 @@ def exercise(binary):
                 )
             )
         )
+        if gates:
+            return gates(home, work, env, state, git, cli)
         start = ["l1", "start", "1", "--plan", "Test a small fix", "--paths"]
         cli(*start, "go.mod", ok=False)
         assert cli(*start, "fix.go")["revision"] == 3

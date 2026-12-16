@@ -57,7 +57,7 @@ func requestDetails(args []string) (string, error) {
 	case "evidence":
 		description = "Supply generation, current gate and non-passing evidence. Preserve the first failure. A skipped result needs policy and reason. A build cannot prove device or visual acceptance."
 	case "verify":
-		description = "Supply generation and Gate 3 evidence for the candidate head. L2 requires another authorized GitHub user distinct from owner, PR author and Gate 2 actor. Reverify after repairs."
+		description = "Supply generation and Gate 3 evidence for the candidate head. For L2 or independent verification use a daemon-signed session proof or another authorized user distinct from the required authors. Reverify after repairs."
 	case "repair":
 		description = "Supply generation and problem. Set architecture to true for an architectural conflict. Replan on conflict or after two failed repair rounds."
 	case "requeue":

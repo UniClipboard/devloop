@@ -114,6 +114,10 @@ func (c *client) verifyEvidence(n int, a string, d, s object) {
 		return
 	}
 	gate := gates[a]
+	if d["session_proof"] != nil {
+		gate = 3
+		require(receipt["base"] == o["base"] && text(receipt["findings"]) && text(receipt["checks"]), "missing verifier details")
+	}
 	if a == "evidence" {
 		gate = num(d["gate"])
 	}
@@ -153,8 +157,15 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 		pending := c.pending(n, s["dependencies"].([]int))
 		require(a == "create" || len(pending) == 0, "pending dependency")
 	}
+	if d["session_proof"] != nil {
+		require(a == "verify" || a == "repair" || a == "evidence" && num(d["gate"]) == 3 && obj(d["evidence"])["result"] == "blocked", "invalid proof action")
+		c.verifySession(n, prior, e)
+		if a != "verify" {
+			c.validatePR(n, obj(prior["candidate"]), "verify", nil)
+		}
+	}
 	if a == "verify" {
-		c.decision(prior, str(e["actor"]))
+		c.decision(s, str(e["actor"]))
 	}
 	if a == "merge" && c.decision(prior, str(nested(prior, "observations", "3")["actor"])) == "L3" {
 		require(admin && d["human_approval"] == obj(prior["candidate"])["head"], "maintainer must confirm approved head")

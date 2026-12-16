@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
 	"flag"
@@ -28,7 +29,9 @@ type Scope struct {
 }
 
 type Config struct {
-	EventID int64 `json:",omitempty"`
+	gateKey  ed25519.PrivateKey
+	Verifier string `json:",omitempty"`
+	EventID  int64  `json:",omitempty"`
 	Scope
 	Relay, Workspace, Machine, Agent string
 	CLI                              []string
@@ -56,6 +59,7 @@ func main() {
 	fail := func(reason string) { fmt.Fprintln(os.Stderr, reason); os.Exit(2) }
 	raw, err := os.ReadFile(*config)
 	mode := flag.Arg(0)
+	gates := mode == "gates"
 	replay := mode == "replay"
 	dispatch := mode == "dispatch" || mode == "dispatch-fixture"
 	var c Config
@@ -65,7 +69,19 @@ func main() {
 	if dispatch && (c.HookID <= 0 || c.Operator <= 0 || c.Issue != 0 || c.Label != "devloop-dispatch" || (mode == "dispatch" && !strings.HasPrefix(c.Relay, "https://"))) {
 		fail("invalid dispatch scope")
 	}
-	if replay {
+	if gates || c.Verifier != "" {
+		if (!gates && mode != "dispatch") || c.Verifier == "" || c.Verifier == c.Agent || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GATE_KEY") == "" {
+			fail("select a distinct read-only verifier and signing key")
+		}
+		if err := c.loadKey(); err != nil {
+			fail(err.Error())
+		}
+	}
+	if gates {
+		if c.EventID != 0 || c.Installation != 0 || c.HookID != 0 || c.Relay != "" {
+			fail("gates requires one local issue profile")
+		}
+	} else if replay {
 		if c.EventID <= 0 || c.HookID != 0 || c.Installation != 0 || c.Relay != "" || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GITHUB") != "" {
 			fail("replay requires one public event and no relay or GitHub credential")
 		}
@@ -115,7 +131,7 @@ func main() {
 		return
 	}
 	fixture := mode == "fixture" || mode == "dispatch-fixture"
-	if (!replay && ((!fixture && !dispatch && mode != "live") || !validEndpoint(c.Relay, fixture))) || c.Workspace == "" || c.Agent == "" || c.Machine == "" || len(c.CLI) == 0 || !filepath.IsAbs(c.CLI[0]) || *report == "" || *budget <= 0 || *poll <= 0 {
+	if (!gates && !replay && ((!fixture && !dispatch && mode != "live") || !validEndpoint(c.Relay, fixture))) || c.Workspace == "" || c.Agent == "" || c.Machine == "" || len(c.CLI) == 0 || !filepath.IsAbs(c.CLI[0]) || *report == "" || *budget <= 0 || *poll <= 0 {
 		fail("invalid worker profile")
 	}
 	if fixture {
@@ -126,7 +142,9 @@ func main() {
 		fail("live requires GitHub read access and a standalone environment")
 	}
 	var code int
-	if dispatch {
+	if gates {
+		code = gateLoop(db, c, *report, *budget, *poll)
+	} else if dispatch {
 		if *parallel < 1 {
 			fail("max-parallel must be positive")
 		}

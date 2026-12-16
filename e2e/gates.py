@@ -1,0 +1,387 @@
+"""Run the service, CLI, Git evidence branch and App against isolated transports."""
+
+import json
+import os
+import subprocess
+import sys
+import hashlib
+from pathlib import Path
+import tempfile
+import time
+
+import delivery
+
+
+def fake(args):
+    assert not any(k.startswith("DEVLOOP_") for k in os.environ)
+    assert "GH_TOKEN" not in os.environ and "REPO_BOT_TOKEN" not in os.environ
+    op = args[1]
+    if op == "create":
+        assert (
+            "--parent" not in args
+            and args[args.index("--repo") + 1] == "example/project"
+        )
+        agent = args[args.index("--agent-config") + 1]
+        if agent == "readonly":
+            assert args[args.index("--mcp-server-ids") + 1] == "[]"
+        sid = agent + str(len(list(Path.cwd().glob("*.prompt"))))
+        Path(sid + ".prompt").write_text(args[args.index("--prompt") + 1])
+    else:
+        sid = args[2]
+        agent = "readonly" if sid.startswith("readonly") else "agent"
+    if op == "chat":
+        assert agent == "agent"
+        Path("resumed").write_text(args[args.index("--prompt") + 1])
+    turn = "turn-" + sid
+    if sid == "agent0" and Path("resumed").exists():
+        turn = "resumed-" + sid
+    response = dict(
+        ok=True,
+        sessionId=sid,
+        userTurnId=turn,
+        agentConfigId=agent,
+        workspaceId="workspace",
+        machineId="machine",
+    )
+    if op == "status":
+        response.update(
+            workspace=dict(id="workspace"),
+            agent=dict(agentConfigId=agent),
+            latestUserMsgId=turn,
+            lastHandledUserMsgId=turn,
+        )
+    if op == "history":
+        reply = Path(agent + ".reply").read_text()
+        response.update(
+            total=2,
+            entries=[
+                dict(
+                    role="user",
+                    id=turn,
+                    text=Path(sid + ".prompt").read_text(),
+                ),
+                dict(
+                    role="assistant",
+                    text=reply,
+                    completedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                    if agent == "readonly"
+                    else "2025-12-16T01:05:00Z",
+                ),
+            ],
+        )
+    print(json.dumps(response))
+
+
+def scenario(home, work, env, state, git, cli):
+    key = home / "key"
+    subprocess.run(
+        ["openssl", "genpkey", "-algorithm", "ED25519", "-out", key], check=True
+    )
+    subprocess.run(
+        ["openssl", "pkey", "-in", key, "-pubout", "-out", home / "public.pem"],
+        check=True,
+    )
+    for name in list(env):
+        if (
+            name.startswith("LODY_")
+            or name.startswith("DEVLOOP_")
+            and name not in ("DEVLOOP_BOT_ID", "DEVLOOP_APP_ID", "DEVLOOP_BOT_LOGIN")
+        ):
+            del env[name]
+    env["DEVLOOP_GATE_KEY"] = str(key)
+    env["DEVLOOP_GATE_PUBLIC_KEY"] = (home / "public.pem").read_text()
+    config = dict(
+        Name="example/project",
+        Repository=9,
+        Issue=1,
+        Label="devloop",
+        Workspace="workspace",
+        Machine="machine",
+        Agent="agent",
+        Verifier="readonly",
+        CLI=[sys.executable, str(Path(__file__).resolve())],
+    )
+    (work / "profile").write_text(json.dumps(config))
+
+    def send(action, revision, **data):
+        req = dict(v=1, id=str(revision), revision=revision, action=action, data=data)
+        env.update(ISSUE="1", REQUEST=json.dumps(req))
+        cli("action", "transition")
+
+    def daemon(expected, code=3, db="gate.sqlite"):
+        report = work / "report.json"
+        report.unlink(missing_ok=True)
+        p = subprocess.Popen(
+            [
+                binary,
+                "-config",
+                "profile",
+                "-state",
+                db,
+                "-budget",
+                "60s",
+                "-poll",
+                "60s",
+                "-report",
+                "report.json",
+                "gates",
+            ],
+            cwd=work,
+            env=env,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            if code == 4:
+                # Restart at the durable report, independently of machine speed.
+                deadline = time.monotonic() + 40
+                while (
+                    not report.exists()
+                    and p.poll() is None
+                    and time.monotonic() < deadline
+                ):
+                    time.sleep(0.05)
+                if (
+                    report.exists()
+                    and json.loads(report.read_text())["Phase"] == expected
+                ):
+                    p.terminate()
+            _, error = p.communicate(timeout=40)
+            assert p.returncode == (-15 if code == 4 else code), (
+                p.returncode,
+                error,
+                report.read_text() if report.exists() else "",
+            )
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+        actual = json.loads((work / "report.json").read_text())["Phase"]
+        assert actual == expected, (expected, actual, p.stderr)
+
+    def evidence(gate):
+        (work / "receipt").write_text(
+            json.dumps(
+                dict(
+                    issue=1,
+                    gate=gate,
+                    base=env["BASE"],
+                    head=env["HEAD_SHA"],
+                    environment="fixture",
+                    execution="cli",
+                    harness="git",
+                    result="passed",
+                    time="2026-12-16T01:00:00Z",
+                )
+            )
+        )
+        return cli("receipts", "1", "receipt")[0]
+
+    send("create", 0, required=["app"], channels=[], level="L2", independent=True)
+    send("plan", 1)
+    send("ready", 2, plan="Check scoped behavior", evidence=evidence(1))
+    send("claim", 3)
+    daemon("implementing", 4)
+    daemon("implementing", 4)
+    assert len(list(work.glob("*.prompt"))) == 1
+    git("commit", "--allow-empty", "-qm", "candidate")
+    env["HEAD_SHA"] = git("rev-parse", "HEAD")
+    obs = evidence(2)
+    send(
+        "check",
+        4,
+        pr=2,
+        head=env["HEAD_SHA"],
+        base=env["BASE"],
+        generation=1,
+        outcome="app",
+        evidence=obs,
+    )
+    before = state.read_text()
+    daemon("repair_required", db="old.sqlite")
+    (work / "agent.reply").write_text(
+        "example/project issue #1 generation 1 " + env["HEAD_SHA"] + " " + obs["sha256"]
+    )
+
+    def verdict(result):
+        (work / "readonly.reply").write_text(
+            json.dumps(
+                dict(
+                    result=result,
+                    head=env["HEAD_SHA"],
+                    base=env["BASE"],
+                    environment="fixture",
+                    execution="cli",
+                    harness="git",
+                    checks="git diff --check passed",
+                    findings="sample outcome",
+                )
+            )
+        )
+
+    verdict("passed")
+    daemon("in-review", 0)
+    daemon("in-review", 0)
+    assert len(list(work.glob("*.prompt"))) == 2
+    accepted = json.loads(state.read_text())["history"][-1]["body"]
+    original = json.loads(accepted.split("<!-- unic-devloop: ")[1][:-4])
+    request = {k: original[k] for k in ("v", "id", "revision", "action", "data")}
+    assert original["actor"] == "worker" and original["action"] == "verify"
+    send("approve", 6, generation=1, evidence=evidence(4))
+    cli("action", "integrate")
+    assert (home / "merged").exists()
+    (home / "merged").unlink()
+    state.write_text(before)
+    env["REQUEST"] = json.dumps(request)
+    public = env.pop("DEVLOOP_GATE_PUBLIC_KEY")
+    assert "proof" in cli("action", "transition", ok=False)["error"]
+    env["DEVLOOP_GATE_PUBLIC_KEY"] = public
+    for change in ("unsigned", "tamper", "same"):
+        req = json.loads(json.dumps(request))
+        proof = req["data"]["session_proof"]
+        if change == "unsigned":
+            del req["data"]["session_proof"]
+        elif change == "tamper":
+            proof["turn"] = "0" * 64
+        else:
+            proof["verifier"] = proof["implementer"]
+        env["REQUEST"] = json.dumps(req)
+        result = cli("action", "transition", ok=False)
+        assert "independent" in result["error"] or "proof" in result["error"], result
+        assert state.read_text() == before
+    # A changed PR cannot consume the old signed pass.
+    env["HEAD_SHA"] = "a" * 40
+    daemon("repair_required")
+    env["REQUEST"] = json.dumps(request)
+    assert "changed PR" in cli("action", "transition", ok=False)["error"]
+    env["HEAD_SHA"] = git("rev-parse", "HEAD")
+    env.update(DEVLOOP_LEGACY_SESSION="agent0", DEVLOOP_LEGACY_TURN="turn-agent0")
+    verdict("blocked")
+    daemon("blocked", db="old.sqlite")
+    daemon("blocked", db="old.sqlite")
+    assert cli("status", "1")["state"]["phase"] == "verifying"
+    request["revision"] = 6
+    env["REQUEST"] = json.dumps(request)
+    assert "proof" in cli("action", "transition", ok=False)["error"]
+    env["DEVLOOP_RETRY_REVISION"] = "1:6"
+    verdict("failed")
+    daemon("repair", 4, db="old.sqlite")
+    snapshot = cli("status", "1")["state"]
+    assert (
+        snapshot["phase"] == "in-progress"
+        and snapshot["first_failure"]["3"]["result"] == "failed"
+    )
+    assert (
+        snapshot["observations"]["1"]["result"] == "passed"
+        and snapshot["observations"]["2"]["result"] == "stale"
+    )
+    daemon("implementing", 4)
+    assert (work / "resumed").exists()
+    git("commit", "--allow-empty", "-qm", "repair")
+    env["HEAD_SHA"] = git("rev-parse", "HEAD")
+    obs = evidence(2)
+    send(
+        "check",
+        7,
+        pr=2,
+        head=env["HEAD_SHA"],
+        base=env["BASE"],
+        generation=1,
+        outcome="app",
+        evidence=obs,
+    )
+    (work / "agent.reply").write_text(
+        "example/project issue #1 generation 1 " + env["HEAD_SHA"] + " " + obs["sha256"]
+    )
+    verdict("passed")
+    count = len(list(work.glob("readonly*.prompt")))
+    daemon("in-review", 0)
+    assert len(list(work.glob("readonly*.prompt"))) == count + 1
+
+    # Replay a pre-upgrade L3 App history with a previous generation, expired
+    # lease and extra renewals, without creating any new implementation.
+    old = json.loads(before)
+    marker = "<!-- unic-devloop: "
+    events = [json.loads(row["body"].split(marker)[1][:-4]) for row in old["history"]]
+    events[0]["data"]["level"] = "L3"
+    claim = events[3]
+    check = events.pop()
+    events.append(dict(claim, action="warn", data=dict(generation=1)))
+    events.append(dict(claim, action="takeover", data=dict(generation=1)))
+    for _ in range(7):
+        events.append(dict(claim, action="renew", data=dict(generation=2)))
+    check["data"]["generation"] = 2
+    events.append(check)
+    template = old["history"][0]
+    old["history"] = []
+    for i, event in enumerate(events):
+        event.update(
+            id="historical-" + str(i), revision=i, at=f"2025-12-17T{i:02}:00:00Z"
+        )
+        old["history"].append(dict(template, body=marker + json.dumps(event) + " -->"))
+    state.write_text(json.dumps(old))
+    env["HEAD_SHA"] = check["data"]["head"]
+    verdict("passed")
+    env.update(DEVLOOP_LEGACY_SESSION="prior", DEVLOOP_LEGACY_TURN="turn-prior")
+    (work / "prior.prompt").write_text("Implement example/project#1")
+    (work / "agent.reply").write_text("Unrelated receipt")
+    daemon("repair_required", db="legacy.sqlite")
+    (work / "agent.reply").write_text(
+        "Implemented example/project#1 at "
+        + env["HEAD_SHA"]
+        + " receipt "
+        + check["data"]["evidence"]["sha256"]
+    )
+    daemon("in-review", 0, db="legacy.sqlite")
+    approved = cli("status", "1")["state"]
+    assert approved["revision"] == 15 and approved["generation"] == 2
+    assert (
+        approved["observations"]["2"]["sha256"] == check["data"]["evidence"]["sha256"]
+    )
+    send("approve", 15, generation=2, evidence=evidence(4))
+    assert cli("action", "integrate")["status"] == "manual integration required"
+    assert not (home / "merged").exists()
+    return dict(
+        passed=True,
+        scenarios=[
+            "restart",
+            "missing-source",
+            "same-account",
+            "L2-integration",
+            "unsigned",
+            "no-key",
+            "stale-signature",
+            "tamper",
+            "same-session",
+            "legacy",
+            "blocked",
+            "repair",
+            "changed-head",
+            "resumed-implementation",
+            "fresh-verifier",
+            "expired-L3-generation-2",
+            "L3-manual-merge",
+        ],
+        live="not_run",
+        daemon=hashlib.sha256(binary.read_bytes()).hexdigest(),
+        cli=hashlib.sha256(binary.with_name("devloop").read_bytes()).hexdigest(),
+    )
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["session"]:
+        fake(sys.argv[1:])
+    else:
+        assert __debug__
+        root = Path(__file__).resolve().parents[1]
+        out = root / "artifacts/e2e"
+        out.mkdir(parents=True, exist_ok=True)
+        run = Path(tempfile.mkdtemp(prefix="gates-", dir=out))
+        binary = run / "devloopd"
+        for name in ("devloop", "devloopd"):
+            subprocess.run(
+                ["go", "build", "-o", run / name, "./cmd/" + name], cwd=root, check=True
+            )
+        record = delivery.exercise(run / "devloop", scenario)
+        (run / "receipt.json").write_text(json.dumps(record, indent=2) + "\n")
+        print(run / "receipt.json")
