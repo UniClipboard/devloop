@@ -51,7 +51,7 @@ func main() {
 	report := flag.String("report", "", "worker receipt path")
 	budget := flag.Duration("budget", 8*time.Hour, "worker wait limit")
 	parallel := flag.Int("max-parallel", 4, "maximum concurrent issue admissions")
-	poll := flag.Duration("poll", 15*time.Second, "worker interval")
+	poll := flag.Duration("poll", 60*time.Second, "worker interval")
 	flag.Parse()
 	fail := func(reason string) { fmt.Fprintln(os.Stderr, reason); os.Exit(2) }
 	raw, err := os.ReadFile(*config)
