@@ -65,13 +65,18 @@ func policy(ctx context.Context, c Config, result any, args ...string) error {
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(v, "=")
 		switch key {
-		case "DEVLOOP_BOT_ID", "DEVLOOP_APP_ID", "DEVLOOP_BOT_LOGIN", "DEVLOOP_CUTOVER":
+		case "DEVLOOP_BOT_ID", "DEVLOOP_APP_ID", "DEVLOOP_BOT_LOGIN", "DEVLOOP_CUTOVER", "DEVLOOP_POLICY_FILE":
 		default:
 			if strings.HasPrefix(key, "DEVLOOP_") || strings.HasPrefix(key, "LODY_") || key == "REPO_BOT_TOKEN" {
 				continue
 			}
 		}
 		cmd.Env = append(cmd.Env, v)
+	}
+	if len(c.Provides) > 0 || len(c.Probes) > 0 {
+		if live := c.liveCapabilities(ctx); len(live) > 0 {
+			cmd.Env = append(cmd.Env, "DEVLOOP_CAPABILITIES="+strings.Join(live, ","))
+		}
 	}
 	cmd.Env = append(cmd.Env, "GH_PROMPT_DISABLED=1")
 	var out, diagnostics limited

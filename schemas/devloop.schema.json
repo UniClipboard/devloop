@@ -1,0 +1,241 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/UniClipboard/devloop/main/schemas/devloop.schema.json",
+  "title": "DevLoop Repository Policy",
+  "description": "Repository-owned classification, gate, verification capability, CI and lifecycle policy loaded from the trusted default branch (.github/devloop.yml).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "levels"],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default_branch": { "type": "string", "minLength": 1 },
+        "dispatch_label": { "type": "string", "minLength": 1, "default": "devloop" },
+        "transition_workflow": { "type": "string", "pattern": "^[^/]+$", "default": "devloop.yml" },
+        "cutover": { "type": "string", "format": "date-time" },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "platforms": { "type": "array", "items": { "$ref": "#/$defs/capName" } },
+            "tools": { "type": "array", "items": { "$ref": "#/$defs/capName" } },
+            "environments": { "type": "array", "items": { "$ref": "#/$defs/capName" } }
+          }
+        }
+      }
+    },
+    "levels": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["L3"],
+      "properties": {
+        "default": { "$ref": "#/$defs/level" },
+        "escalations": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "multi_outcome": { "$ref": "#/$defs/level" },
+            "release_channels": { "$ref": "#/$defs/level" },
+            "independent_flag": { "$ref": "#/$defs/level" }
+          }
+        },
+        "L0": { "$ref": "#/$defs/levelSpec" },
+        "L1": { "$ref": "#/$defs/levelSpec" },
+        "L2": { "$ref": "#/$defs/levelSpec" },
+        "L3": { "$ref": "#/$defs/levelSpec" }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "match_paths", "requires"],
+            "properties": {
+              "id": { "$ref": "#/$defs/capName" },
+              "match_paths": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "applies_to": {
+                "type": "array",
+                "items": { "type": "string", "enum": ["gate2", "gate3"] }
+              },
+              "requires": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/capName" } },
+              "network": { "type": "string", "enum": ["offline", "online"], "default": "online" },
+              "command": { "type": "string" },
+              "on_unavailable": {
+                "type": "string",
+                "enum": ["queue", "block_environment", "block_device", "skip_with_reason"],
+                "default": "queue"
+              }
+            }
+          }
+        }
+      }
+    },
+    "invariants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "when_changed", "require_changed"],
+        "properties": {
+          "id": { "$ref": "#/$defs/capName" },
+          "when_changed": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+          "require_changed": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+          "on_violation": { "type": "string", "enum": ["escalate", "block"], "default": "escalate" },
+          "escalate_to": { "$ref": "#/$defs/level" },
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "ci": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required_workflows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "path"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "path": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "advisory_checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "app_slug": { "type": "string" },
+              "bot_id": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "conditional_skips": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allow_github_actions_skipped": { "type": "boolean", "default": true },
+            "codeql_language_map": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lease_minutes": { "type": "integer", "minimum": 1, "default": 30 },
+        "warn_grace_minutes": { "type": "integer", "minimum": 1, "default": 15 },
+        "max_repairs_per_problem": { "type": "integer", "minimum": 1, "default": 2 },
+        "refresh_interval_active": { "type": "string", "default": "30s" },
+        "refresh_interval_idle": { "type": "string", "default": "5m" }
+      }
+    },
+    "reviews": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "bot_id": { "type": "integer", "minimum": 0 },
+        "marker": { "type": "string" },
+        "severities": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "auto_enroll": { "type": "boolean" }
+      }
+    }
+  },
+  "$defs": {
+    "level": {
+      "type": "string",
+      "enum": ["L0", "L1", "L2", "L3"]
+    },
+    "capName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "levelSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": { "type": "string" },
+        "match": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "all_paths_match": { "type": "boolean" },
+            "paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "path_regexes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "exclude_paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "branches": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "min_files": { "type": "integer", "minimum": 0 },
+            "max_files": { "type": "integer", "minimum": 0 },
+            "min_dirs": { "type": "integer", "minimum": 0 },
+            "max_dirs": { "type": "integer", "minimum": 0 },
+            "ignore_l0_dirs": { "type": "boolean" }
+          }
+        },
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "intake": { "type": "string", "enum": ["daemon", "coordinator"] },
+            "agent_tier": { "$ref": "#/$defs/capName" },
+            "batch": { "type": "boolean" },
+            "gates": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "gate1": { "type": "string", "enum": ["off", "on_plan", "required_human"] },
+                "gate2": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "mode": { "type": "string", "enum": ["ci_only", "local_cmd"] },
+                    "command": { "type": "string" }
+                  }
+                },
+                "gate3": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "mode": { "type": "string", "enum": ["ci_only", "same_actor", "independent"] },
+                    "verifier_tier": { "$ref": "#/$defs/capName" }
+                  }
+                },
+                "gate4": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "approve": { "type": "string", "enum": ["auto", "human"] },
+                    "merge": { "type": "string", "enum": ["auto_squash", "manual"] }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

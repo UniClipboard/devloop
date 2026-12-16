@@ -7,6 +7,7 @@ on:
       - 'cmd/devloopd/**/*.go'
       - 'cmd/devloop/**/*.go'
       - 'internal/workflow/**/*.go'
+      - 'internal/policy/**/*.go'
       - 'internal/attestation/**/*.go'
       - 'go.mod'
       - 'go.sum'
@@ -17,6 +18,7 @@ on:
       - 'cmd/devloopd/**/*.go'
       - 'cmd/devloop/**/*.go'
       - 'internal/workflow/**/*.go'
+      - 'internal/policy/**/*.go'
       - 'internal/attestation/**/*.go'
       - 'go.mod'
       - 'go.sum'
@@ -38,6 +40,7 @@ jobs:
       - run: go vet ./...
       - run: python3 e2e/run.py
       - run: python3 e2e/gates.py
+      - run: python3 e2e/policy.py
       - name: Build release files
         shell: bash
         run: |

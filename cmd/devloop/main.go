@@ -26,6 +26,7 @@ GitHub workflow bus:
   recover   Request one verified automatic unblock
   gate-status  Check the current candidate and worker eligibility
   check-escalation  Classify changed files and detect required review
+  policy    Initialize, validate or inspect .github/devloop.yml
   action    Run a trusted workflow step
   metrics   Inspect attempts and observed usage
   budget    Check advisory usage thresholds
@@ -132,7 +133,7 @@ func run(args []string) (any, error) {
 			if cmd == "action" {
 				return "Usage: devloop action transition|integrate|review|daily-alpha\nTrusted default-branch workflows only. Supply the authenticated actor, issue and request via Actions environment.", nil
 			}
-			return "Usage: devloop check-escalation [--base REF] [--level L0|L1|L2|L3] [--files PATH...]\nExit 3 requires standard review. Check both sides of a rename.", nil
+			return "Usage: devloop check-escalation [--policy FILE] [--base REF] [--level L0|L1|L2|L3] [--branch REF] [--files PATH...]\nExit 3 requires standard review. Check both sides of a rename.", nil
 		}
 		if fixture != "" || repo != "" {
 			return nil, errors.New("unexpected global options")
@@ -188,6 +189,11 @@ func run(args []string) (any, error) {
 			return nil, errors.New("unexpected global options")
 		}
 		return runDaemon(args)
+	case "policy":
+		if repo != "" {
+			return nil, errors.New("unexpected global options")
+		}
+		return runPolicy(args)
 	case "init":
 		if help {
 			return "Usage: devloop init\nCreate or update only the managed block in ./AGENTS.md. Run at the project root. No remote changes. Next: devloop --help", nil

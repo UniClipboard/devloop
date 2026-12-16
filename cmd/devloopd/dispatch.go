@@ -155,7 +155,7 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 				return nil
 			}
 			t.Phase = "bound"
-			if reason == "in-review" || reason == "blocked" || reason == "repair_required" || reason == "renew_lease" {
+			if reason == "in-review" || reason == "blocked" || reason == "repair_required" || reason == "renew_lease" || reason == "capability_unavailable" {
 				t.Phase = "waiting"
 			}
 			if reason != t.Reason || prev != t.Phase {
@@ -282,6 +282,7 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 		}
 		if time.Now().After(refresh) {
 			observed := 0
+			activeManaged := false
 			for _, t := range list {
 				if t.Phase == "bound" || t.Phase == "waiting" {
 					observed++
@@ -290,13 +291,22 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 					}
 				}
 			}
-			refresh = time.Now().Add(max(5*time.Minute, time.Duration(observed)*90*time.Second))
-			if c.FixtureAPI != "" {
-				refresh = time.Now().Add(poll)
-			}
 			list, err = entries(db)
 			if err != nil {
 				return 2
+			}
+			for _, t := range list {
+				if t.Phase == "bound" && c.Verifier != "" {
+					activeManaged = true
+					break
+				}
+			}
+			if c.FixtureAPI != "" {
+				refresh = time.Now().Add(poll)
+			} else if activeManaged {
+				refresh = time.Now().Add(max(poll, 30*time.Second))
+			} else {
+				refresh = time.Now().Add(max(5*time.Minute, time.Duration(observed)*90*time.Second))
 			}
 		}
 		active := 0

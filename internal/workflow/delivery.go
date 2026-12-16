@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/UniClipboard/devloop/internal/policy"
 )
 
 func nested(o object, keys ...string) object {
@@ -78,23 +80,36 @@ func (c *client) checks(candidate object) []object {
 func passed(row object) bool {
 	return row["state"] == "SUCCESS" || row["status"] == "COMPLETED" && row["conclusion"] == "SUCCESS"
 }
-func advisory(row object) bool {
+func (c *client) advisory(row object) bool {
 	if row["isRequired"] != false {
 		return false
 	}
-	if row["context"] != nil {
-		return row["context"] == "CodeRabbit" && num(obj(row["creator"])["databaseId"]) == 136622811 && one(str(row["state"]), "PENDING", "ERROR", "FAILURE")
+	checks := c.policy().CI.AdvisoryChecks
+	for _, adv := range checks {
+		if row["context"] != nil {
+			if row["context"] == adv.Name && (adv.BotID == 0 || num(obj(row["creator"])["databaseId"]) == adv.BotID) && one(str(row["state"]), "PENDING", "ERROR", "FAILURE") {
+				return true
+			}
+			continue
+		}
+		if row["name"] != adv.Name {
+			continue
+		}
+		if adv.AppSlug != "" && nested(row, "checkSuite", "app")["slug"] != adv.AppSlug {
+			continue
+		}
+		if row["status"] == "COMPLETED" {
+			return one(str(row["conclusion"]), "ACTION_REQUIRED", "CANCELLED", "FAILURE", "NEUTRAL", "SKIPPED", "STALE", "STARTUP_FAILURE", "TIMED_OUT")
+		}
+		return one(str(row["status"]), "IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED", "WAITING") && str(row["conclusion"]) == ""
 	}
-	if row["name"] != "CodeRabbit" || nested(row, "checkSuite", "app")["slug"] != "coderabbitai" {
-		return false
-	}
-	if row["status"] == "COMPLETED" {
-		return one(str(row["conclusion"]), "ACTION_REQUIRED", "CANCELLED", "FAILURE", "NEUTRAL", "SKIPPED", "STALE", "STARTUP_FAILURE", "TIMED_OUT")
-	}
-	return one(str(row["status"]), "IN_PROGRESS", "PENDING", "QUEUED", "REQUESTED", "WAITING") && str(row["conclusion"]) == ""
+	return false
 }
-func conditional(checks []object) object {
+func (c *client) conditional(checks []object) object {
 	skips := object{}
+	if !c.policy().AllowConditionalSkips() {
+		return skips
+	}
 	for _, r := range checks {
 		if r["isRequired"] == false && r["conclusion"] == "SKIPPED" && nested(r, "checkSuite", "app")["slug"] == "github-actions" && text(r["name"]) {
 			skips[str(r["name"])] = object{"policy": "Conditional GitHub Actions jobs", "reason": "Job condition excluded this change or event"}
@@ -130,7 +145,7 @@ func (c *client) required(checks []object) {
 		require(found, "required checks missing")
 	}
 }
-func (c *client) decision(s object, verifier string) string {
+func (c *client) evaluateCandidate(s object) (policy.EvalResult, object) {
 	k := obj(s["candidate"])
 	path := fmt.Sprintf("repos/%s/pulls/%d", c.repo, num(k["pr"]))
 	pr := api(path)
@@ -149,20 +164,27 @@ func (c *client) decision(s object, verifier string) string {
 			paths = append(paths, str(row["previous_filename"]))
 		}
 	}
-	floor := str(s["level"])
-	if s["independent"] == true || len(list(s["required"])) > 1 || len(list(s["channels"])) > 0 {
-		floor = max(floor, "L2")
-	}
-	if strings.HasPrefix(str(head["ref"]), "release/") {
-		floor = "L3"
-	}
-	l := level(sorted(paths), floor)
-	if l == "L2" && k["session_verified"] != true {
+	res := levelWithPolicy(
+		c.policy(),
+		sorted(paths),
+		str(s["level"]),
+		str(head["ref"]),
+		len(list(s["required"])) > 1,
+		len(list(s["channels"])) > 0,
+		s["independent"] == true,
+	)
+	return res, pr
+}
+
+func (c *client) decision(s object, verifier string) string {
+	k := obj(s["candidate"])
+	res, pr := c.evaluateCandidate(s)
+	if res.Policy.Gates.Gate3.Mode == "independent" && k["session_verified"] != true {
 		for _, login := range []any{obj(pr["user"])["login"], s["owner"], k["author"]} {
 			require(text(verifier) && text(login) && !strings.EqualFold(verifier, str(login)), "independent Gate 3 required")
 		}
 	}
-	return l
+	return res.Level
 }
 func (c *client) validatePR(n int, k object, a string, d object) object {
 	fields := "baseRefName,headRefOid,baseRefOid,reviewDecision,statusCheckRollup,state,mergeCommit,isDraft,closingIssuesReferences"
@@ -215,7 +237,7 @@ func (c *client) validatePR(n int, k object, a string, d object) object {
 			success = true
 			continue
 		}
-		if advisory(v) {
+		if c.advisory(v) {
 			optional = true
 			continue
 		}

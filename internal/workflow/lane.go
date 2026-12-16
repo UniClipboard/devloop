@@ -40,8 +40,9 @@ func (c *client) lane(args []string) object {
 	if stage == "start" {
 		require(len(args) >= 4 && args[0] == "--plan" && args[2] == "--paths", "expected --plan TEXT --paths FILE...")
 		plan := strings.TrimSpace(args[1])
-		files := scope(args[3:])
-		require(text(plan) && utf8.RuneCountInString(plan) <= 500 && len(missingCaps([]string{"git", "gh"})) == 0, "invalid plan or tools")
+		pol := c.policy()
+		files := scopeWithPolicy(pol, args[3:])
+		require(text(plan) && utf8.RuneCountInString(plan) <= 500 && len(missingCapsWithPolicy([]string{"git", "gh"}, pol)) == 0, "invalid plan or tools")
 		require(len(events) <= 3, "inspect existing work")
 		require(gh(nil, "api", "repos/"+c.repo+"/commits/"+c.branch(), "--jq", ".sha") == head && git("status", "--porcelain") == "", "start on clean default branch revision")
 		caps := []string{"git", "gh"}
@@ -63,15 +64,23 @@ func (c *client) lane(args []string) object {
 		require(s["owner"] == gh(nil, "api", "user", "--jq", ".login"), "wrong owner")
 		switch s["phase"] {
 		case "in-progress":
-			require(len(args) > 3 && git("status", "--porcelain") == "", "provide an E2E command on a clean checkout")
-			files := scope(gitPaths("diff", "--no-renames", "--name-only", "-z", base, head))
+			pol := c.policy()
+			require(git("status", "--porcelain") == "", "provide an E2E command on a clean checkout")
+			files := scopeWithPolicy(pol, gitPaths("diff", "--no-renames", "--name-only", "-z", base, head))
 			for _, p := range files {
 				require(one(p, list(ready["paths"])...), "scope changed, reassess")
 			}
 			require(git("merge-base", base, head) == base, "wrong ancestry")
+			eval := levelWithPolicy(pol, files, str(s["level"]), "", false, false, false)
+			var testCmd []string
+			if len(args) > 3 {
+				testCmd = args[3:]
+			} else {
+				require(eval.Policy.Gates.Gate2.Mode == "ci_only", "provide an E2E command on a clean checkout")
+			}
 			view := c.validatePR(n, k, "check", nil)
 			require(view["isDraft"] == false && len(rows(view["closingIssuesReferences"])) == 0, "use a ready PR with Refs only")
-			c.finish(n, k, s, args[3:], files)
+			c.finish(n, k, s, testCmd, files)
 		case "verified":
 			for key, v := range k {
 				require(equal(obj(s["candidate"])[key], v), "wrong candidate")
@@ -91,7 +100,7 @@ func (c *client) lane(args []string) object {
 			require(false, "resume partial gates with standard requests")
 		}
 		delete(c.issues, n)
-		s = replay(c.events(c.read(n)))
+		s = replayWithPolicy(c.events(c.read(n)), c.policy())
 	}
 	require(s["phase"] == "merged" && num(nested(s, "prs", "l1")["pr"]) == pr, "inspect integration or manual approval")
 	return object{"number": n, "phase": "merged", "budget": usage}
@@ -101,10 +110,15 @@ func (c *client) laneReceipts(n int, k object, test []string, run string, failed
 	defer os.RemoveAll(dir)
 	files := []string{}
 	now := iso(time.Now())
-	for j, h := range []string{"local E2E", "PR checks", "delivery"} {
+	gate2Harness := "local E2E"
+	if len(test) == 0 {
+		gate2Harness = "ci_only"
+	}
+	wfName, _ := c.requiredWorkflow()
+	for j, h := range []string{gate2Harness, wfName, "delivery"} {
 		gate := j + 2
 		env, result := "GitHub", "passed"
-		if gate == 2 {
+		if gate == 2 && len(test) > 0 {
 			env = platform()
 		}
 		if failed {
@@ -122,23 +136,26 @@ func (c *client) laneReceipts(n int, k object, test []string, run string, failed
 }
 func (c *client) finish(n int, k, s object, test, files []string) {
 	rev, generation, head := num(s["revision"]), s["generation"], str(k["head"])
-	cmd := exec.Command(test[0], test[1:]...)
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
-	if cmd.Run() != nil {
-		if obj(s["first_failure"])["2"] == nil {
-			obs := c.laneReceipts(n, k, test, "local-"+head[:12], true)
-			c.send(n, event(n, rev, "evidence", object{"gate": 2, "generation": generation, "evidence": obs[0]}))
+	if len(test) > 0 {
+		cmd := exec.Command(test[0], test[1:]...)
+		cmd.Stdout = os.Stderr
+		cmd.Stderr = os.Stderr
+		if cmd.Run() != nil {
+			if obj(s["first_failure"])["2"] == nil {
+				obs := c.laneReceipts(n, k, test, "local-"+head[:12], true)
+				c.send(n, event(n, rev, "evidence", object{"gate": 2, "generation": generation, "evidence": obs[0]}))
+			}
+			require(false, "local verification failed")
 		}
-		require(false, "local verification failed")
+		require(git("rev-parse", "HEAD") == head && git("status", "--porcelain") == "", "checkout changed")
 	}
-	require(git("rev-parse", "HEAD") == head && git("status", "--porcelain") == "", "checkout changed")
+	wfName, _ := c.requiredWorkflow()
 	var view object
 	for attempt := 0; attempt < 24; attempt++ {
 		view = c.validatePR(n, k, "check", nil)
 		found := false
 		for _, row := range rows(view["statusCheckRollup"]) {
-			if row["workflowName"] == "PR checks" {
+			if row["workflowName"] == wfName {
 				found = true
 				break
 			}
@@ -150,7 +167,7 @@ func (c *client) finish(n int, k, s object, test, files []string) {
 	}
 	run := c.ci(k, view, true)
 	checks := c.checks(k)
-	skips := conditional(checks)
+	skips := c.conditional(checks)
 	for _, row := range checks {
 		if row["name"] == "CodeQL" && row["isRequired"] == false && row["conclusion"] == "NEUTRAL" {
 			skips["CodeQL"] = c.languagePolicy(head, files, checks)
@@ -162,15 +179,19 @@ func (c *client) finish(n int, k, s object, test, files []string) {
 	c.send(n, event(n, rev, "check", object{"generation": generation, "pr": k["pr"], "head": head, "base": k["base"], "outcome": "l1", "evidence": o[0]}), event(n, rev+1, "verify", object{"generation": generation, "evidence": o[1]}), event(n, rev+2, "approve", object{"generation": generation, "evidence": o[2], "skips": skips}))
 }
 func (c *client) languagePolicy(head string, files []string, checks []object) object {
-	languages := map[string]string{"go": ".go", "csharp": ".cs", "java-kotlin": ".java .kt", "javascript-typescript": ".cjs .cts .js .jsx .mjs .mts .ts .tsx", "python": ".py .pyi .pyw"}
+	pol := c.policy()
+	languages := pol.CI.ConditionalSkips.CodeQLLanguageMap
+	if len(languages) == 0 {
+		languages = map[string][]string{"go": {".go"}, "csharp": {".cs"}, "java-kotlin": {".java", ".kt"}, "javascript-typescript": {".cjs", ".cts", ".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"}, "python": {".py", ".pyi", ".pyw"}}
+	}
 	selected := map[string]bool{}
 	for _, p := range files {
-		if strings.HasSuffix(p, ".md") || docs.MatchString(p) {
+		if strings.HasSuffix(p, ".md") || levelWithPolicy(pol, []string{p}, "L0", "", false, false, false).Level == "L0" {
 			continue
 		}
 		matched := false
-		for l, ext := range languages {
-			if one(filepath.Ext(p), strings.Fields(ext)...) {
+		for l, exts := range languages {
+			if one(filepath.Ext(p), exts...) {
 				selected[l] = true
 				matched = true
 			}

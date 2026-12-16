@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/UniClipboard/devloop/internal/policy"
 )
 
 const marker = "<!-- unic-devloop: "
@@ -212,25 +214,55 @@ func (c *client) related(i object, pr int, since time.Time) bool {
 	}
 	return false
 }
+func localDeclaredCapabilities() []string {
+	raw := strings.TrimSpace(os.Getenv("DEVLOOP_CAPABILITIES"))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return sorted(out)
+}
+
 func missingCaps(caps []string) []string {
+	return missingCapsWithPolicy(caps, policy.BuiltinDefault())
+}
+
+func missingCapsWithPolicy(caps []string, pol *policy.Config) []string {
+	if pol == nil {
+		pol = policy.BuiltinDefault()
+	}
+	declared := localDeclaredCapabilities()
 	out := []string{}
 	for _, cap := range caps {
-		if one(cap, "linux", "win32", "darwin") {
-			if cap != platform() {
+		if one(cap, pol.Repository.Capabilities.Platforms...) {
+			if cap != platform() && !one(cap, declared...) {
 				out = append(out, cap)
 			}
-		} else if _, err := exec.LookPath(cap); err != nil {
-			out = append(out, cap)
+		} else if one(cap, pol.Repository.Capabilities.Environments...) {
+			if !one(cap, declared...) {
+				out = append(out, cap)
+			}
+		} else if !one(cap, declared...) {
+			if _, err := exec.LookPath(cap); err != nil {
+				out = append(out, cap)
+			}
 		}
 	}
 	return sorted(out)
 }
 func (c *client) inspect(i object) object {
+	pol := c.policy()
 	events := c.events(i)
-	s := replay(events)
+	s := replayWithPolicy(events, pol)
 	require(len(events) > 0, "no confirmed history")
 	actual := labels(i)
-	desired := append(slices.Clone(list(s["labels"])), "devloop")
+	desired := append(slices.Clone(list(s["labels"])), pol.Repository.DispatchLabel)
 	h := holds(i, events)
 	n := num(i["number"])
 	add, remove := []string{}, []string{}
@@ -252,7 +284,7 @@ func (c *client) inspect(i object) object {
 		}
 	}
 	deps := c.pending(n, s["dependencies"].([]int))
-	caps := missingCaps(list(s["capabilities"]))
+	caps := missingCapsWithPolicy(list(s["capabilities"]), pol)
 	p := str(s["phase"])
 	actions := []string{}
 	blocked := len(list(s["blockers"])) > 0
@@ -279,9 +311,9 @@ func (c *client) inspect(i object) object {
 			}
 		}
 		if len(actions) > 0 && text(s["owner"]) && !blocked {
-			deadline, a, minutes := stamp(s["until"]), "warn", 30
+			deadline, a, minutes := stamp(s["until"]), "warn", pol.Lifecycle.LeaseMinutes
 			if s["takeover_at"] != nil {
-				deadline, a, minutes = stamp(s["takeover_at"]), "takeover", 15
+				deadline, a, minutes = stamp(s["takeover_at"]), "takeover", pol.Lifecycle.WarnGraceMinutes
 			}
 			now := time.Now().UTC().Truncate(time.Second)
 			since := now.Add(-time.Duration(minutes) * time.Minute)
