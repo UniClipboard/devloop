@@ -1,0 +1,116 @@
+// Command devloop provides repository onboarding and issue reporting.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"slices"
+)
+
+const overview = `Usage: devloop [--repo OWNER/NAME] COMMAND
+
+  init      Add discovery instructions to AGENTS.md in this directory
+  doctor    Inspect local tools and platform
+  issue     Prepare and submit development reports
+  create    Alias for issue create
+
+Run devloop COMMAND --help for the next step.
+This version does not manage leases, approvals or delivery.`
+
+const issueHelp = `Usage: devloop issue COMMAND
+
+  create    Prepare, preview or submit one GitHub issue
+
+Run devloop issue create --help. Opening a report does not claim work.`
+
+const createHelp = `Usage:
+  devloop issue create --template
+  devloop issue create FILE --dry-run
+  devloop [--repo OWNER/NAME] issue create FILE
+
+1. Save the JSON template outside the checkout. Use the reporter's language.
+   Set type to bug, documentation or enhancement. Supply a single-line title
+   (up to 256 characters), context, expected and a nonempty acceptance array
+   of single-line checks. Bugs also require reproduction and actual.
+   Use scope for exclusions. Omit private information.
+2. Preview the Markdown and fixed labels offline with --dry-run.
+3. Check for duplicates and confirm the target and authorization before posting.
+   Without --repo, gh repo view selects the repository. Submission needs gh
+   access and the devloop, status:triage and type labels.
+4. Return the confirmed URL and labels. Stop for a creation-only request.
+   For missing labels, repair the existing report. For an uncertain response,
+   check GitHub before retrying. Creation never confirms a lease.`
+
+func main() {
+	result, err := run(os.Args[1:])
+	if err != nil {
+		json.NewEncoder(os.Stdout).Encode(map[string]string{"error": err.Error()})
+		os.Exit(1)
+	}
+	if help, ok := result.(string); ok {
+		fmt.Println(help)
+		return
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		os.Exit(1)
+	}
+}
+
+func run(args []string) (any, error) {
+	repo := ""
+	if len(args) > 0 && args[0] == "--repo" {
+		if len(args) < 3 || !validRepo(args[1]) {
+			return nil, errors.New("expected --repo OWNER/NAME COMMAND")
+		}
+		repo, args = args[1], args[2:]
+	}
+	if len(args) == 0 || args[0] == "--help" {
+		return overview, nil
+	}
+	cmd, args := args[0], args[1:]
+	help := slices.Contains(args, "--help")
+	switch cmd {
+	case "init":
+		if help {
+			return "Usage: devloop init\nCreate or update only the managed block in ./AGENTS.md. Run at the project root. No remote changes. Next: devloop --help", nil
+		}
+		if len(args) == 0 && repo == "" {
+			return initAgents()
+		}
+	case "doctor":
+		if help {
+			return "Usage: devloop doctor\nReport local tools and runtime. Tool presence does not establish authentication or device access.", nil
+		}
+		if len(args) == 0 && repo == "" {
+			tools := map[string]bool{}
+			for _, name := range []string{"gh", "git", "go", "bun"} {
+				_, err := exec.LookPath(name)
+				tools[name] = err == nil
+			}
+			platform := runtime.GOOS
+			if platform == "windows" {
+				platform = "win32"
+			}
+			return map[string]any{"platform": platform, "go": runtime.Version(), "tools": tools}, nil
+		}
+	case "issue":
+		if len(args) == 0 || args[0] == "--help" {
+			return issueHelp, nil
+		}
+		if args[0] != "create" {
+			return nil, errors.New("unknown issue command, see devloop issue --help")
+		}
+		args = args[1:]
+		fallthrough
+	case "create":
+		if help {
+			return createHelp, nil
+		}
+		return create(repo, args)
+	}
+	return nil, errors.New("unsupported command or arguments, see devloop --help")
+}

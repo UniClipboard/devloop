@@ -1,0 +1,163 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+var repository = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$`)
+
+func validRepo(name string) bool {
+	return repository.MatchString(name) && !strings.HasSuffix(name, "/.") && !strings.HasSuffix(name, "/..")
+}
+
+var fields = []string{"type", "title", "context", "reproduction", "actual", "expected", "scope"}
+
+type payload struct {
+	Title  string   `json:"title"`
+	Body   string   `json:"body"`
+	Labels []string `json:"labels"`
+}
+
+func create(repo string, args []string) (any, error) {
+	if len(args) == 1 && args[0] == "--template" {
+		template := map[string]any{"acceptance": []string{}}
+		for _, key := range fields {
+			template[key] = ""
+		}
+		return template, nil
+	}
+	preview := false
+	path := ""
+	for _, arg := range args {
+		switch {
+		case arg == "--dry-run" && !preview:
+			preview = true
+		case !strings.HasPrefix(arg, "-") && path == "":
+			path = arg
+		default:
+			return nil, errors.New("unexpected arguments, see devloop issue create --help")
+		}
+	}
+	if path == "" {
+		return nil, errors.New("expected a JSON file or --template")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	draft, err := render(raw)
+	if err != nil || preview {
+		return draft, err
+	}
+	return post(repo, draft)
+}
+
+func singleLine(value string) bool {
+	return value != "" && !strings.ContainsAny(value, "\r\n\v\f\x1c\x1d\x1e\u0085\u2028\u2029")
+}
+
+func render(raw []byte) (payload, error) {
+	var input map[string]any
+	var empty payload
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &input) != nil || input == nil {
+		return empty, errors.New("expected a JSON object")
+	}
+	values := map[string]string{}
+	for key, item := range input {
+		if key == "acceptance" {
+			continue
+		}
+		text, ok := item.(string)
+		if !slices.Contains(fields, key) || !ok {
+			return empty, errors.New("unknown issue field or invalid text")
+		}
+		values[key] = strings.TrimSpace(text)
+	}
+	kind, title := values["type"], values["title"]
+	if kind != "bug" && kind != "documentation" && kind != "enhancement" {
+		return empty, errors.New("unsupported issue type")
+	}
+	if !singleLine(title) || utf8.RuneCountInString(title) > 256 {
+		return empty, errors.New("invalid issue title")
+	}
+	var sections []string
+	for _, key := range fields[2:] {
+		if values[key] != "" {
+			sections = append(sections, "## "+strings.ToUpper(key[:1])+key[1:]+"\n\n"+values[key])
+		} else if key == "context" || key == "expected" || (kind == "bug" && key != "scope") {
+			return empty, fmt.Errorf("missing %s", key)
+		}
+	}
+	checks, _ := input["acceptance"].([]any)
+	if len(checks) == 0 {
+		return empty, errors.New("expected acceptance criteria")
+	}
+	var lines []string
+	for _, value := range checks {
+		check, _ := value.(string)
+		check = strings.TrimSpace(check)
+		if !singleLine(check) {
+			return empty, errors.New("expected single-line acceptance criteria")
+		}
+		lines = append(lines, "- [ ] "+check)
+	}
+	sections = append(sections, "## Acceptance criteria\n\n"+strings.Join(lines, "\n"))
+	body := strings.Join(sections, "\n\n")
+	if utf8.RuneCountInString(body) > 65536 {
+		return empty, errors.New("issue body too long")
+	}
+	return payload{title, body, []string{"devloop", "status:triage", kind}}, nil
+}
+
+func post(repo string, draft payload) (any, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if repo == "" {
+		name, err := exec.CommandContext(ctx, "gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").Output()
+		repo = strings.TrimSpace(string(name))
+		if err != nil || !validRepo(repo) {
+			return nil, errors.New("cannot determine repository, specify --repo OWNER/NAME")
+		}
+	}
+	data, err := json.Marshal(draft)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, "gh", "api", "--method", "POST", "repos/"+repo+"/issues", "--input", "-")
+	cmd.Stdin = bytes.NewReader(data)
+	raw, err := cmd.Output()
+	var issue struct {
+		Number int
+		URL    string `json:"html_url"`
+		Labels []struct{ Name string }
+	}
+	if err != nil || json.Unmarshal(raw, &issue) != nil || issue.Number <= 0 || issue.URL == "" {
+		return nil, errors.New("creation unconfirmed, check GitHub before retrying")
+	}
+	labels := []string{}
+	for _, label := range issue.Labels {
+		labels = append(labels, label.Name)
+	}
+	slices.Sort(labels)
+	var missing []string
+	for _, name := range draft.Labels {
+		if !slices.Contains(labels, name) {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("created #%d, missing labels %v, do not recreate", issue.Number, missing)
+	}
+	return map[string]any{"number": issue.Number, "url": issue.URL, "labels": labels}, nil
+}

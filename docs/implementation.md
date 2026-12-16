@@ -7,6 +7,24 @@ coordinator service. The local acceptance run covers migration from the single-s
 with the expected delivery ID. Technical acceptance, actual merge and issue
 completion require separate evidence. No existing schedule was modified.
 
+## Repository CLI handoff
+
+See the [migration ledger](cli-migration.md) for source contracts, failure
+cases and remaining work. Run `go vet ./...`, `python3 e2e/cli.py` and
+`python3 e2e/run.py`. Each end-to-end run prints its receipt path. Inspect
+the CLI receipt for the binary and source hashes. A null reference means
+the upstream creation scenario was not run.
+
+The CLI writes JSON to stdout, except for plain-text help. Errors return
+a nonzero exit code and a JSON error field. The issue create alias retains
+the original template, preview and success shapes. Init reports changed,
+path and next. Doctor reports the Go runtime instead of Python. Neither
+the daemon nor the original repository uses this binary for intake yet.
+
+Next, replay synthetic confirmed histories through status, summary, next
+and reconcile before exposing scan. Compare offers and diagnostics with
+the pinned Python client offline. Keep partial results out of dispatch.
+
 ## Smoke baseline
 
 The [V1 runbook](v1.md) defines the implemented pilot. The local rehearsal

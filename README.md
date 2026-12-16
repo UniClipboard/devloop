@@ -12,6 +12,29 @@ does not establish that an issue has shipped.
 Run `python3 e2e/run.py` for local acceptance. The [smoke pilot](docs/v1.md)
 remains available separately. Smoke mode never requests development work.
 
+## Repository CLI
+
+Build the standalone CLI with `go install ./cmd/devloop`. Run `devloop init`
+at a project root to add a managed discovery block to AGENTS.md. This only
+updates local instructions. It does not install a skill, enable dispatch or
+replace a repository's existing launcher. Keep the original launcher in use
+for managed work until the [migration ledger](docs/cli-migration.md) passes.
+
+Discover the available commands offline:
+
+```sh
+devloop --help
+devloop issue --help
+devloop issue create --help
+devloop doctor
+devloop issue create --template
+```
+
+Run `python3 e2e/cli.py` for isolated CLI acceptance. The optional
+`--reference PATH` takes a local UniClipboard Git repository containing
+the pinned baseline. It runs the upstream creation scenario with a recording
+GitHub CLI against the new binary. Neither path needs GitHub access.
+
 ## What should happen
 
 A maintainer makes an issue ready. GitHub sends a webhook. A local daemon wakes up,
