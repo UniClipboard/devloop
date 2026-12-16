@@ -113,10 +113,10 @@ writer acceptance. Exercise the independent review collector separately.
   documentation trailers, visual approval, device authorization, production
   release policy and public response rules with the project. Keep model choice,
   session linking and CI repair ownership with the executor. No new skill.
-- Before switching devloopd, replace its fixed repository, main checkout,
-  script call and coordinator prompt together. Verify two isolated repositories,
-  one worker per confirmed lease, no second scan by a worker, restart and
-  duplicate delivery. Keep the current production path until parity passes.
+- Install devloopd and devloop from the same build. Use separate services
+  per repository. Confirm the lease before delegating once. Prohibit a
+  second scan or claim by the worker. Verify agent behavior during hosted
+  rehearsal. Keep the current production path until parity passes.
 
 ## Reproducible acceptance
 
@@ -145,3 +145,18 @@ same CLI boundary. Python-only monkeypatch tests are not evidence for Go.
 The local delivery rehearsal runs real Git hooks and pushes only to a
 temporary bare repository. All GitHub operations use a recording stand-in.
 See [repository Actions](actions.md) before hosted acceptance.
+
+Stage 6 uses `python3 e2e/migration.py PATH --stage 6`. The delivery
+adapter feeds upstream PR facts through the Go App transition command.
+It covers changed refs, merge readiness, required checks, optional skips,
+CodeRabbit, replacement links and publication. The two-daemon scenario
+uses real sibling CLI binaries with local snapshots and fake Lody.
+Both repositories offer issue 42. Check two distinct keys, two total
+coordinator starts, duplicate suppression after restart, rejection of a
+shared database and no admission from partial results. Run
+`python3 e2e/run.py` separately for relay and parallel admission cases.
+
+These checks do not execute every upstream Python-internal mock, a hosted
+workflow, an actual worker delegation, a production merge or a release.
+Before enabling dispatch, verify the linked child count and lack of a
+second scan using an explicitly selected workspace and repository.

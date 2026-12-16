@@ -211,6 +211,28 @@ print(json.dumps([fixture(events[:n]) for events in (data["merge"], data["releas
                 script.write_text(source)
                 check("python3", "-B", script)
                 receipt["scenarios"].append("go-" + name)
+        if args.stage >= 6:
+            from multirepo import exercise as multi
+
+            (scripts / "pr_adapter.py").write_bytes(
+                (root / "e2e/pr_adapter.py").read_bytes()
+            )
+            delivery = scripts / "delivery_e2e.py"
+            delivery.write_text(
+                delivery.read_text().replace(
+                    "from delivery import validate_pr, publication",
+                    "from pr_adapter import validate_pr, publication",
+                )
+            )
+            scenario("delivery")
+
+            daemon = out / "devloopd"
+            subprocess.run(
+                ["go", "build", "-o", daemon, "./cmd/devloopd"], cwd=root, check=True
+            )
+            receipt["multi_repository"] = multi(daemon, root / "e2e/fake-lody")
+            receipt["daemon_sha256"] = hashlib.sha256(daemon.read_bytes()).hexdigest()
+            receipt["scenarios"].append("multi-repository")
         receipt["passed"] = True
 finally:
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")

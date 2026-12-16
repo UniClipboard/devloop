@@ -11,7 +11,7 @@ const end = "<!-- devloop:end -->"
 const instructions = begin + `
 ## DevLoop
 
-Use devloop for development issue reports.
+Use devloop for development issues, ownership, verification and PR delivery.
 Run devloop --help to discover workflows, then devloop COMMAND --help
 before unfamiliar operations.
 Follow the confirmed result. Never bypass ownership checks or approvals.

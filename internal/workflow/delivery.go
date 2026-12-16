@@ -16,7 +16,10 @@ func nested(o object, keys ...string) object {
 	}
 	return o
 }
-func branch() string {
+func (c *client) branch() string {
+	if c.defaultBranch != "" {
+		return c.defaultBranch
+	}
 	if b := os.Getenv("DEFAULT_BRANCH"); b != "" {
 		return b
 	}
@@ -101,7 +104,7 @@ func conditional(checks []object) object {
 }
 func (c *client) required(checks []object) {
 	base := "repos/" + c.repo
-	name := url.PathEscape(branch())
+	name := url.PathEscape(c.branch())
 	protection := nested(api(base+"/branches/"+name), "protection", "required_status_checks")
 	require(protection != nil, "missing protection")
 	required := list(protection["contexts"])
@@ -132,7 +135,7 @@ func (c *client) decision(s object, verifier string) string {
 	path := fmt.Sprintf("repos/%s/pulls/%d", c.repo, num(k["pr"]))
 	pr := api(path)
 	head := obj(pr["head"])
-	require(head["sha"] == k["head"] && obj(pr["base"])["ref"] == branch() && strings.EqualFold(str(obj(head["repo"])["full_name"]), c.repo), "foreign or changed PR")
+	require(head["sha"] == k["head"] && obj(pr["base"])["ref"] == c.branch() && strings.EqualFold(str(obj(head["repo"])["full_name"]), c.repo), "foreign or changed PR")
 	files := pages(path + "/files?per_page=100")
 	require(len(files) > 0 && len(files) <= 3000 && len(files) == num(pr["changed_files"]), "incomplete PR files")
 	paths := []string{}
@@ -173,7 +176,7 @@ func (c *client) validatePR(n int, k object, a string, d object) object {
 		require(nested(r[0], "issue", "closedByPullRequestsReferences")["totalCount"] == float64(0), "active or unknown replacement")
 		return p
 	}
-	require(p["headRefOid"] == k["head"] && p["baseRefName"] == branch(), "wrong PR source")
+	require(p["headRefOid"] == k["head"] && p["baseRefName"] == c.branch(), "wrong PR source")
 	if a != "merge" {
 		require(p["state"] == "OPEN" && p["baseRefOid"] == k["base"], "changed base or closed PR")
 	}

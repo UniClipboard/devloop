@@ -128,11 +128,12 @@ func platform() string {
 }
 
 type client struct {
-	repo    string
-	offline bool
-	issues  map[int]object
-	order   []int
-	pulls   []object
+	defaultBranch string
+	repo          string
+	offline       bool
+	issues        map[int]object
+	order         []int
+	pulls         []object
 }
 
 func (c *client) path(n int) string { return fmt.Sprintf("repos/%s/issues/%d", c.repo, n) }

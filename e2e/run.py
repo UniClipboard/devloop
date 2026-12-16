@@ -30,6 +30,8 @@ out = (
 out.mkdir(parents=True)
 binary = out / "devloopd"
 subprocess.run(["go", "build", "-o", binary, "./cmd/devloopd"], check=True)
+scanner = out / "devloop"
+subprocess.run(["go", "build", "-o", scanner, "./cmd/devloop"], check=True)
 scope = dict(
     Installation=101, Repository=202, Name="example-org/demo", Issue=42, Label="ready"
 )
@@ -80,7 +82,17 @@ class GitHub(http.server.BaseHTTPRequestHandler):
         if self.path == "/repos/example-org/demo":
             obj = dict(id=202, full_name="example-org/demo")
         elif self.path == "/scan":
-            obj = [dict(number=n, revision=0, actions=["create"]) for n in offered]
+            obj = [
+                dict(
+                    number=n,
+                    state="open",
+                    labels=[],
+                    history=[],
+                    prs=[],
+                    created_at="2026-12-16T01:00:00Z",
+                )
+                for n in offered
+            ]
         elif self.path.startswith("/repos/example-org/demo/issues/"):
             n = int(self.path.split("/")[-1])
             if case == "offline_api":
@@ -419,6 +431,7 @@ finally:
             p.name: hashlib.sha256(p.read_bytes()).hexdigest()
             for p in [
                 binary,
+                scanner,
                 root / "e2e/fake-lody",
                 root / "e2e/run.py",
                 *sorted(root.glob("cmd/devloopd/*.go")),

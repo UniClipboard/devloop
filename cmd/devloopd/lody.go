@@ -80,7 +80,7 @@ func create(ctx context.Context, c Config, r *Receipt) bool {
 	}
 	args := []string{"--title", title(*r), "--machine", c.Machine, "--agent-config", c.Agent}
 	if c.Operator != 0 {
-		args = append(args, "--repo", c.Name, "--prompt", intakePrompt(c.Issue))
+		args = append(args, "--repo", c.Name, "--prompt", intakePrompt(c.Name, c.Issue))
 	} else {
 		args = append(args, "--prompt", prompt)
 	}

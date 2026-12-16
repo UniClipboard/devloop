@@ -54,7 +54,7 @@ func (c *client) collect(pr int) {
 	pagesPR := c.graphql(threadQuery, pr, true)
 	first := obj(pagesPR[0]["pullRequest"])
 	merged := stamp(first["mergedAt"])
-	if merged.IsZero() || first["baseRefName"] != branch() {
+	if merged.IsZero() || first["baseRefName"] != c.branch() {
 		return
 	}
 	endpoint := "repos/" + c.repo + "/issues?state=all&since=" + url.QueryEscape(str(first["mergedAt"])) + "&per_page=100"

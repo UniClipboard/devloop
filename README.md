@@ -5,7 +5,7 @@ An event-driven orchestrator for development tasks on GitHub. Its first executor
 **Status — maintainer-triggered dispatch.** The [deployment guide](docs/dispatch.md)
 covers signed repository events, a durable Cloudflare inbox and a supervised
 local worker. The selected maintainer adds `devloop-dispatch` to each selected issue.
-The worker admits up to four issues by default. Each eligible issue gets its own repository coordinator. The repository skill controls
+The worker admits up to four issues by default. Each eligible issue gets its own repository coordinator. Repository instructions and the App govern
 ownership, human decisions, coding workers and delivery. A bound session
 does not establish that an issue has shipped.
 
@@ -14,11 +14,13 @@ remains available separately. Smoke mode never requests development work.
 
 ## Repository CLI
 
-Build the standalone CLI with `go install ./cmd/devloop`. Run `devloop init`
+Build the standalone CLI with `go install ./cmd/devloop ./cmd/devloopd`. Run `devloop init`
 at a project root to add a managed discovery block to AGENTS.md. This only
 updates local instructions. It does not install a skill, enable dispatch or
 replace a repository's existing launcher. Keep the original launcher in use
-for managed work until the [migration ledger](docs/cli-migration.md) passes.
+until the [hosted rehearsal](docs/actions.md) passes. Run
+`python3 e2e/migration.py PATH --stage 6` with a local UniClipboard Git
+repository to reproduce the [offline migration checks](docs/cli-migration.md).
 
 Discover the available commands offline:
 

@@ -31,6 +31,8 @@ func (c *client) lane(args []string) object {
 	stage := args[0]
 	args = args[2:]
 	c.origin()
+	c.defaultBranch = str(api("repos/" + c.repo)["default_branch"])
+	require(text(c.defaultBranch), "missing repository default branch")
 	i := c.read(n)
 	events := c.events(i)
 	usage := budget(i, samples(nil))
@@ -41,7 +43,7 @@ func (c *client) lane(args []string) object {
 		files := scope(args[3:])
 		require(text(plan) && utf8.RuneCountInString(plan) <= 500 && len(missingCaps([]string{"git", "gh"})) == 0, "invalid plan or tools")
 		require(len(events) <= 3, "inspect existing work")
-		require(gh(nil, "api", "repos/"+c.repo+"/commits/"+branch(), "--jq", ".sha") == head && git("status", "--porcelain") == "", "start on clean default branch revision")
+		require(gh(nil, "api", "repos/"+c.repo+"/commits/"+c.branch(), "--jq", ".sha") == head && git("status", "--porcelain") == "", "start on clean default branch revision")
 		caps := []string{"git", "gh"}
 		r := c.send(n, event(n, 0, "create", object{"required": []string{"l1"}, "channels": []string{}, "capabilities": caps}), event(n, 1, "ready", object{"plan": plan, "paths": files, "base": head}), event(n, 2, "claim", object{"capabilities": caps}))
 		require(r["phase"] == "in-progress" && text(r["owner"]) && num(r["revision"]) == 3, "unconfirmed L1 lease")

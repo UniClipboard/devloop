@@ -26,7 +26,15 @@ if op == "list":
     data["sessions"] = sessions
 elif op == "create":
     if mode == "dispatch":
-        assert args[args.index("--repo") + 1] == "example-org/demo"
+        repo = (
+            Path("expected").read_text()
+            if Path("expected").exists()
+            else "example-org/demo"
+        )
+        assert args[args.index("--repo") + 1] == repo
+        message = args[args.index("--prompt") + 1]
+        assert repo in message and "devloop --help" in message
+        assert "SKILL.md" not in message and "./devloop" not in message
         number = args[args.index("--title") + 1].split(":")[1]
         data["sessionId"] = "session-" + number
         assert f"issue #{number} " in args[args.index("--prompt") + 1]

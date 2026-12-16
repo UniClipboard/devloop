@@ -9,7 +9,7 @@ import (
 func (c *client) daily() object {
 	ref, head := os.Getenv("RELEASE_BRANCH"), os.Getenv("RELEASE_HEAD")
 	pr := number(os.Getenv("PR"))
-	require(branch() == "main" && sha(head) && regexp.MustCompile(`^release/(desktop|android|ios)-alpha-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-build\.[1-9][0-9]{0,8}$`).MatchString(ref), "invalid daily Alpha candidate")
+	require(c.branch() == "main" && sha(head) && regexp.MustCompile(`^release/(desktop|android|ios)-alpha-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-build\.[1-9][0-9]{0,8}$`).MatchString(ref), "invalid daily Alpha candidate")
 	deadline := time.Now().Add(25 * time.Minute)
 	for {
 		latest := map[string]object{}

@@ -3,7 +3,7 @@
 ## Current state
 
 [Dispatch mode](dispatch.md) adds a maintainer-gated, parallel
-coordinator service. The local acceptance run covers migration from the single-slot index, bounded admission, human waits, duplicate deliveries and restart. Follow the dispatch runbook to provision the policy checkout before upgrading. The hosted pilot reached a live repository coordinator
+coordinator service. The local acceptance run covers migration from the single-slot index, bounded admission, human waits, duplicate deliveries and restart. Follow the dispatch runbook to install matching CLI and daemon binaries before upgrading. The hosted pilot reached a live repository coordinator
 with the expected delivery ID. Technical acceptance, actual merge and issue
 completion require separate evidence. No existing schedule was modified.
 
@@ -18,13 +18,16 @@ the upstream creation scenario was not run.
 The CLI writes JSON to stdout, except for plain-text help. Errors return
 a nonzero exit code and a JSON error field. The issue create alias retains
 the original template, preview and success shapes. Init reports changed,
-path and next. Doctor reports the Go runtime instead of Python. Neither
-the daemon nor the original repository uses this binary for intake yet.
+path and next. Doctor reports the Go runtime instead of Python. The daemon now
+uses its sibling CLI for intake. The target repository remains unchanged.
 
-Run `python3 e2e/migration.py PATH --stage 5` to exercise the full CLI,
+Run `python3 e2e/migration.py PATH --stage 6` to exercise the full CLI,
 including the Go writer against a stand-in GitHub transport. PATH is the
 reference Git repository. The harness compares 37 outputs and exercises
-batches, interrupted projection, evidence races and PR integration.
+batches, interrupted projection, evidence races, PR integration and
+concurrent dispatch in isolated repositories. Local acceptance uses fake
+Lody sessions. Next, repeat this run at the proposed cutover revision and
+follow the operator-selected hosted rehearsal in the Actions guide.
 The initial Alpha rehearsal reused a merged fixture. Independent PR state
 now separates the Alpha case from the L1 retry. See [Actions](actions.md)
 for installation and remaining hosted checks.
@@ -104,3 +107,12 @@ Before production, resolve these questions with measured evidence:
 
 The first production target has an [integration and rollback guide](uniclipboard.md).
 The pilot must not alter that repository's existing schedule.
+
+## Migration acceptance on 2026-12-16
+
+Against b88fbbad0, stage 6 passed 37 comparisons and 16 scenarios.
+CLI acceptance with --reference passed nine scenarios plus the upstream
+creation check. Dispatch passed 15 scenarios. An additional L1 rehearsal
+with trunk as the default branch passed through closure and retry. Daily
+Alpha remains restricted to main. Go vet and Ruff passed. See the scoped
+actionlint exception in [Actions](actions.md). No target was switched.
