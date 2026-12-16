@@ -1,0 +1,254 @@
+"""End-to-end acceptance test for DevLoop Web UI + real SQLite + swappable datasource."""
+
+import http.cookiejar
+import json
+import os
+import platform
+import secrets
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+if not __debug__:
+    raise RuntimeError("Assertions required")
+
+root = Path(__file__).resolve().parents[1]
+os.chdir(root)
+start = time.monotonic()
+
+out = (
+    root
+    / "artifacts/e2e"
+    / ("ui-" + time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3))
+)
+out.mkdir(parents=True)
+
+binary = out / "devloopd"
+subprocess.run(["go", "build", "-o", binary, "./cmd/devloopd"], check=True)
+assert (root / "web/dist/index.html").exists(), "Run `cd web && npm run build` first"
+
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+
+addr = f"127.0.0.1:{port}"
+base = f"http://{addr}"
+
+jar = http.cookiejar.CookieJar()
+opener = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}),
+    urllib.request.HTTPCookieProcessor(jar),
+)
+
+
+def call(method, path, body=None):
+    raw = json.dumps(body).encode() if body is not None else None
+    headers = {"Content-Type": "application/json"} if raw is not None else {}
+    req = urllib.request.Request(base + path, data=raw, headers=headers, method=method)
+    try:
+        with opener.open(req, timeout=5) as res:
+            data = res.read()
+            return res.status, json.loads(data) if data and res.headers.get("Content-Type", "").startswith("application/json") else data.decode("utf-8", "ignore")
+    except urllib.error.HTTPError as err:
+        data = err.read()
+        return err.code, data.decode("utf-8", "ignore")
+
+
+checks = []
+
+with tempfile.TemporaryDirectory() as tmp:
+    db_path = Path(tmp) / "intake.sqlite"
+    with sqlite3.connect(db_path) as db:
+        db.execute("CREATE TABLE intake(issue INTEGER PRIMARY KEY, phase TEXT NOT NULL, receipt TEXT NOT NULL)")
+        db.execute(
+            "INSERT INTO intake VALUES(?, ?, ?)",
+            (
+                42,
+                "bound",
+                json.dumps(
+                    dict(
+                        Mode="dispatch",
+                        Key="202:42:intake",
+                        Delivery="deliv-e2e-42",
+                        Phase="bound",
+                        Reason="awaiting_repository_closure",
+                        Result="unknown",
+                        Received=int(time.time()) - 180,
+                        Acknowledged=True,
+                        SessionID="lody-e2e-042",
+                        UserTurnID="turn-e2e-1",
+                        Tokens=91200,
+                    )
+                ),
+            ),
+        )
+        db.execute(
+            "INSERT INTO intake VALUES(?, ?, ?)",
+            (
+                43,
+                "starting",
+                json.dumps(
+                    dict(
+                        Mode="dispatch",
+                        Key="202:43:intake",
+                        Delivery="deliv-e2e-43",
+                        Phase="starting",
+                        Reason="create_uncertain",
+                        Result="unknown",
+                        Received=int(time.time()) - 60,
+                        Acknowledged=True,
+                    )
+                ),
+            ),
+        )
+
+    proc = subprocess.Popen(
+        [
+            str(binary),
+            "-listen",
+            addr,
+            "-state",
+            str(db_path),
+            "-source",
+            "sqlite",
+            "-static",
+            str(root / "web/dist"),
+            "-auth",
+            "dev-otp",
+            "-allow-test-override",
+            "ui",
+        ],
+        env={**os.environ, "DEVLOOP_UI_ALLOWLIST": "operator@example.org"},
+    )
+
+    try:
+        # Wait for health endpoint
+        for _ in range(100):
+            try:
+                code, payload = call("GET", "/api/v1/health")
+                if code == 200 and payload.get("ok"):
+                    break
+            except urllib.error.URLError:
+                time.sleep(0.05)
+        else:
+            raise RuntimeError("devloopd ui did not become healthy")
+
+        # 1. Static SPA serves index.html
+        code, html = call("GET", "/")
+        assert code == 200 and "<div id=\"root\">" in html
+        checks.append({"check": "spa_served", "passed": True})
+
+        # 2. Protected workspace rejects unauthenticated calls
+        code, _ = call("GET", "/api/v1/workspace")
+        assert code == 401
+        checks.append({"check": "unauth_rejected_401", "passed": True})
+
+        # 3. Dev OTP auth flow (reject non-allowlisted, accept allowlisted + PIN)
+        assert call("POST", "/api/v1/auth/otp/request", {"email": "stranger@example.org"})[0] == 403
+        assert call("POST", "/api/v1/auth/otp/request", {"email": "operator@example.org"})[0] == 200
+        assert call("POST", "/api/v1/auth/otp/verify", {"email": "operator@example.org", "code": "000000"})[0] == 401
+        code, auth_res = call("POST", "/api/v1/auth/otp/verify", {"email": "operator@example.org", "code": "482910"})
+        assert code == 200 and auth_res["authenticated"] is True
+        checks.append({"check": "otp_auth_flow", "passed": True})
+
+        # 4. Real SQLite datasource hydrated accurately
+        code, snap = call("GET", "/api/v1/workspace")
+        assert code == 200 and snap["source"] == "sqlite"
+        by_id = {t["id"]: t for t in snap["tasks"]}
+        assert by_id[42]["group"] == "running" and by_id[42]["tokens"] == 91200 and by_id[42]["guiConfirmed"] is False
+        assert by_id[43]["group"] == "attention" and by_id[43]["tokens"] is None
+        checks.append({"check": "real_sqlite_read", "tasks": len(snap["tasks"]), "passed": True})
+
+        # 5. Mutations: GUI confirm + Multi-repo bind + Resolve uncertain + Dispatch
+        code, gui_res = call("POST", "/api/v1/tasks/42/gui-confirm")
+        assert code == 200 and gui_res["guiConfirmed"] is True
+
+        proj_id = snap["projects"][0]["id"]
+        code, added_repo = call("POST", f"/api/v1/projects/{proj_id}/repos", {"fullName": "example-org/mobile"})
+        assert code == 201 and added_repo["name"] == "mobile"
+
+        code, _ = call("POST", "/api/v1/tasks/43/resolve", {"action": "stop"})
+        assert code == 200
+
+        code, created = call(
+            "POST",
+            "/api/v1/tasks/dispatch",
+            {"projectId": proj_id, "repoId": added_repo["id"], "title": "E2E dispatched task", "level": "L3"},
+        )
+        assert code == 201 and created["level"] == "L3"
+
+        code, snap2 = call("GET", "/api/v1/workspace")
+        by_id2 = {t["id"]: t for t in snap2["tasks"]}
+        assert by_id2[42]["guiConfirmed"] is True
+        assert by_id2[43]["group"] == "completed"
+        assert len(snap2["projects"][0]["repos"]) == 2
+        checks.append({"check": "sqlite_mutations_and_multirepo", "passed": True})
+
+        # 6. Runtime backend datasource swap: sqlite -> fixture -> primary sqlite
+        code, swap = call("POST", "/api/v1/__test__/datasource", {"mode": "fixture"})
+        assert code == 200 and swap["activeMode"] == "fixture"
+        code, fsnap = call("GET", "/api/v1/workspace")
+        assert code == 200 and fsnap["source"] == "fixture" and fsnap["org"]["name"] == "Acme Org"
+
+        code, swap_back = call("POST", "/api/v1/__test__/datasource", {"mode": "primary"})
+        assert code == 200 and swap_back["activeMode"] == "primary"
+        code, ssnap = call("GET", "/api/v1/workspace")
+        assert code == 200 and ssnap["source"] == "sqlite"
+        checks.append({"check": "runtime_backend_datasource_swap", "passed": True})
+
+        # 7. Headless Chrome smoke verification of rendered frontend in fixture mode
+        chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        if Path(chrome).exists():
+            dom = subprocess.run(
+                [
+                    chrome,
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--virtual-time-budget=3000",
+                    "--dump-dom",
+                    f"{base}/?source=fixture&scenario=default",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            assert 'data-testid="workspace-shell"' in dom
+            assert 'data-testid="task-row-42"' in dom
+            assert 'data-testid="sidebar-org"' in dom
+            checks.append({"check": "headless_browser_dom_testids", "passed": True})
+
+            empty_dom = subprocess.run(
+                [
+                    chrome,
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--virtual-time-budget=3000",
+                    "--dump-dom",
+                    f"{base}/?source=fixture&scenario=empty",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            assert 'data-testid="empty-task-list"' in empty_dom
+            checks.append({"check": "headless_browser_empty_scenario", "passed": True})
+
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+
+receipt = dict(
+    passed=all(c["passed"] for c in checks),
+    checks=checks,
+    elapsed_seconds=round(time.monotonic() - start, 3),
+    os=platform.platform(),
+    live="not_run",
+)
+receipt_path = out / "receipt.json"
+receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+print("UI E2E PASSED:", len(checks), "checks ->", receipt_path)
