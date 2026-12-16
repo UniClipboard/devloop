@@ -233,27 +233,29 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 			scanAt = time.Time{}
 		}
 		added := false
-		relayHealthy := true
-		for i := 0; i < limit; i++ {
-			got, ok, err := receive(ctx, db, c, path)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				return 2
+		if c.Relay != "" {
+			relayHealthy := true
+			for i := 0; i < limit; i++ {
+				got, ok, err := receive(ctx, db, c, path)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					return 2
+				}
+				if !ok {
+					relayHealthy = false
+				}
+				if !got {
+					break
+				}
+				added = true
 			}
-			if !ok {
-				relayHealthy = false
+			if !relayHealthy {
+				relayDegraded = true
+			} else if relayDegraded {
+				relayDegraded = false
+				missedAt = time.Time{}
+				missedETag = ""
 			}
-			if !got {
-				break
-			}
-			added = true
-		}
-		if !relayHealthy {
-			relayDegraded = true
-		} else if relayDegraded {
-			relayDegraded = false
-			missedAt = time.Time{}
-			missedETag = ""
 		}
 		if time.Now().After(missedAt) {
 			reconciled, hasETag := reconcileMissed(ctx, db, c, path, &missedETag)
@@ -262,6 +264,12 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 			}
 			if c.FixtureAPI != "" {
 				missedAt = time.Now().Add(poll)
+			} else if c.Relay == "" {
+				if hasETag {
+					missedAt = time.Now().Add(max(poll, 60*time.Second))
+				} else {
+					missedAt = time.Now().Add(max(poll, 2*time.Minute))
+				}
 			} else if hasETag {
 				missedAt = time.Now().Add(2 * time.Minute)
 			} else {

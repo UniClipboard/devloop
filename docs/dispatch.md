@@ -13,34 +13,69 @@
 
 ## Deployment contract
 
-Run one daemon per repository. Give each its own relay scope, secrets,
+Run one daemon per repository. Give each its own scope, secrets,
 service directory, database, reports and configured Lody target. The capacity
 limit applies per process. Size the combined limits for the host.
 For [managed Gate 3](gate3.md), the service takes over worker launches
 after claim and uses a dedicated evidence clone. The coordinator-only
 instructions below apply when Verifier is unset.
 The repository owns claim,
-planning, implementation, verification, merge and release policy. A dedicated
-repository webhook sends Issues events to the Cloudflare Worker. The relay
-verifies the raw signature, hook, repository, open issue, exact label and
-numeric sender. Only the configured operator can request intake. Each issue
-has one durable slot. Repeated labels and redeliveries do not create new work.
-The relay stores issue numbers, delivery IDs, timestamps and lease state.
-Keep its profile stable. A change to SCOPE selects a different Durable Object.
+planning, implementation, verification, merge and release policy.
+
+**GitHub is the workflow bus; a webhook relay (and Cloudflare) is optional.**
+Choose one intake transport in `worker.json`:
+
+- **Path A — Direct GitHub-bus polling (recommended default, zero Cloudflare / zero relay).**
+  Omit `Relay`, `HookID` and `DEVLOOP_CONSUMER` (see
+  [dispatch-direct.json](../examples/dispatch-direct.json)). Pin `Repository`,
+  `Name`, `Operator`, `Label: "devloop"` and the local Lody target. The daemon
+  discovers open `devloop` issues directly from GitHub using conditional
+  `If-None-Match` (`ETag`) requests (`max(poll, 60s)` with an ETag, `max(poll, 2m)`
+  without) and verifies each candidate's full `/issues/{n}/events` timeline to
+  confirm the pinned numeric `Operator` applied the latest `devloop` label.
+  Public repositories need no GitHub token; private repositories or higher rate
+  limits can set `DEVLOOP_GITHUB`.
+- **Path B — Optional webhook relay (for immediate delivery).**
+  Set both `HookID` and `Relay` (`https://...`) in `worker.json` and supply a
+  shared `DEVLOOP_CONSUMER` (>= 32 characters). You can self-host the built-in
+  Go relay (`devloopd -config relay-dispatch.json -state relay.sqlite -listen 127.0.0.1:8765 relay`
+  behind any HTTPS reverse proxy; see [relay-dispatch.json](../examples/relay-dispatch.json))
+  **or** deploy the optional Cloudflare Worker (`cloudflare/relay.js`). Both
+  implement the same contract: verify the raw HMAC signature, hook ID,
+  repository, open issue, exact `devloop` label and numeric `Operator`, store
+  one durable slot per issue, and ignore repeated labels or redeliveries. When a
+  relay is configured, the daemon still runs missed-delivery reconciliation
+  against GitHub as a fallback.
+
+Partial relay configuration (`Relay` without `HookID`, `HookID` without `Relay`,
+or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
 
 1. Check the default branch and repository guide. Run the authorized read-only
    scan. Check for competing dispatchers and existing owners. Do not enable
    overlapping schedules. An already managed item requires the repository
    recovery procedure.
-2. Copy the Worker and Wrangler profile to a private directory. Follow the
-   [repository hook setup](v1.md#repository-webhook-pilot) with a new service
-   name. In SCOPE omit Issue, use Label `devloop`, and add Operator
-   with the authorized numeric GitHub user ID. Use a dedicated random webhook
-   secret and consumer secret. Activate only after validating the ping.
-3. In the worker profile replace Installation and Issue with HookID and
-   Operator. Match the relay scope and origin. Pin the workspace, machine,
-   agent config and absolute CLI argv. Supply DEVLOOP_CONSUMER in a private
-   environment. The public API reads need no GitHub writer token.
+2. **Optional webhook relay (skip for Path A direct GitHub polling).**
+   - *Self-hosted Go relay (no Cloudflare):* Copy
+     [relay-dispatch.json](../examples/relay-dispatch.json) to a private
+     directory, replace synthetic IDs, set `DEVLOOP_WEBHOOK` and
+     `DEVLOOP_CONSUMER` (>= 32 chars), run `devloopd ... relay` behind an HTTPS
+     reverse proxy forwarding `/github/webhook`, `/v1/leases` and
+     `/v1/leases/{id}/ack`, and configure a GitHub repository webhook for
+     `Issues` events.
+   - *Optional Cloudflare Worker:* Copy `cloudflare/relay.js` and
+     `cloudflare/wrangler.json` to a private directory. Follow the
+     [repository hook setup](v1.md#repository-webhook-pilot) with a new service
+     name. In `SCOPE` omit `Issue`, use `Label: "devloop"`, and add `Operator`
+     with the authorized numeric GitHub user ID. Use a dedicated random webhook
+     secret and consumer secret. Keep `SCOPE` stable (a change selects a
+     different Durable Object). Activate only after validating the ping.
+3. Prepare `worker.json` outside the repository checkout. For Path A start from
+   [dispatch-direct.json](../examples/dispatch-direct.json) (no `Relay`, no
+   `HookID`, no `DEVLOOP_CONSUMER`). For Path B add `HookID` and `Relay`
+   matching the relay scope and origin, and supply `DEVLOOP_CONSUMER` in a
+   private environment. Pin the workspace, machine, agent config and absolute
+   CLI argv. Public API reads need no GitHub writer token; private repositories
+   can set read-only `DEVLOOP_GITHUB`.
 4. Build both binaries from the same reviewed revision. Install them together
    outside the target checkout. Make devloop available on the coordinator
    and worker PATH too. Install Git and authenticated gh. Set DEVLOOP_BOT_LOGIN,
@@ -76,17 +111,21 @@ Keep its profile stable. A change to SCOPE selects a different Durable Object.
 
 Stop the old daemon and back up SQLite before upgrading. Startup removes the
 single-slot index and retains existing sessions. Run one service per profile.
-Persist and acknowledge each delivery before scheduling. On startup, after
-relay recovery, and every two minutes using conditional `If-None-Match`
-requests (falling back to five minutes without an ETag), the dispatcher also
-reconciles open repository issues carrying `devloop` (excluding issues with
-`blocked:*` or active non-triage `status:*` labels) that are absent
-from local `intake`. Before queueing any reconciled issue, it verifies the
-pinned numeric repository ID and inspects the issue's full `/events` timeline
-to confirm that the latest `labeled`/`unlabeled` event for `devloop`
-was `labeled` by the configured numeric `Operator`. Reconciled entries record
-`github-event-<id>` with `Acknowledged: false`, deduplicate against late
-webhook deliveries, and never require manual webhook redelivery or relabeling.
+When a webhook relay is configured, persist and acknowledge each delivery before
+scheduling; on startup, after relay recovery, and every two minutes using
+conditional `If-None-Match` requests (falling back to five minutes without an
+ETag), the dispatcher also reconciles open repository issues carrying `devloop`.
+When running in direct GitHub-bus mode (no `Relay`, no `HookID`), the dispatcher
+makes zero relay calls and runs the same conditional GitHub reconciliation as
+its primary intake loop (`max(poll, 60s)` with an ETag, `max(poll, 2m)` without).
+In both modes, reconciliation skips issues with `blocked:*` or active non-triage
+`status:*` labels or issues already in local `intake`. Before queueing any
+discovered issue, it verifies the pinned numeric repository ID and inspects the
+issue's full `/events` timeline to confirm that the latest `labeled`/`unlabeled`
+event for `devloop` was `labeled` by the configured numeric `Operator`.
+Discovered entries record `github-event-<id>` with `Acknowledged: false`,
+deduplicate against restarts and late webhook deliveries, and never require
+manual webhook redelivery or relabeling.
 Existing SQLite state pinned to the legacy `devloop-dispatch` label migrates
 automatically in place to `devloop` when all other profile fields match.
 The oldest offered
@@ -113,13 +152,21 @@ The process budget defaults to eight hours per supervised start.
 
 ## Recovery and acceptance
 
-Run `go vet ./...`, `go test ./cmd/devloopd/...` and `python3 e2e/run.py`. The
-dispatch fixture exercises migration, duplicate leases, a local scan, limits of
-two and four, waiting, resumption, closure, missed-webhook reconciliation while
-the relay returns 302 (including non-operator rejection, PR filtering, ETag 304
-and late redelivery deduplication). The JSON receipt records eight distinct
-starts across restarts and the state of each issue after each step. The fixture
-does not exercise a hosted sender, repository policy, Lody GUI or
+Run `go vet ./...`, `go test ./cmd/...` and `python3 e2e/run.py`. The
+acceptance suite exercises:
+
+- `dispatch`: migration, duplicate leases, a local scan, limits of two and four,
+  waiting, resumption, closure, missed-webhook reconciliation while the relay
+  returns 302 (including non-operator rejection, PR filtering, ETag 304 and
+  late redelivery deduplication).
+- `dispatch_direct`: zero-relay, zero-Cloudflare GitHub-bus polling without
+  `Relay`, `HookID` or `DEVLOOP_CONSUMER`, verifying operator event filtering,
+  PR rejection, ETag 304 conditional polling, admission and restart idempotency.
+- `dispatch_go_relay`: self-hosted Go `devloopd relay` in dispatch mode
+  verifying HMAC signature rejection, hook/repo/operator/state filtering,
+  per-issue deduplication, restart persistence and end-to-end dispatch admission.
+
+The fixtures do not exercise a hosted sender, repository policy, Lody GUI or
 implementation.
 
 For a pause, unload the LaunchAgent. Preserve SQLite and the remote queue.
@@ -140,10 +187,11 @@ same issue must never call create again. Missing policy evidence, a missing
 scanner, failed reads and unconfirmed starts must not authorize new work.
 An unoffered historical issue must stay queued without blocking newer work.
 
-## Automatic relay updates
+## Optional automatic Cloudflare relay updates
 
+Only applicable if you choose the optional Cloudflare Worker relay in Path B.
 [Deploy relay Worker](../.github/workflows/worker.yml) updates an existing
-deployment. Complete the initial setup above first. Set the GitHub Actions
+deployment. Complete the optional Cloudflare setup above first. Set the GitHub Actions
 repository variables `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_WORKER_NAME`
 to the account and existing Worker. Store a deployment token with Workers
 Scripts edit access for that account in the Actions secret

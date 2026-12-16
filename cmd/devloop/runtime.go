@@ -23,11 +23,12 @@ const (
 	legacyUILabel       = "app.uniclipboard.devloop-ui"
 )
 
-// AuthRuntimeConfig describes the operator auth provider.
-// Currently supports "cloudflare" (Zero Trust Access + optional Tunnel);
-// designed with an explicit provider field so official OAuth can be added cleanly.
+// AuthRuntimeConfig describes the operator UI auth provider.
+// Defaults to "local" (loopback-only, no Cloudflare required).
+// Optional "cloudflare" enables Zero Trust Access + optional Tunnel;
+// "oauth" is reserved for a future release.
 type AuthRuntimeConfig struct {
-	Provider     string   `json:"provider"` // "cloudflare" | "oauth" | ""
+	Provider     string   `json:"provider"` // "local" | "cloudflare" | "oauth" | ""
 	TeamURL      string   `json:"team_url,omitempty"`
 	Aud          string   `json:"aud,omitempty"`
 	Allowlist    []string `json:"allowlist,omitempty"`
@@ -68,8 +69,7 @@ type RuntimeConfig struct {
 func defaultRuntimeConfig() RuntimeConfig {
 	return RuntimeConfig{
 		Auth: AuthRuntimeConfig{
-			Provider:     "cloudflare",
-			PagesProject: defaultPagesProject,
+			Provider: "local",
 		},
 		Tunnel: TunnelRuntimeConfig{
 			Enabled: false,
@@ -140,7 +140,10 @@ func loadRuntimeConfig(home string) (RuntimeConfig, error) {
 	if cfg.Dispatch.MaxParallel <= 0 {
 		cfg.Dispatch.MaxParallel = defaultMaxParallel
 	}
-	if cfg.Auth.PagesProject == "" {
+	if cfg.Auth.Provider == "" {
+		cfg.Auth.Provider = "local"
+	}
+	if cfg.Auth.Provider == "cloudflare" && cfg.Auth.PagesProject == "" {
 		cfg.Auth.PagesProject = defaultPagesProject
 	}
 	if cfg.Tunnel.Name == "" {

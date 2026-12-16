@@ -1,0 +1,10 @@
+{
+  "Repository": 202,
+  "Name": "example-org/demo",
+  "Operator": 123,
+  "Label": "devloop",
+  "Workspace": "workspace-id",
+  "Machine": "machine-id",
+  "Agent": "agent-config-id",
+  "CLI": ["/opt/example/bin/lody"]
+}

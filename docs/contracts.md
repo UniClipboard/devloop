@@ -1,21 +1,35 @@
 # Event and execution contracts
 
-**Dispatch.** The [production contract](dispatch.md) requires a pinned Operator
-and HookID. The relay supplies the matching Issue on each lease for the `devloop`
-label. When webhook
-deliveries are missed (for example during a relay outage or access block), the
-dispatcher reconciles open `devloop` issues from GitHub after verifying
-the repository ID and confirming from the issue event timeline that the pinned
-Operator applied the latest `devloop` label event; those entries use
-`github-event-<id>` with `Acknowledged: false` and deduplicate against late
-leases. The intake
-key is repository ID, issue number and intake. Coding generations and gates
-remain inside the target repository. Only the smoke variants use a fixed reply.
+**Dispatch.** The [production contract](dispatch.md) requires a pinned `Operator`
+and `Label: "devloop"`. GitHub is the workflow bus: a webhook relay is optional.
+When `Relay` and `HookID` are omitted (direct GitHub-bus mode, no
+`DEVLOOP_CONSUMER` required), the dispatcher discovers open `devloop` issues
+directly via conditional `If-None-Match` (`ETag`) GitHub API polling after
+verifying the repository ID and confirming from the issue event timeline that
+the pinned `Operator` applied the latest `devloop` label event. When both
+`Relay` and `HookID` are configured (using either the self-hosted Go
+`devloopd relay` or the optional Cloudflare Worker), the relay verifies the
+signature, hook, repository, open issue, exact `devloop` label and numeric
+`Operator`, holds one durable slot per issue, supplies the matching `Issue` on
+each lease, and still uses GitHub reconciliation to recover missed deliveries.
+Partial relay configuration (`Relay` without `HookID`, `HookID` without `Relay`,
+or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup. Discovered
+entries from GitHub reconciliation use `github-event-<id>` with
+`Acknowledged: false` and deduplicate against restarts and late leases. The
+intake key is repository ID, issue number and intake. Coding generations and
+gates remain inside the target repository. Only the smoke variants use a fixed
+reply.
 
-**Implemented smoke subset.** See the [runbook](v1.md) for acceptance.
-The Go relay accepts a signed App or repository issues.labeled payload up to 1 MiB.
-A lease returns ID and Event. Event contains Version=1, Installation or HookID, Repository
-(numeric ID), Name, Issue, Label, Delivery and Received (Unix seconds).
+**Implemented relay and smoke subset.** See the [runbook](v1.md) for smoke
+acceptance and [dispatch](dispatch.md) for dispatch relay acceptance.
+The Go relay (`devloopd relay`) accepts signed `issues.labeled` payloads up to
+1 MiB in either smoke mode (`Issue > 0`, App installation or repository hook)
+or dispatch mode (`Operator > 0`, `Issue == 0`, `HookID > 0`, `Label == "devloop"`,
+one durable slot per issue returning `202` on first acceptance and `204` on
+duplicates).
+A lease returns ID and Event. Event contains Version=1, Installation or HookID,
+Operator (in dispatch mode), Repository (numeric ID), Name, Issue, Label,
+Delivery and Received (Unix seconds).
 The relay fixes the action and scope before enqueueing. The worker compares
 the scope with its own profile. A repository hook requires the configured X-GitHub-Hook-ID, its own HMAC
 secret and no App installation. It uses candidate hook-<id>. Never rotate

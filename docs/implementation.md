@@ -3,7 +3,14 @@
 ## Current state
 
 [Dispatch mode](dispatch.md) adds a maintainer-gated, parallel
-coordinator service. The local acceptance run covers migration from the single-slot index, bounded admission, human waits, duplicate deliveries and restart. Follow the dispatch runbook to install matching CLI and daemon binaries before upgrading. The hosted pilot reached a live repository coordinator
+coordinator service centered on the GitHub workflow bus. It runs completely
+without Cloudflare via direct conditional GitHub polling (`Relay` and `HookID`
+omitted, no `DEVLOOP_CONSUMER`), and also supports optional webhook relays
+through either the built-in Go `devloopd relay` or the optional Cloudflare
+Worker. The local acceptance run (`python3 e2e/run.py`) covers 17 synthetic
+scenarios including relay-free GitHub-bus dispatch, Go dispatch relay,
+migration from the single-slot index, bounded admission, human waits,
+duplicate deliveries and restart. Follow the dispatch runbook to install matching CLI and daemon binaries before upgrading. The hosted pilot reached a live repository coordinator
 with the expected delivery ID. Technical acceptance, actual merge and issue
 completion require separate evidence. No existing schedule was modified.
 

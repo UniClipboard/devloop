@@ -47,6 +47,87 @@ func validEndpoint(raw string, fixture bool) bool {
 	return e == nil && u.Hostname() != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" && ((local(u.Hostname()) && u.Scheme == "http") || (!fixture && u.Scheme == "https"))
 }
 
+func validateConfig(mode string, c Config, state, report string, budget, poll time.Duration, parallel int, listen string) string {
+	gates := mode == "gates"
+	replay := mode == "replay"
+	relayMode := mode == "relay"
+	dispatch := mode == "dispatch" || mode == "dispatch-fixture"
+	dispatchRelay := relayMode && c.Operator > 0
+	if c.Repository <= 0 || c.Label == "" || !regexp.MustCompile(`^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$`).MatchString(c.Name) || strings.HasSuffix(c.Name, "/.") || strings.HasSuffix(c.Name, "/..") || state == "" {
+		return "invalid scope, state, mode or consumer credential"
+	}
+	if !dispatch && !dispatchRelay && (c.Issue <= 0 || c.Operator != 0) {
+		return "invalid scope, state, mode or consumer credential"
+	}
+	if dispatch {
+		if c.Operator <= 0 || c.Issue != 0 || c.Label != "devloop" || c.Installation != 0 || c.EventID != 0 {
+			return "invalid dispatch scope"
+		}
+		hasRelay := c.Relay != ""
+		hasHook := c.HookID > 0
+		if hasRelay != hasHook {
+			return "invalid dispatch scope"
+		}
+		if hasRelay && mode == "dispatch" && !strings.HasPrefix(c.Relay, "https://") {
+			return "invalid dispatch scope"
+		}
+		if hasRelay && len(os.Getenv("DEVLOOP_CONSUMER")) < 32 {
+			return "select one installation or repository hook and a consumer credential"
+		}
+	}
+	if dispatchRelay {
+		if c.HookID <= 0 || c.Installation != 0 || c.Issue != 0 || c.Label != "devloop" || c.EventID != 0 {
+			return "invalid dispatch scope"
+		}
+	}
+	if gates || c.Verifier != "" {
+		if (!gates && mode != "dispatch") || c.Verifier == "" || c.Verifier == c.Agent || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GATE_KEY") == "" {
+			return "select a distinct read-only verifier and signing key"
+		}
+	}
+	if gates {
+		if c.EventID != 0 || c.Installation != 0 || c.HookID != 0 || c.Relay != "" {
+			return "gates requires one local issue profile"
+		}
+	} else if replay {
+		if c.EventID <= 0 || c.HookID != 0 || c.Installation != 0 || c.Relay != "" || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GITHUB") != "" {
+			return "replay requires one public event and no relay or GitHub credential"
+		}
+	} else if !dispatch {
+		app := c.Installation > 0 && c.HookID == 0
+		hook := c.HookID > 0 && c.Installation == 0
+		if c.EventID != 0 || (!app && !hook) || len(os.Getenv("DEVLOOP_CONSUMER")) < 32 {
+			return "select one installation or repository hook and a consumer credential"
+		}
+	}
+	if relayMode {
+		host, _, e := net.SplitHostPort(listen)
+		if e != nil || !local(host) || os.Getenv("DEVLOOP_WEBHOOK") == "" || c.Relay != "" || len(c.CLI) > 0 || c.FixtureAPI != "" {
+			return "invalid relay profile"
+		}
+		return ""
+	}
+	fixture := mode == "fixture" || mode == "dispatch-fixture"
+	if !gates && !replay && !fixture && !dispatch && mode != "live" {
+		return "invalid worker profile"
+	}
+	needRelay := !gates && !replay && (!dispatch || c.Relay != "")
+	if (needRelay && !validEndpoint(c.Relay, fixture)) || c.Workspace == "" || c.Agent == "" || c.Machine == "" || len(c.CLI) == 0 || !filepath.IsAbs(c.CLI[0]) || report == "" || budget <= 0 || poll <= 0 {
+		return "invalid worker profile"
+	}
+	if fixture {
+		if !validEndpoint(c.FixtureAPI, true) || os.Getenv("DEVLOOP_GITHUB") != "" || filepath.Base(c.CLI[0]) != "fake-lody" {
+			return "fixture requires isolated loopback services and fake-lody"
+		}
+	} else if c.FixtureAPI != "" || (c.Installation > 0 && os.Getenv("DEVLOOP_GITHUB") == "") || os.Getenv("LODY_SESSION_ID") != "" {
+		return "live requires GitHub read access and a standalone environment"
+	}
+	if dispatch && parallel < 1 {
+		return "max-parallel must be positive"
+	}
+	return ""
+}
+
 func main() {
 	config := flag.String("config", "", "JSON profile")
 	state := flag.String("state", "", "private SQLite file")
@@ -89,36 +170,17 @@ func main() {
 	}
 	raw, err := os.ReadFile(*config)
 	gates := mode == "gates"
-	replay := mode == "replay"
 	dispatch := mode == "dispatch" || mode == "dispatch-fixture"
 	var c Config
-	if err != nil || json.Unmarshal(raw, &c) != nil || c.Repository <= 0 || (!dispatch && (c.Issue <= 0 || c.Operator != 0)) || c.Label == "" || !regexp.MustCompile(`^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$`).MatchString(c.Name) || strings.HasSuffix(c.Name, "/.") || strings.HasSuffix(c.Name, "/..") || *state == "" || flag.NArg() != 1 {
+	if err != nil || json.Unmarshal(raw, &c) != nil || flag.NArg() != 1 {
 		fail("invalid scope, state, mode or consumer credential")
 	}
-	if dispatch && (c.HookID <= 0 || c.Operator <= 0 || c.Issue != 0 || c.Label != "devloop" || (mode == "dispatch" && !strings.HasPrefix(c.Relay, "https://"))) {
-		fail("invalid dispatch scope")
+	if reason := validateConfig(mode, c, *state, *report, *budget, *poll, *parallel, *listen); reason != "" {
+		fail(reason)
 	}
 	if gates || c.Verifier != "" {
-		if (!gates && mode != "dispatch") || c.Verifier == "" || c.Verifier == c.Agent || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GATE_KEY") == "" {
-			fail("select a distinct read-only verifier and signing key")
-		}
 		if err := c.loadKey(); err != nil {
 			fail(err.Error())
-		}
-	}
-	if gates {
-		if c.EventID != 0 || c.Installation != 0 || c.HookID != 0 || c.Relay != "" {
-			fail("gates requires one local issue profile")
-		}
-	} else if replay {
-		if c.EventID <= 0 || c.HookID != 0 || c.Installation != 0 || c.Relay != "" || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GITHUB") != "" {
-			fail("replay requires one public event and no relay or GitHub credential")
-		}
-	} else {
-		app := c.Installation > 0 && c.HookID == 0
-		hook := c.HookID > 0 && c.Installation == 0
-		if c.EventID != 0 || (!app && !hook) || len(os.Getenv("DEVLOOP_CONSUMER")) < 32 {
-			fail("select one installation or repository hook and a consumer credential")
 		}
 	}
 	path, err := filepath.Abs(*state)
@@ -166,33 +228,15 @@ func main() {
 		}
 	}
 	if mode == "relay" {
-		host, _, e := net.SplitHostPort(*listen)
-		if e != nil || !local(host) || os.Getenv("DEVLOOP_WEBHOOK") == "" || len(c.CLI) > 0 || c.FixtureAPI != "" {
-			fail("invalid relay profile")
-		}
 		if serve(db, c.Scope, *listen) != nil {
 			fail("relay stopped")
 		}
 		return
 	}
-	fixture := mode == "fixture" || mode == "dispatch-fixture"
-	if (!gates && !replay && ((!fixture && !dispatch && mode != "live") || !validEndpoint(c.Relay, fixture))) || c.Workspace == "" || c.Agent == "" || c.Machine == "" || len(c.CLI) == 0 || !filepath.IsAbs(c.CLI[0]) || *report == "" || *budget <= 0 || *poll <= 0 {
-		fail("invalid worker profile")
-	}
-	if fixture {
-		if !validEndpoint(c.FixtureAPI, true) || os.Getenv("DEVLOOP_GITHUB") != "" || filepath.Base(c.CLI[0]) != "fake-lody" {
-			fail("fixture requires isolated loopback services and fake-lody")
-		}
-	} else if c.FixtureAPI != "" || (c.Installation > 0 && os.Getenv("DEVLOOP_GITHUB") == "") || os.Getenv("LODY_SESSION_ID") != "" {
-		fail("live requires GitHub read access and a standalone environment")
-	}
 	var code int
 	if gates {
 		code = gateLoop(db, c, *report, *budget, *poll)
 	} else if dispatch {
-		if *parallel < 1 {
-			fail("max-parallel must be positive")
-		}
 		code = dispatchLoop(db, c, *report, *budget, *poll, *parallel)
 	} else {
 		code = run(db, c, mode, *report, *budget, *poll)
