@@ -127,8 +127,8 @@ actionlint exception in [Actions](actions.md). No target was switched.
 ## Daemon releases
 
 [Release devloopd](../.github/workflows/release.yml) runs on pushes to
-`main` that change Go files under `cmd/devloopd/`, `go.mod`, `go.sum` or
-the workflow itself. This includes the first merge of the workflow.
+`main` that change Go files under `cmd/devloopd/`, `cmd/devloop/` or
+`internal/workflow/`, or change `go.mod`, `go.sum` or the workflow itself.
 Documentation, fixtures and Cloudflare changes alone do not publish a
 daemon. Matching pull requests build the binaries without publishing them.
 
@@ -143,7 +143,7 @@ Acceptance after a matching push:
 
 1. Confirm that both jobs passed. Check that the release tag resolves to
    the push commit. A failed check or build must skip publication.
-2. In an empty directory, download the seven assets and verify all six
+2. In an empty directory, download the 13 assets and verify all 12
    binaries. Set `SHA` to the full push commit first.
 
    ```sh
@@ -151,6 +151,8 @@ Acceptance after a matching push:
    shasum -a 256 -c SHA256SUMS
    ```
 
-3. On Unix, mark the selected binary executable with `chmod +x` and run
-   it with `-h`. Cross-compilation alone does not verify host operation.
+3. Install the matching pair in one directory as `devloop` and `devloopd`
+   (keep the .exe extension on Windows). On Unix run `chmod +x` on both.
+   Verify `devloop --help` and `devloopd -h` before starting dispatch.
+   A missing or mismatched CLI can prevent admission.
 4. Confirm that a documentation-only push does not start the workflow.
