@@ -32,6 +32,21 @@ devloop doctor
 devloop issue create --template
 ```
 
+Use `create` as an alias for `issue create`. Choose one submission mode:
+
+```sh
+devloop create issue.json                     # Create only
+devloop create issue.json --dispatch --dry-run # Preview all labels offline
+devloop create issue.json --dispatch          # Create and request dispatch
+```
+
+Only the configured operator should request dispatch. The CLI confirms
+`devloop`, `status:triage` and the issue type before adding `devloop-dispatch`
+in a separate request. The relay checks the sender of the resulting
+`labeled` event. A confirmed label does not prove a coordinator started.
+If the second request fails, inspect the reported issue and repair its
+labels there. Do not run creation again.
+
 Run `python3 e2e/cli.py` for isolated CLI acceptance. The optional
 `--reference PATH` takes a local UniClipboard Git repository containing
 the pinned baseline. It runs the upstream creation scenario with a recording
