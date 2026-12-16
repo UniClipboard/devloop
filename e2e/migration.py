@@ -31,6 +31,7 @@ receipt = dict(
     scenarios=[],
 )
 print(out / "receipt.json", flush=True)
+start = time.monotonic()
 
 
 def check(*argv):
@@ -72,6 +73,9 @@ try:
             CODEX_HOME=str(work),
             CODEX_THREAD_ID="",
             GH_TOKEN="fixture",
+            GITHUB_OUTPUT="",
+            DEVLOOP_CUTOVER="",
+            PYTHONPATH="",
             PYTHONOPTIMIZE="",
         )
         archive = subprocess.check_output(
@@ -84,6 +88,16 @@ try:
                 rev,
                 "tools/issuebus",
                 "devloop",
+                *(
+                    [
+                        "tools/ci",
+                        "tools/release",
+                        "release/products.toml",
+                        "e2e/release/daily_alpha.py",
+                    ]
+                    if args.stage >= 6
+                    else []
+                ),
             ]
         )
         subprocess.run(["tar", "xf", "-"], input=archive, cwd=work, check=True)
@@ -102,7 +116,7 @@ try:
             "-qm",
             "fixture",
         )
-        fixtures = json.loads(
+        original, fixtures = json.loads(
             check(
                 "python3",
                 "-B",
@@ -112,7 +126,7 @@ import sys,json,subprocess
 sys.path.insert(0,"tools/issuebus")
 from recovery_e2e import fixture
 data=json.loads(subprocess.check_output(["python3","-B","tools/issuebus/devloop_e2e.py"]))
-print(json.dumps([fixture(events[:n]) for events in (data["merge"], data["release"]) for n in range(1,len(events)+1)]))
+print(json.dumps([data,[fixture(events[:n]) for events in (data["merge"], data["release"]) for n in range(1,len(events)+1)]]))
 """,
             )
         )
@@ -124,6 +138,26 @@ print(json.dumps([fixture(events[:n]) for events in (data["merge"], data["releas
             issue["history"][0].update(change)
             compare([issue], "status 1")
         if args.stage >= 3:
+            compare([fixtures[0]], "scan")
+        if args.stage >= 6:
+            import upstream
+            from authority import exercise as writer_scenarios
+
+            inventory = {
+                p.name.removesuffix("_e2e.py") for p in scripts.glob("*_e2e.py")
+            }
+            assert inventory == upstream.COVERAGE.keys(), (
+                inventory ^ upstream.COVERAGE.keys()
+            )
+            receipt["lifecycle"] = upstream.prepare(scripts, check, original)
+            check("git", "add", "-A", "tools/issuebus")
+            receipt["scenarios"].append("go-lifecycle")
+            scenario("create")
+            receipt["followup"] = upstream.followup(binary, scripts, check)
+            receipt["scenarios"].append("go-followup")
+            receipt["authority"] = writer_scenarios(binary)
+            receipt["scenarios"].append("go-authority")
+        if args.stage >= 3:
             scenario("intake")
             scenario("recovery")
             from recover import recover
@@ -131,12 +165,16 @@ print(json.dumps([fixture(events[:n]) for events in (data["merge"], data["releas
             with tempfile.TemporaryDirectory() as folder:
                 recover(binary, Path(folder))
             receipt["scenarios"].append("automatic-unblock")
-            compare([fixtures[0]], "scan")
         if args.stage >= 4:
-            (scripts / "reference_adapter.py").write_bytes(
-                (root / "e2e/reference_adapter.py").read_bytes()
-            )
-            for name in ("metrics", "receipts", "workflow"):
+            if args.stage < 6:
+                (scripts / "reference_adapter.py").write_bytes(
+                    (root / "e2e/reference_adapter.py").read_bytes()
+                )
+            for name in (
+                ("metrics", "receipts")
+                if args.stage >= 6
+                else ("metrics", "receipts", "workflow")
+            ):
                 path = scripts / (name + "_e2e.py")
                 path.write_text(
                     path.read_text()
@@ -168,8 +206,7 @@ print(json.dumps([fixture(events[:n]) for events in (data["merge"], data["releas
                 DEVLOOP_BOT_LOGIN="uniclipboard-devloop[bot]",
                 DEFAULT_BRANCH="main",
             )
-            # Only batches() invokes the writer as a subprocess. The remaining
-            # authority scenarios patch Python internals and do not test Go.
+            # The remaining writer scenarios use the standalone issue service.
             authority = scripts / "authority_e2e.py"
             authority.write_text(
                 authority.read_text()
@@ -192,6 +229,11 @@ print(json.dumps([fixture(events[:n]) for events in (data["merge"], data["releas
             for name in ("escalation", "workflow", "integration"):
                 script = scripts / (name + "_e2e.py")
                 source = script.read_text()
+                if name == "workflow" and args.stage >= 6:
+                    source = source.replace(
+                        'GITHUB_REPOSITORY="test/repo",',
+                        'GITHUB_REPOSITORY="test/repo", DEVLOOP_BOT_LOGIN="uniclipboard-devloop[bot]", DEVLOOP_BOT_ID="369410763", DEVLOOP_APP_ID="6231015",',
+                    )
                 for old, sub in [
                     ('sys.executable, "-B", CLI', repr(str(binary))),
                     (
@@ -225,6 +267,10 @@ print(json.dumps([fixture(events[:n]) for events in (data["merge"], data["releas
                 )
             )
             scenario("delivery")
+            receipt["external"] = upstream.external(work, binary, check)
+            for required in upstream.COVERAGE.values():
+                assert set(required) <= set(receipt["scenarios"]), required
+            receipt["coverage"] = upstream.COVERAGE
 
             daemon = out / "devloopd"
             subprocess.run(
@@ -235,4 +281,5 @@ print(json.dumps([fixture(events[:n]) for events in (data["merge"], data["releas
             receipt["scenarios"].append("multi-repository")
         receipt["passed"] = True
 finally:
+    receipt["elapsed_ms"] = round(1000 * (time.monotonic() - start))
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")

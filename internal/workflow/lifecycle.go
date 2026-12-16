@@ -145,6 +145,9 @@ func advance(s, e object) {
 		}
 	}
 	require(dest != "", "illegal "+p+" -> "+a)
+	if one(a, "verify", "approve", "repair", "requeue", "merge") {
+		require(num(d["generation"]) > 0 && num(d["generation"]) == num(s["generation"]), "stale generation")
+	}
 	if g := gates[a]; g != 0 && (g != 1 || p == "planning") {
 		record(s, e, g)
 	}
@@ -238,9 +241,6 @@ func apply(s, e object) {
 	if p == "" {
 		require(a == "create", "missing creation")
 	}
-	if one(a, "verify", "approve", "repair", "requeue", "merge", "evidence") {
-		require(num(d["generation"]) > 0 && num(d["generation"]) == num(s["generation"]), "stale generation")
-	}
 	if len(b) > 0 {
 		require(one(a, "renew", "evidence", "block", "unblock", "cancel"), "blocked")
 	}
@@ -249,6 +249,8 @@ func apply(s, e object) {
 		require(p == "", "duplicate creation")
 		enroll(s, d)
 	case "evidence":
+		require(one(p, "in-progress", "verifying", "in-review"), "unexpected observation")
+		require(num(d["generation"]) > 0 && num(d["generation"]) == num(s["generation"]), "stale generation")
 		g := num(d["gate"])
 		require(g > 0 && g == map[string]int{"in-progress": 2, "verifying": 3, "in-review": 4}[p], "wrong observation phase")
 		require(obj(d["evidence"])["result"] != "passed", "pass through gate action")

@@ -204,7 +204,8 @@ func (c *client) process(i, p object, actor string, admin bool) {
 		if bot {
 			require(actor == id.login, "reserved App enrollment")
 		}
-		require(c.eligible(i) && (bot || !c.related(i, 0, time.Time{})), "ineligible or linked issue")
+		require(c.eligible(i), "legacy status or ineligible issue")
+		require(bot || !c.related(i, 0, time.Time{}), "linked PR")
 	}
 	if len(events) == 0 || acquire(a) {
 		for _, comment := range rows(i["history"]) {

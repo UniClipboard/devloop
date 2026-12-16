@@ -43,7 +43,7 @@ request cannot select this operation.
 
 ## Acceptance
 
-Run the stage 5 rehearsal in [the ledger](cli-migration.md). For local
+Run the stage 6 rehearsal in [the ledger](cli-migration.md). For local
 actionlint 1.7.12, the two unchanged concurrency.queue keys require a
 targeted exception. Keep GitHub's [queue setting](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idconcurrency)
 to avoid replacing earlier pending transitions.

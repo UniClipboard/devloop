@@ -156,7 +156,48 @@ coordinator starts, duplicate suppression after restart, rejection of a
 shared database and no admission from partial results. Run
 `python3 e2e/run.py` separately for relay and parallel admission cases.
 
-These checks do not execute every upstream Python-internal mock, a hosted
-workflow, an actual worker delegation, a production merge or a release.
+## Full baseline audit
+
+Run stage 6 for the complete check. Earlier stages reproduce intermediate
+migration checkpoints. The runner compares the original CLI and the Go
+binary on 37 inputs. It then deletes the Python implementation modules
+from the temporary issuebus export. The remaining Python code supplies
+fixtures, invokes executables and checks results. A missing or unexpected
+upstream suite fails the run. The receipt maps every suite to the scenarios
+that passed. It also records the pinned revision, binary digests and elapsed
+time. Require passed=true before accepting the run.
+
+| Upstream suite | Go commands and observations |
+|---|---|
+| authority | action transition and status. Check batch order, permissions, interrupted projections, legacy owners, holds, concurrent claims, renewals, warning and takeover. |
+| create | create. Check template, preview, label validation, rejection and POST count. |
+| delivery | action transition. Replay PR snapshots, required and advisory checks, skips, replacement PRs and publication. |
+| devloop | status and action transition. Compare both histories and every rejection in order. Retry each accepted ID without changing the issue. Preserve first failure through repair and replanning. |
+| escalation | check-escalation and rejected check-automerge. Inspect Git changes and classification thresholds. |
+| followup | action review, action transition and status. Ignore seven invalid roots across two pages. Delay visibility, interrupt comment and label writes, deny competing enrollment, recover after resolution and respect closure. |
+| handoff | status. Transfer the exact Git checkpoint between clones, reject an empty blob, resume and detect dependency cycles. |
+| intake | scan. Check eligibility, priority, historical issues and capabilities. |
+| integration | action integrate, action transition and status. Check merge levels, verifier independence, candidate changes, manual approval and retry after closure. |
+| metrics | metrics, budget and status. Check missing usage, attempts, cumulative counters, reassignment, repair, cancellation and closure. |
+| receipts | receipts. Exercise local Git hooks, concurrent push recovery, ordered writes and reuse. |
+| recovery | scan, status and next from two clean exports. Reject edited comments and missing PR evidence. A separate recover scenario checks dispatch. |
+| workflow | request, action transition, scan, status and summary. Confirm exact requests, dependencies, Git evidence, handoff, PR links and incomplete reads. |
+
+The authority fixture serializes competing requests as the upstream workflow
+does. It shifts synthetic event times to cross lease boundaries. For both
+unblock and cancel, interrupt label deletion and check retry and reconcile.
+Inject manual replacement, unknown actor, missing event ID, removal, wrong
+App and concurrent human or App changes. Verify restoration even after a
+failed restore and require explicit human removal.
+
+Two checks cross the repository boundary. The original daily Alpha harness
+runs the repository release planner. Its merge gate invokes Go action
+daily-alpha and checks the exact head, failure, changed head and auto-merge
+arguments. The original pr_changes classifier runs its 13 DevLoop path
+combinations through its own CLI. Both the planner and classifier remain
+UniClipboard tools.
+
+These checks use local Git and a recording gh process. They do not execute
+a hosted workflow, actual worker delegation, production merge or release.
 Before enabling dispatch, verify the linked child count and lack of a
 second scan using an explicitly selected workspace and repository.

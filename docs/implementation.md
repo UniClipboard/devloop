@@ -110,7 +110,14 @@ The pilot must not alter that repository's existing schedule.
 
 ## Migration acceptance on 2026-12-16
 
-Against b88fbbad0, stage 6 passed 37 comparisons and 16 scenarios.
+Against b88fbbad0, stage 6 passed 37 output comparisons and 19 scenarios
+covering all 13 issuebus suites. The run checked 37 writer cases and
+matched all 11 lifecycle rejections in order. Stage 5 also passed.
+Inspect the coverage, lifecycle, authority, followup and external fields
+of the receipt. The first exact comparison caught three premature stale
+generation errors in triage. Check the phase before the generation.
+Reject legacy status separately from an existing PR. See the
+[full baseline audit](cli-migration.md#full-baseline-audit) for the mapping.
 CLI acceptance with --reference passed nine scenarios plus the upstream
 creation check. Dispatch passed 15 scenarios. An additional L1 rehearsal
 with trunk as the default branch passed through closure and retry. Daily
