@@ -55,10 +55,24 @@ func main() {
 	budget := flag.Duration("budget", 8*time.Hour, "worker wait limit")
 	parallel := flag.Int("max-parallel", 4, "maximum concurrent issue admissions")
 	poll := flag.Duration("poll", 60*time.Second, "worker interval")
+	source := flag.String("source", "sqlite", "ui data source: sqlite or fixture")
+	fixtureFile := flag.String("fixture-file", "", "optional fixture JSON file for ui mode")
+	staticDir := flag.String("static", "", "built web/dist static directory for ui mode")
+	authMode := flag.String("auth", "dev-otp", "ui auth mode: dev-otp or cf-access")
+	allowTestOverride := flag.Bool("allow-test-override", false, "enable loopback /api/v1/__test__/datasource override")
 	flag.Parse()
 	fail := func(reason string) { fmt.Fprintln(os.Stderr, reason); os.Exit(2) }
-	raw, err := os.ReadFile(*config)
 	mode := flag.Arg(0)
+	if mode == "ui" {
+		if flag.NArg() != 1 {
+			fail("invalid ui arguments")
+		}
+		if err := runUIServer(*listen, *state, *report, *config, *source, *fixtureFile, *staticDir, *authMode, *allowTestOverride); err != nil {
+			fail(err.Error())
+		}
+		return
+	}
+	raw, err := os.ReadFile(*config)
 	gates := mode == "gates"
 	replay := mode == "replay"
 	dispatch := mode == "dispatch" || mode == "dispatch-fixture"

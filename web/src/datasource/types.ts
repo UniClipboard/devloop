@@ -1,0 +1,58 @@
+import type {
+  DevLoopTask,
+  OrgProfile,
+  ProjectItem,
+  RepoItem,
+  TaskLevel,
+} from "@/data/tasks";
+
+export type DataSourceKind = "api" | "fixture" | "custom";
+export type FixtureScenarioName = "default" | "empty" | "uncertain" | "high-tokens";
+
+export interface AuthSession {
+  authenticated: boolean;
+  mode: "cf-access" | "dev-otp";
+  email?: string;
+  org: OrgProfile;
+  logoutUrl?: string;
+}
+
+export interface DaemonStatus {
+  running: boolean;
+  paused: boolean;
+  idleTokens: number;
+  activeSlot: number;
+  maxSlot: number;
+  syncedAt: string;
+}
+
+export interface WorkspaceSnapshot {
+  source: string; // "sqlite" | "fixture" | "custom"
+  org: OrgProfile;
+  projects: ProjectItem[];
+  tasks: DevLoopTask[];
+  daemon: DaemonStatus;
+}
+
+export interface DispatchInput {
+  projectId: string;
+  repoId: string;
+  title: string;
+  level: TaskLevel;
+}
+
+export interface DevLoopDataSource {
+  readonly kind: DataSourceKind;
+  readonly label: string;
+  getSession(): Promise<AuthSession>;
+  requestOtp(email: string): Promise<void>;
+  verifyOtp(email: string, code: string): Promise<{ authenticated: boolean; email: string }>;
+  logout(): Promise<{ logoutUrl?: string }>;
+  getWorkspace(): Promise<WorkspaceSnapshot>;
+  setPaused(paused: boolean): Promise<boolean>;
+  toggleGuiConfirm(taskId: number): Promise<boolean>;
+  resolveUncertain(taskId: number, action: "rebind" | "stop"): Promise<void>;
+  dispatchTask(input: DispatchInput): Promise<DevLoopTask>;
+  addRepo(projectId: string, fullName: string): Promise<RepoItem>;
+  removeRepo(projectId: string, repoId: string): Promise<void>;
+}
