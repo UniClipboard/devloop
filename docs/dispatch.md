@@ -76,7 +76,17 @@ Keep its profile stable. A change to SCOPE selects a different Durable Object.
 
 Stop the old daemon and back up SQLite before upgrading. Startup removes the
 single-slot index and retains existing sessions. Run one service per profile.
-Persist and acknowledge each delivery before scheduling. The oldest offered
+Persist and acknowledge each delivery before scheduling. On startup, after
+relay recovery, and every two minutes using conditional `If-None-Match`
+requests (falling back to five minutes without an ETag), the dispatcher also
+reconciles open repository issues carrying `devloop-dispatch` that are absent
+from local `intake`. Before queueing any reconciled issue, it verifies the
+pinned numeric repository ID and inspects the issue's full `/events` timeline
+to confirm that the latest `labeled`/`unlabeled` event for `devloop-dispatch`
+was `labeled` by the configured numeric `Operator`. Reconciled entries record
+`github-event-<id>` with `Acknowledged: false`, deduplicate against late
+webhook deliveries, and never require manual webhook redelivery or relabeling.
+The oldest offered
 issues start first. Only a revision-zero create offer qualifies. A historical
 issue awaiting repository policy stays pending and is checked again after
 five minutes when capacity exists. No relabeling is required.
@@ -100,11 +110,14 @@ The process budget defaults to eight hours per supervised start.
 
 ## Recovery and acceptance
 
-Run `go vet ./...` and `python3 e2e/run.py`. The dispatch fixture exercises
-migration, duplicate leases, a local scan, limits of two and four, waiting,
-resumption and closure. The JSON receipt records seven distinct starts across
-restarts and the state of each issue after each step. The fixture does not
-exercise a hosted sender, repository policy, Lody GUI or implementation.
+Run `go vet ./...`, `go test ./cmd/devloopd/...` and `python3 e2e/run.py`. The
+dispatch fixture exercises migration, duplicate leases, a local scan, limits of
+two and four, waiting, resumption, closure, missed-webhook reconciliation while
+the relay returns 302 (including non-operator rejection, PR filtering, ETag 304
+and late redelivery deduplication). The JSON receipt records eight distinct
+starts across restarts and the state of each issue after each step. The fixture
+does not exercise a hosted sender, repository policy, Lody GUI or
+implementation.
 
 For a pause, unload the LaunchAgent. Preserve SQLite and the remote queue.
 A starting record without a confirmed binding requires operator inspection.

@@ -88,20 +88,23 @@ func (t intake) save(db *sql.DB, path, prev string, limit int) error {
 
 // Persist queued deliveries before acknowledging them. An unavailable policy
 // or full worker pool must not cause a delivery to be lost.
-func receive(ctx context.Context, db *sql.DB, c Config, path string) (bool, error) {
+func receive(ctx context.Context, db *sql.DB, c Config, path string) (bool, bool, error) {
 	token := os.Getenv("DEVLOOP_CONSUMER")
 	var l Lease
 	code := request(ctx, "POST", c.Relay+"/v1/leases", token, &l)
 	if code != 200 {
-		if code != 204 && ctx.Err() == nil {
+		if code == 204 {
+			return false, true, nil
+		}
+		if ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "relay unavailable", code)
 		}
-		return false, nil
+		return false, false, nil
 	}
 	e := l.Event
 	c.Issue = e.Issue
 	if e.Version != 1 || e.Issue <= 0 || e.Scope != c.Scope || e.Delivery == "" || e.Received <= 0 || l.ID == "" {
-		return false, fmt.Errorf("invalid lease")
+		return false, true, fmt.Errorf("invalid lease")
 	}
 	t := intake{e.Issue, Receipt{Mode: "dispatch", Key: fmt.Sprintf("%d:%d:intake", c.Repository, c.Issue), Delivery: e.Delivery, Received: e.Received, Phase: "pending", Result: "unknown"}}
 	if c.FixtureAPI != "" {
@@ -110,13 +113,13 @@ func receive(ctx context.Context, db *sql.DB, c Config, path string) (bool, erro
 	b, _ := json.Marshal(t.Receipt)
 	res, err := db.Exec("INSERT INTO intake VALUES(?,?,?) ON CONFLICT(issue) DO NOTHING", t.issue, t.Phase, string(b))
 	if err != nil {
-		return false, err
+		return false, true, err
 	}
 	t.Acknowledged = request(ctx, "POST", c.Relay+"/v1/leases/"+l.ID+"/ack", token, nil) == 204
 	if n, _ := res.RowsAffected(); n == 0 {
-		return false, nil
+		return false, true, nil
 	}
-	return true, t.save(db, path, "pending", 0)
+	return true, true, t.save(db, path, "pending", 0)
 }
 
 func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake) error {
@@ -214,7 +217,9 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 			return 2
 		}
 	}
-	var refresh, scanAt time.Time
+	var refresh, scanAt, missedAt time.Time
+	var missedETag string
+	var relayDegraded bool
 	var limit int
 	for ctx.Err() == nil {
 		previous := limit
@@ -228,16 +233,40 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 			scanAt = time.Time{}
 		}
 		added := false
+		relayHealthy := true
 		for i := 0; i < limit; i++ {
-			got, err := receive(ctx, db, c, path)
+			got, ok, err := receive(ctx, db, c, path)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				return 2
+			}
+			if !ok {
+				relayHealthy = false
 			}
 			if !got {
 				break
 			}
 			added = true
+		}
+		if !relayHealthy {
+			relayDegraded = true
+		} else if relayDegraded {
+			relayDegraded = false
+			missedAt = time.Time{}
+			missedETag = ""
+		}
+		if time.Now().After(missedAt) {
+			reconciled, hasETag := reconcileMissed(ctx, db, c, path, &missedETag)
+			if reconciled {
+				added = true
+			}
+			if c.FixtureAPI != "" {
+				missedAt = time.Now().Add(poll)
+			} else if hasETag {
+				missedAt = time.Now().Add(2 * time.Minute)
+			} else {
+				missedAt = time.Now().Add(5 * time.Minute)
+			}
 		}
 		list, err := entries(db)
 		if err != nil {

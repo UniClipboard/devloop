@@ -66,6 +66,10 @@ class GitHub(http.server.BaseHTTPRequestHandler):
             )
             return
         if self.path == "/v1/leases":
+            if relay_status != 200:
+                self.send_response(relay_status)
+                self.end_headers()
+                return
             if not deliveries:
                 self.send_response(204)
                 self.end_headers()
@@ -108,6 +112,40 @@ class GitHub(http.server.BaseHTTPRequestHandler):
                 )
                 for n in offered
             ]
+        elif self.path.startswith("/repos/example-org/demo/issues?"):
+            if not missed_issues:
+                self.send_error(404)
+                return
+            if missed_etag and self.headers.get("If-None-Match") == missed_etag:
+                missed_not_modified[0] += 1
+                self.send_response(304)
+                self.end_headers()
+                return
+            repo_url = f"http://127.0.0.1:{api.server_port}/repos/example-org/demo"
+            obj = []
+            for item in missed_issues:
+                row = dict(
+                    number=item["number"],
+                    repository_url=repo_url,
+                    state=item.get("state", "open"),
+                    labels=[{"name": "devloop-dispatch"}],
+                )
+                if item.get("pr"):
+                    row["pull_request"] = {}
+                obj.append(row)
+            self.send_response(200)
+            if missed_etag:
+                self.send_header("ETag", missed_etag)
+            self.end_headers()
+            self.wfile.write(json.dumps(obj).encode())
+            return
+        elif self.path.startswith("/repos/example-org/demo/issues/") and "/events" in self.path:
+            n = int(self.path.split("/")[5])
+            events = missed_events.get(n, [])
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(events).encode())
+            return
         elif self.path.startswith("/repos/example-org/demo/issues/"):
             n = int(self.path.split("/")[-1])
             if case == "offline_api":
@@ -337,6 +375,11 @@ deliveries = [42]
 offered = set(range(42, 49))
 holds = {}
 closed = set()
+relay_status = 200
+missed_issues = []
+missed_events = {}
+missed_etag = ""
+missed_not_modified = [0]
 
 
 requested_limit = None
@@ -464,11 +507,61 @@ def check_dispatch():
             phases.update({44: "closed", 45: "closed", 46: "closed", 41: "bound"})
             verify(phases)
             closed.clear()
+            # Reconcile missed devloop-dispatch issues even while relay returns 302.
+            global relay_status, missed_etag
+            relay_status = 302
+            missed_etag = '"dispatch-etag-1"'
+            missed_not_modified[0] = 0
+            closed.add(47)
+            offered.update([48, 49, 50])
+            missed_issues.extend(
+                [
+                    dict(number=48),
+                    dict(number=49),
+                    dict(number=50, pr=True),
+                ]
+            )
+            missed_events.update(
+                {
+                    48: [
+                        dict(
+                            id=88048,
+                            event="labeled",
+                            created_at="2026-12-16T07:30:00Z",
+                            label=dict(name="devloop-dispatch"),
+                            actor=dict(id=123, type="User"),
+                        )
+                    ],
+                    49: [
+                        dict(
+                            id=88049,
+                            event="labeled",
+                            created_at="2026-12-16T07:31:00Z",
+                            label=dict(name="devloop-dispatch"),
+                            actor=dict(id=999, type="User"),
+                        )
+                    ],
+                }
+            )
+            phases.update({47: "closed", 48: "bound"})
+            verify(phases)
+            closed.clear()
+            assert snapshots[-1][48]["Delivery"] == "github-event-88048"
+            assert not snapshots[-1][48]["Acknowledged"]
+            assert missed_not_modified[0] >= 1
+            # Late webhook redelivery for #48 after relay recovery must deduplicate cleanly.
+            relay_status = 200
+            deliveries.append(48)
+            verify(phases)
+            assert not deliveries
+            missed_issues.clear()
+            missed_events.clear()
+            missed_etag = ""
             results.append(
                 dict(
                     case=case,
                     exit=4,
-                    starts=7,
+                    starts=8,
                     snapshots=snapshots,
                     reported_limits=reported_limits,
                 )
