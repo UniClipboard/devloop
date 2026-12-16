@@ -81,7 +81,13 @@ issues start first. Only a revision-zero create offer qualifies. A historical
 issue awaiting repository policy stays pending and is checked again after
 five minutes when capacity exists. No relabeling is required.
 
-The positive `-max-parallel` limit defaults to four. Count starting and bound
+The positive `-max-parallel` limit defaults to four. A saved
+[device limit](web-ui.md#per-device-admission-limits) overrides this fallback
+and persists across offline restarts. Lowering the limit leaves existing
+sessions intact. Admission resumes when the active count falls below the
+limit. Raising it allows queued work to be reconsidered on the next poll.
+
+Count starting and bound
 issues, including uncertain starts. Reserve capacity atomically before calling
 Lody. Each coordinator uses its own repository session and worktree. Child
 sessions do not consume an extra issue slot. Closure releases capacity without

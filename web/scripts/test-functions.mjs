@@ -267,6 +267,7 @@ try {
     const sqlite = new DatabaseSync(":memory:");
     sqlite.exec(fs.readFileSync(schemaPath, "utf8"));
     sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0002_lody_workspace.sql"), "utf8"));
+    sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0003_device_limit.sql"), "utf8"));
     const d1 = {
       prepare(sql) {
         return {
@@ -369,7 +370,48 @@ try {
     assert.equal(ws.tasks[0].lodyWorkspaceId, "ws-test");
     assert.equal(ws.tasks[0].deviceId, enrolled.device_id);
 
+    // An offline edit survives stale heartbeats and leaves the other device untouched.
+    sqlite.exec(`INSERT INTO devices(id, name, token_hash, last_seen_at, created_at)
+      VALUES ('dev_other', 'Second', 'synthetic', '2020-01-01', '2020-01-01')`);
+    const setLimit = (id, maxParallel) => handler({
+      request: new Request(`https://ui.example.org/api/v1/devices/${id}/max-parallel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Cf-Access-Jwt-Assertion": validToken },
+        body: JSON.stringify({ maxParallel }),
+      }),
+      env: d1Env,
+    });
+    const workspace = async () => (await handler({
+      request: new Request("https://ui.example.org/api/v1/workspace", {
+        headers: { "Cf-Access-Jwt-Assertion": validToken },
+      }),
+      env: d1Env,
+    })).json();
+    const heartbeat = async (max_parallel) => (await syncHandler(
+      new Request("https://devloop-sync.example.workers.dev/v1/sync/push", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${enrolled.device_token}` },
+        body: JSON.stringify({ device: { max_parallel }, events: [] }),
+      }),
+      { DB: d1 },
+    )).json();
+    assert.equal((await setLimit("dev_other", 2)).status, 204);
+    assert.equal((await setLimit(enrolled.device_id, 7)).status, 204);
+    for (const invalid of [0, -1, 2.5, "3", null, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.equal((await setLimit(enrolled.device_id, invalid)).status, 400);
+    }
+    assert.equal((await setLimit("missing", 1)).status, 404);
+    assert.equal((await heartbeat(4)).desired_max_parallel, 7);
+    const pending = await workspace();
+    assert.equal(pending.daemon.maxSlot, 4);
+    assert.equal(pending.devices.find(d => d.id === "dev_other").desiredMaxParallel, 2);
+    assert.equal(pending.devices.find(d => d.id === enrolled.device_id).desiredMaxParallel, 7);
+    assert.equal((await heartbeat(7)).desired_max_parallel, 7);
+    assert.equal((await workspace()).daemon.maxSlot, 7);
+
     // Pages may roll out while a database is still on the initial schema.
+    sqlite.exec("SAVEPOINT legacy_schema");
+    sqlite.exec("ALTER TABLE devices DROP COLUMN desired_max_parallel");
     sqlite.exec("ALTER TABLE tasks DROP COLUMN lody_workspace_id");
     const legacyRes = await handler({
       request: new Request("https://ui.example.org/api/v1/workspace", {
@@ -381,6 +423,11 @@ try {
     const legacy = await legacyRes.json();
     assert.equal(legacy.tasks[0].session, "sess-88");
     assert.equal(legacy.tasks[0].lodyWorkspaceId, undefined);
+    const legacyDevice = legacy.devices.find(d => d.id === enrolled.device_id);
+    assert.equal(legacyDevice.maxParallel, 7);
+    assert.equal(legacyDevice.desiredMaxParallel, undefined);
+    assert.equal("token_hash" in legacyDevice, false);
+    sqlite.exec("ROLLBACK TO legacy_schema; RELEASE legacy_schema");
 
     // 8e. Revoking device from Web UI removes it and blocks sync worker with 401
     const revRes = await handler({
@@ -391,6 +438,7 @@ try {
       env: d1Env,
     });
     assert.equal(revRes.status, 204);
+    assert.equal((await setLimit(enrolled.device_id, 1)).status, 404);
 
     const blockedPush = await syncHandler(
       new Request("https://devloop-sync.example.workers.dev/v1/sync/commands", {

@@ -522,3 +522,29 @@ html, body, #root {
   flex-direction: column;
   gap: 14px;
 }
+
+.dl-device-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.dl-device-limit {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--ink-2);
+}
+.dl-device-limit input {
+  width: 72px;
+  margin-left: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 6px;
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+}
+.dl-device-limit [role="alert"] {
+  color: var(--aui-red, #d92d20);
+}

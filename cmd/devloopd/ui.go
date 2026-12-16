@@ -148,6 +148,7 @@ func NewSQLiteWorkspaceStore(db *sql.DB, reportPath string, org UIOrg, seedProje
 
 func (s *SQLiteWorkspaceStore) initTables() error {
 	stmts := []string{
+		limitSchema,
 		`CREATE TABLE IF NOT EXISTS ui_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS ui_projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS ui_repos (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, full_name TEXT NOT NULL, repo_num_id INTEGER NOT NULL, default_branch TEXT NOT NULL)`,
@@ -323,6 +324,10 @@ func (s *SQLiteWorkspaceStore) Snapshot() (UIWorkspaceSnapshot, error) {
 		tasks = []UITask{}
 	}
 
+	var maxSlot int
+	if err := s.db.QueryRow(`SELECT coalesce(applied, 1) FROM dispatch_limit WHERE id=1`).Scan(&maxSlot); err != nil {
+		return UIWorkspaceSnapshot{}, err
+	}
 	var pausedVal string
 	paused := s.db.QueryRow(`SELECT value FROM ui_state WHERE key='paused'`).Scan(&pausedVal) == nil && pausedVal == "1"
 
@@ -344,7 +349,7 @@ func (s *SQLiteWorkspaceStore) Snapshot() (UIWorkspaceSnapshot, error) {
 			Paused:     paused,
 			IdleTokens: 0,
 			ActiveSlot: activeCount,
-			MaxSlot:    1,
+			MaxSlot:    maxSlot,
 			SyncedAt:   time.Now().UTC().Format(time.RFC3339),
 		},
 	}, nil
