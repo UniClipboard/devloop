@@ -55,26 +55,82 @@ type UIRevision struct {
 	Error      string         `json:"error,omitempty"`
 }
 
+type UIGateObservation struct {
+	Gate        int    `json:"gate"`
+	Result      string `json:"result"` // "passed" | "failed" | "blocked" | "running"
+	Harness     string `json:"harness,omitempty"`
+	Execution   string `json:"execution,omitempty"`
+	Environment string `json:"environment,omitempty"`
+	Head        string `json:"head,omitempty"`
+	Actor       string `json:"actor,omitempty"`
+	Time        string `json:"time,omitempty"`
+}
+
+type UIWorkflowEvent struct {
+	Revision  int    `json:"revision"`
+	Action    string `json:"action"`
+	FromPhase string `json:"fromPhase,omitempty"`
+	ToPhase   string `json:"toPhase,omitempty"`
+	Actor     string `json:"actor,omitempty"`
+	At        string `json:"at,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Gate      int    `json:"gate,omitempty"`
+	Result    string `json:"result,omitempty"`
+	Summary   string `json:"summary,omitempty"`
+}
+
+type UILiveSession struct {
+	ID             string `json:"id"`
+	Title          string `json:"title,omitempty"`
+	State          string `json:"state"` // "busy" | "idle" | "unknown"
+	MachineOnline  *bool  `json:"machineOnline,omitempty"`
+	Branch         string `json:"branch,omitempty"`
+	LastActivityAt string `json:"lastActivityAt,omitempty"`
+	SettledAt      string `json:"settledAt,omitempty"`
+	LatestSummary  string `json:"latestSummary,omitempty"`
+	ObservedAt     string `json:"observedAt,omitempty"`
+}
+
+type UITaskProgress struct {
+	Phase               string              `json:"phase,omitempty"`
+	Owner               string              `json:"owner,omitempty"`
+	Generation          int                 `json:"generation,omitempty"`
+	LeaseUntil          string              `json:"leaseUntil,omitempty"`
+	ActivityAt          string              `json:"activityAt,omitempty"`
+	Plan                string              `json:"plan,omitempty"`
+	Blockers            []string            `json:"blockers,omitempty"`
+	MissingCapabilities []string            `json:"missingCapabilities,omitempty"`
+	MissingChannels     []string            `json:"missingChannels,omitempty"`
+	Actions             []string            `json:"actions,omitempty"`
+	FirstFailure        string              `json:"firstFailure,omitempty"`
+	Repairs             map[string]int      `json:"repairs,omitempty"`
+	Gates               []UIGateObservation `json:"gates,omitempty"`
+	Events              []UIWorkflowEvent   `json:"events,omitempty"`
+	LiveSession         *UILiveSession      `json:"liveSession,omitempty"`
+	ChildSessions       []UILiveSession     `json:"childSessions,omitempty"`
+}
+
 type UITask struct {
-	ID                int          `json:"id"`
-	ProjectID         string       `json:"projectId"`
-	RepoID            string       `json:"repoId"`
-	Level             string       `json:"level"` // "L1" | "L2" | "L3"
-	Group             string       `json:"group"` // "running" | "attention" | "completed" | "queued"
-	Title             string       `json:"title"`
-	Subtitle          string       `json:"subtitle"`
-	Session           string       `json:"session"`
-	LodyWorkspaceSlug string       `json:"lodyWorkspaceSlug,omitempty"`
-	LodyWorkspaceID   string       `json:"lodyWorkspaceId,omitempty"`
-	PR                string       `json:"pr"`
-	ExecutionKey      string       `json:"executionKey"`
-	DeliveryGuid      string       `json:"deliveryGuid"`
-	Revisions         int          `json:"revisions"`
-	Tokens            *int         `json:"tokens"`
-	Elapsed           string       `json:"elapsed"`
-	GuiConfirmed      bool         `json:"guiConfirmed"`
-	Gate1Approved     bool         `json:"gate1Approved"`
-	RevHistory        []UIRevision `json:"revHistory"`
+	ID                int             `json:"id"`
+	ProjectID         string          `json:"projectId"`
+	RepoID            string          `json:"repoId"`
+	Level             string          `json:"level"` // "L1" | "L2" | "L3"
+	Group             string          `json:"group"` // "running" | "attention" | "completed" | "queued"
+	Phase             string          `json:"phase,omitempty"`
+	Title             string          `json:"title"`
+	Subtitle          string          `json:"subtitle"`
+	Session           string          `json:"session"`
+	LodyWorkspaceSlug string          `json:"lodyWorkspaceSlug,omitempty"`
+	LodyWorkspaceID   string          `json:"lodyWorkspaceId,omitempty"`
+	PR                string          `json:"pr"`
+	ExecutionKey      string          `json:"executionKey"`
+	DeliveryGuid      string          `json:"deliveryGuid"`
+	Revisions         int             `json:"revisions"`
+	Tokens            *int            `json:"tokens"`
+	Elapsed           string          `json:"elapsed"`
+	Gate1Approved     bool            `json:"gate1Approved"`
+	RevHistory        []UIRevision    `json:"revHistory"`
+	Progress          *UITaskProgress `json:"progress,omitempty"`
 }
 
 type UIDaemonStatus struct {
@@ -99,7 +155,6 @@ type UIWorkspaceSnapshot struct {
 type WorkspaceStore interface {
 	Snapshot() (UIWorkspaceSnapshot, error)
 	SetPaused(paused bool) error
-	ToggleGUIConfirm(taskID int) (bool, error)
 	ResolveUncertain(taskID int, action string) error
 	DispatchTask(projectID, repoID, title, level string) (UITask, error)
 	AddRepo(projectID, fullName string) (UIRepo, error)
@@ -223,13 +278,12 @@ type taskAnnotation struct {
 	RepoID        string
 	Title         string
 	Level         string
-	GuiConfirmed  bool
 	Gate1Approved bool
 }
 
 func (s *SQLiteWorkspaceStore) loadAnnotationsLocked() map[int]taskAnnotation {
 	out := map[int]taskAnnotation{}
-	rows, err := s.db.Query(`SELECT issue, coalesce(project_id,''), coalesce(repo_id,''), coalesce(title,''), coalesce(level,''), gui_confirmed, gate1_approved FROM ui_annotations`)
+	rows, err := s.db.Query(`SELECT issue, coalesce(project_id,''), coalesce(repo_id,''), coalesce(title,''), coalesce(level,''), gate1_approved FROM ui_annotations`)
 	if err != nil {
 		return out
 	}
@@ -237,9 +291,8 @@ func (s *SQLiteWorkspaceStore) loadAnnotationsLocked() map[int]taskAnnotation {
 	for rows.Next() {
 		var issue int
 		var a taskAnnotation
-		var gui, gate int
-		if rows.Scan(&issue, &a.ProjectID, &a.RepoID, &a.Title, &a.Level, &gui, &gate) == nil {
-			a.GuiConfirmed = gui == 1
+		var gate int
+		if rows.Scan(&issue, &a.ProjectID, &a.RepoID, &a.Title, &a.Level, &gate) == nil {
 			a.Gate1Approved = gate == 1
 			out[issue] = a
 		}
@@ -395,7 +448,7 @@ func receiptToUITask(
 	switch phase {
 	case "bound":
 		group = "running"
-	case "starting":
+	case "starting", "waiting":
 		group = "attention"
 	case "closed", "passed", "skipped", "stopped":
 		group = "completed"
@@ -431,11 +484,6 @@ func receiptToUITask(
 		}
 	}
 	subtitle := humanReason(phase, r.Reason)
-
-	guiConfirmed := a.GuiConfirmed
-	if r.GUI != nil && *r.GUI {
-		guiConfirmed = true
-	}
 
 	revs := 0
 	var revHist []UIRevision
@@ -493,6 +541,7 @@ func receiptToUITask(
 		RepoID:        repoID,
 		Level:         level,
 		Group:         group,
+		Phase:         phase,
 		Title:         title,
 		Subtitle:      subtitle,
 		Session:       session,
@@ -502,7 +551,6 @@ func receiptToUITask(
 		Revisions:     revs,
 		Tokens:        r.Tokens,
 		Elapsed:       elapsed,
-		GuiConfirmed:  guiConfirmed,
 		Gate1Approved: a.Gate1Approved,
 		RevHistory:    revHist,
 	}
@@ -517,19 +565,6 @@ func (s *SQLiteWorkspaceStore) SetPaused(paused bool) error {
 	}
 	_, err := s.db.Exec(`INSERT INTO ui_state(key,value) VALUES('paused',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, v)
 	return err
-}
-
-func (s *SQLiteWorkspaceStore) ToggleGUIConfirm(taskID int) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var cur int
-	_ = s.db.QueryRow(`SELECT gui_confirmed FROM ui_annotations WHERE issue=?`, taskID).Scan(&cur)
-	next := 1
-	if cur == 1 {
-		next = 0
-	}
-	_, err := s.db.Exec(`INSERT INTO ui_annotations(issue,gui_confirmed) VALUES(?,?) ON CONFLICT(issue) DO UPDATE SET gui_confirmed=excluded.gui_confirmed`, taskID, next)
-	return next == 1, err
 }
 
 func (s *SQLiteWorkspaceStore) ResolveUncertain(taskID int, action string) error {
@@ -597,7 +632,7 @@ func (s *SQLiteWorkspaceStore) DispatchTask(projectID, repoID, title, level stri
 	if _, err := s.db.Exec(`INSERT INTO intake(issue,phase,receipt) VALUES(?,?,?)`, nextID, r.Phase, string(b)); err != nil {
 		return UITask{}, err
 	}
-	_, err := s.db.Exec(`INSERT INTO ui_annotations(issue,project_id,repo_id,title,level,gui_confirmed,gate1_approved) VALUES(?,?,?,?,?,0,0)
+	_, err := s.db.Exec(`INSERT INTO ui_annotations(issue,project_id,repo_id,title,level,gate1_approved) VALUES(?,?,?,?,?,0)
 		ON CONFLICT(issue) DO UPDATE SET project_id=excluded.project_id, repo_id=excluded.repo_id, title=excluded.title, level=excluded.level`,
 		nextID, projectID, repoID, title, level)
 	if err != nil {
@@ -702,18 +737,6 @@ func (f *FixtureWorkspaceStore) SetPaused(paused bool) error {
 	f.current.Daemon.Paused = paused
 	f.current.Daemon.Running = !paused
 	return nil
-}
-
-func (f *FixtureWorkspaceStore) ToggleGUIConfirm(taskID int) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for i := range f.current.Tasks {
-		if f.current.Tasks[i].ID == taskID {
-			f.current.Tasks[i].GuiConfirmed = !f.current.Tasks[i].GuiConfirmed
-			return f.current.Tasks[i].GuiConfirmed, nil
-		}
-	}
-	return false, errors.New("task not found")
 }
 
 func (f *FixtureWorkspaceStore) ResolveUncertain(taskID int, action string) error {
@@ -832,6 +855,8 @@ type UIServerOptions struct {
 	StaticDir         string
 	AllowTestOverride bool // MUST only be enabled on loopback test runs
 	Org               UIOrg
+	Enricher          *issueEnricher
+	LodyEnricher      *lodySessionEnricher
 }
 
 type uiServer struct {
@@ -843,6 +868,8 @@ type uiServer struct {
 	staticDir    string
 	allowTest    bool
 	org          UIOrg
+	enricher     *issueEnricher
+	lodyEnricher *lodySessionEnricher
 }
 
 func newUIHandler(opts UIServerOptions) http.Handler {
@@ -853,6 +880,8 @@ func newUIHandler(opts UIServerOptions) http.Handler {
 		staticDir:    opts.StaticDir,
 		allowTest:    opts.AllowTestOverride,
 		org:          opts.Org,
+		enricher:     opts.Enricher,
+		lodyEnricher: opts.LodyEnricher,
 	}
 	if fs, ok := opts.Store.(*FixtureWorkspaceStore); ok {
 		s.fixtureStore = fs
@@ -955,6 +984,9 @@ func newUIHandler(opts UIServerOptions) http.Handler {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
+		if snap.Source == "sqlite" && s.enricher != nil {
+			snap.Tasks = s.enricher.enrichTasksCachedOnly(snap.Tasks)
+		}
 		snap.Org.OwnerEmail = email
 		sort.SliceStable(snap.Tasks, func(i, j int) bool { return snap.Tasks[i].ID > snap.Tasks[j].ID })
 		writeJSON(w, 200, snap)
@@ -973,20 +1005,6 @@ func newUIHandler(opts UIServerOptions) http.Handler {
 			return
 		}
 		writeJSON(w, 200, map[string]bool{"paused": body.Paused})
-	}))
-
-	mux.HandleFunc("POST /api/v1/tasks/{id}/gui-confirm", guard(func(w http.ResponseWriter, r *http.Request, _ string) {
-		id, err := strconv.Atoi(r.PathValue("id"))
-		if err != nil || id <= 0 {
-			writeJSON(w, 400, map[string]string{"error": "invalid task id"})
-			return
-		}
-		confirmed, err := s.activeStore().ToggleGUIConfirm(id)
-		if err != nil {
-			writeJSON(w, 404, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, 200, map[string]any{"id": id, "guiConfirmed": confirmed})
 	}))
 
 	mux.HandleFunc("POST /api/v1/tasks/{id}/resolve", guard(func(w http.ResponseWriter, r *http.Request, _ string) {
@@ -1167,7 +1185,7 @@ func defaultFixtureSnapshot() UIWorkspaceSnapshot {
 				ID: 41, ProjectID: "proj-clipboard", RepoID: "repo-core", Level: "L2", Group: "completed",
 				Title: "补齐 X-Hub-Signature-256 常量时间签名校验", Subtitle: "PR #119 已合并",
 				Session: "lody-sess-041c", PR: "PR #119 · 已合并", ExecutionKey: "202:41:intake", DeliveryGuid: "deliv-7e11-0041",
-				Revisions: 4, Tokens: &tok41, Elapsed: "34m", GuiConfirmed: true, Gate1Approved: true,
+				Revisions: 4, Tokens: &tok41, Elapsed: "34m", Gate1Approved: true,
 				RevHistory: []UIRevision{
 					{Rev: 1, Name: "Rev 1 · 方案", Summary: "22k tok", Status: "success", Tokens: 22000, DurationMs: 240000},
 				},
@@ -1227,6 +1245,8 @@ func runUIServer(addr, statePath, reportPath, configPath, source, fixtureFile, s
 	}
 
 	var store WorkspaceStore
+	var enricher *issueEnricher
+	var lodyEnricher *lodySessionEnricher
 	switch source {
 	case "sqlite":
 		if statePath == "" {
@@ -1254,6 +1274,12 @@ func runUIServer(addr, statePath, reportPath, configPath, source, fixtureFile, s
 		}
 		st.lodyWorkspaceID = profile.Workspace
 		st.lodyWorkspaceSlug = lodyWorkspaceSlug(profile)
+		if profile.Name != "" {
+			if enr, err := newIssueEnricher(db, profile.Name, nil); err == nil {
+				enricher = enr
+			}
+		}
+		lodyEnricher = newLodySessionEnricher(profile, nil)
 		store = st
 	case "fixture":
 		seed := defaultFixtureSnapshot()
@@ -1277,6 +1303,8 @@ func runUIServer(addr, statePath, reportPath, configPath, source, fixtureFile, s
 		StaticDir:         staticDir,
 		AllowTestOverride: allowTestOverride,
 		Org:               org,
+		Enricher:          enricher,
+		LodyEnricher:      lodyEnricher,
 	})
 	srv := http.Server{
 		Addr:         addr,

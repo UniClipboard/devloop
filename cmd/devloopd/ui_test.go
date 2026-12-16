@@ -64,14 +64,8 @@ func TestSQLiteWorkspaceStore_ReadsRealIntakeAndMutates(t *testing.T) {
 	if snap.Tasks[0].ID != 43 || snap.Tasks[0].Group != "attention" || snap.Tasks[0].Tokens != nil {
 		t.Fatalf("expected #43 attention with nil unknown tokens, got %+v", snap.Tasks[0])
 	}
-	if snap.Tasks[1].ID != 42 || snap.Tasks[1].Group != "running" || snap.Tasks[1].Tokens == nil || *snap.Tasks[1].Tokens != 64000 || snap.Tasks[1].GuiConfirmed {
-		t.Fatalf("expected #42 running with 64000 tokens and unconfirmed GUI, got %+v", snap.Tasks[1])
-	}
-
-	// GUI confirmation persists
-	confirmed, err := store.ToggleGUIConfirm(42)
-	if err != nil || !confirmed {
-		t.Fatalf("expected gui confirmed=true, got %v err=%v", confirmed, err)
+	if snap.Tasks[1].ID != 42 || snap.Tasks[1].Group != "running" || snap.Tasks[1].Tokens == nil || *snap.Tasks[1].Tokens != 64000 {
+		t.Fatalf("expected #42 running with 64000 tokens, got %+v", snap.Tasks[1])
 	}
 
 	// Resolve uncertain #43 -> stop

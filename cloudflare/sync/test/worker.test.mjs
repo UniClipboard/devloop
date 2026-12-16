@@ -10,6 +10,7 @@ function createLocalD1(schemaPath) {
   sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0002_lody_workspace.sql"), "utf8"));
   sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0003_device_limit.sql"), "utf8"));
   sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0004_lody_workspace_slug.sql"), "utf8"));
+  sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0005_task_progress.sql"), "utf8"));
 
   return {
     sqlite,
@@ -145,7 +146,13 @@ const pushPayload = {
           revisions: 2,
           tokens: 64000,
           elapsed: "4m",
-          guiConfirmed: false,
+          progress: {
+            phase: "in-progress",
+            blockers: ["external"],
+            missingChannels: ["copr-stable"],
+            actions: ["unblock"],
+            liveSession: { id: "lody-sess-42", state: "idle", branch: "intake-42" },
+          },
         },
         {
           id: 43,
@@ -193,13 +200,23 @@ const p2 = await push2.json();
 assert.equal(p2.accepted, 0);
 assert.equal(p2.deduplicated, 1);
 
-// Verify unknown tokens stayed NULL in D1
+// Verify structured progress persisted and unknown tokens stayed NULL in D1
+const task42 = await db
+  .prepare(`SELECT phase, progress_json FROM tasks WHERE task_key = ?`)
+  .bind(`${enrolled.device_id}:42`)
+  .first();
+assert.equal(task42.phase, "bound");
+const prog42 = JSON.parse(task42.progress_json);
+assert.deepEqual(prog42.blockers, ["external"]);
+assert.equal(prog42.liveSession.branch, "intake-42");
+
 const task43 = await db
-  .prepare(`SELECT tokens, task_group FROM tasks WHERE task_key = ?`)
+  .prepare(`SELECT tokens, task_group, progress_json FROM tasks WHERE task_key = ?`)
   .bind(`${enrolled.device_id}:43`)
   .first();
 assert.equal(task43.tokens, null);
 assert.equal(task43.task_group, "queued");
+assert.equal(task43.progress_json, null);
 
 // 4. Cloud -> Device offline command queue + delivery + ack
 await db

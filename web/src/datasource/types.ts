@@ -83,7 +83,6 @@ export interface DevLoopDataSource {
   logout(): Promise<{ logoutUrl?: string }>;
   getWorkspace(): Promise<WorkspaceSnapshot>;
   setPaused(paused: boolean): Promise<boolean>;
-  toggleGuiConfirm(taskId: number): Promise<boolean>;
   resolveUncertain(taskId: number, action: "rebind" | "stop"): Promise<void>;
   dispatchTask(input: DispatchInput): Promise<DevLoopTask>;
   addRepo(projectId: string, fullName: string): Promise<RepoItem>;

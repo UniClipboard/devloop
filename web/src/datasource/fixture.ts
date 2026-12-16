@@ -154,13 +154,6 @@ export class FixtureDataSource implements DevLoopDataSource {
     return paused;
   }
 
-  async toggleGuiConfirm(taskId: number): Promise<boolean> {
-    const task = this.snapshot.tasks.find((t) => t.id === taskId);
-    if (!task) throw new Error("task not found");
-    task.guiConfirmed = !task.guiConfirmed;
-    return task.guiConfirmed;
-  }
-
   async resolveUncertain(taskId: number, action: "rebind" | "stop"): Promise<void> {
     const task = this.snapshot.tasks.find((t) => t.id === taskId);
     if (!task) throw new Error("task not found");
@@ -202,7 +195,6 @@ export class FixtureDataSource implements DevLoopDataSource {
       revisions: 0,
       tokens: null,
       elapsed: "—",
-      guiConfirmed: false,
       gate1Approved: false,
       revHistory: [],
     };

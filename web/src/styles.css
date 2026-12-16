@@ -59,10 +59,10 @@ html, body, #root {
   font-variant-numeric: tabular-nums;
 }
 
-/* Shell Layout: Linear-inspired hairline 3-column workbench */
+/* Shell Layout: Linear-inspired 2-column workbench (Sidebar + Main List / Full Task Detail Page) */
 .dl-shell {
   display: grid;
-  grid-template-columns: 232px 1fr 446px;
+  grid-template-columns: 232px 1fr;
   height: 100vh;
   overflow: hidden;
 }
@@ -427,33 +427,82 @@ html, body, #root {
   background: var(--accent);
 }
 
-/* Right Detail Inspector */
-.dl-drawer {
-  background: var(--sidebar);
-  border-left: 1px solid var(--border);
+/* Full Task Detail Page */
+.dl-detail-page {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   overflow: hidden;
+  background: var(--bg);
 }
 
-.dl-drawer-top {
-  height: 48px;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.dl-drawer-body {
-  padding: 18px;
-  overflow-y: auto;
+.dl-detail-scroll {
   flex: 1;
+  overflow-y: auto;
+  padding: 20px 28px 40px;
+}
+
+.dl-detail-container {
+  max-width: 1180px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.dl-detail-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.dl-detail-hero-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 420px;
+}
+
+.dl-detail-kpis {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.dl-detail-kpi {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 14px;
+  min-width: 92px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dl-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.dl-detail-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+@media (max-width: 980px) {
+  .dl-detail-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .dl-kv-grid {

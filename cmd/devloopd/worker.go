@@ -103,7 +103,7 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 		planning := false
 		for _, label := range issue.Labels {
 			switch label.Name {
-			case "blocked:decision", "blocked:visual", "status:needs-decision", "status:ready-for-test":
+			case "blocked:decision", "blocked:visual", "blocked:external", "status:needs-decision", "status:ready-for-test":
 				return "waiting"
 			case "status:planning":
 				planning = true

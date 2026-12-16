@@ -76,9 +76,9 @@ func TestCloudSyncAgentOfflineBufferDrainAndCommands(t *testing.T) {
 			var cmds []cloudDeviceCommand
 			if sendCmd.CompareAndSwap(true, false) {
 				cmds = append(cmds, cloudDeviceCommand{
-					ID:      "cmd_gui_42",
-					Command: "gui_confirm",
-					Payload: map[string]any{"task_id": 42},
+					ID:      "cmd_resume_1",
+					Command: "resume",
+					Payload: map[string]any{"paused": false},
 				})
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -88,9 +88,9 @@ func TestCloudSyncAgentOfflineBufferDrainAndCommands(t *testing.T) {
 				Accepted: len(req.Events),
 				Commands: cmds,
 			})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/sync/commands/cmd_gui_42/ack":
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/sync/commands/cmd_resume_1/ack":
 			mu.Lock()
-			ackedCmds = append(ackedCmds, "cmd_gui_42")
+			ackedCmds = append(ackedCmds, "cmd_resume_1")
 			mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"ok":true}`))
@@ -118,7 +118,7 @@ func TestCloudSyncAgentOfflineBufferDrainAndCommands(t *testing.T) {
 	}
 
 	// 2. Local mutation while still offline stages a second event in order
-	if _, err := store.ToggleGUIConfirm(42); err != nil {
+	if err := store.SetPaused(true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := agent.syncOnce(context.Background(), false); err == nil {
