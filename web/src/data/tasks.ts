@@ -75,6 +75,7 @@ export interface DevLoopTask {
   title: string;
   subtitle: string;
   session: string;
+  lodyWorkspaceId?: string;
   pr: string;
   executionKey: string;
   deliveryGuid: string;
@@ -117,6 +118,7 @@ export const INITIAL_TASKS: DevLoopTask[] = [
     title: "为 Relay 轮询增加确定性重试预算控制",
     subtitle: "编码实现中 · lody-sess-042a",
     session: "lody-sess-042a",
+    lodyWorkspaceId: "ws-demo",
     pr: "PR #122（草稿）",
     executionKey: "202:42:intake",
     deliveryGuid: "deliv-8f3a-0042",

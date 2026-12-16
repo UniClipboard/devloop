@@ -399,8 +399,8 @@ export function createApiHandler(options?: {
     const [devRows, projRows, repoRows, taskRows] = await Promise.all([
       db
         .prepare(
-          `SELECT id, name, hostname, os, arch, status, paused, max_parallel, desired_max_parallel, last_seen_at, revoked_at
-           FROM devices
+          // Read pre-migration devices too. Only expose the DeviceItem fields mapped below.
+          `SELECT * FROM devices
            WHERE revoked_at IS NULL
            ORDER BY created_at ASC`,
         )
@@ -417,10 +417,8 @@ export function createApiHandler(options?: {
         .all<Record<string, unknown>>(),
       db
         .prepare(
-          `SELECT task_key, device_id, issue_id, project_id, repo_id, level, task_group, phase,
-                  title, subtitle, session, pr, execution_key, delivery_guid,
-                  revisions, tokens, elapsed, gui_confirmed, gate1_approved, rev_history_json
-           FROM tasks
+          // Pages can update before D1 adds the optional lody_workspace_id column.
+          `SELECT * FROM tasks
            ORDER BY updated_at DESC, issue_id DESC`,
         )
         .all<Record<string, unknown>>(),
@@ -505,7 +503,7 @@ export function createApiHandler(options?: {
       return {
         id: Number(r.issue_id) || 0,
         projectId: String(r.project_id || projects[0].id),
-        repoId: String(r.repo_id || projects[0].repos[0]?.id || "repo-default"),
+        repoId: String(r.repo_id || "repo-default"),
         deviceId: devId,
         deviceName: deviceNameById.get(devId) || devId,
         level: lvl === "L1" || lvl === "L3" ? lvl : "L2",
@@ -516,6 +514,7 @@ export function createApiHandler(options?: {
         title: String(r.title || `Issue #${r.issue_id}`),
         subtitle: String(r.subtitle || ""),
         session: String(r.session || "—"),
+        lodyWorkspaceId: String(r.lody_workspace_id || "") || undefined,
         pr: String(r.pr || "—"),
         executionKey: String(r.execution_key || ""),
         deliveryGuid: String(r.delivery_guid || ""),

@@ -63,6 +63,47 @@ const GROUPS: { id: TaskGroup; label: string }[] = [
   { id: "queued", label: "排队等待中" },
 ];
 
+function taskKey(task: DevLoopTask) {
+  return JSON.stringify([task.deviceId, task.repoId, task.id]);
+}
+
+function githubIssueUrl(task: DevLoopTask, repo?: RepoItem) {
+  if (!repo || repo.id === "repo-default" || !Number.isSafeInteger(task.id) || task.id <= 0) return;
+  // UI dispatch allocates a local number before a GitHub issue exists.
+  if (/^(ui-dispatch-|deliv-(ui|pages|cloud)-)/.test(task.deliveryGuid)) return;
+  const repoNumber = Number(task.executionKey.split(":")[0]);
+  if (repoNumber && repo.repoNumId && repoNumber !== repo.repoNumId) return;
+  if (!/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/.test(repo.fullName) || /\/\.{1,2}$/.test(repo.fullName)) return;
+  return `https://github.com/${repo.fullName}/issues/${task.id}`;
+}
+
+function TaskLinks({ task, repo }: { task: DevLoopTask; repo?: RepoItem }) {
+  const { session, lodyWorkspaceId } = task;
+  const workspace = lodyWorkspaceId ? `?workspace=${encodeURIComponent(lodyWorkspaceId)}` : "";
+  const lody = session && /^[a-zA-Z0-9_-]+$/.test(session) ? `lody://session/${session}${workspace}` : undefined;
+  const github = githubIssueUrl(task, repo);
+
+  return (
+    <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+      {lody ? (
+        <a className="ui-button" data-variant="ghost" data-size="sm" href={lody} title="在 Lody 中打开会话">
+          Lody ↗
+        </a>
+      ) : (
+        <Button variant="ghost" size="sm" disabled title="尚未绑定 Lody 会话">Lody ↗</Button>
+      )}
+      {github ? (
+        <a className="ui-button" data-variant="ghost" data-size="sm" href={github}
+          target="_blank" rel="noopener noreferrer" title="在 GitHub 中打开 Issue">
+          GitHub ↗
+        </a>
+      ) : (
+        <Button variant="ghost" size="sm" disabled title="无法确定关联的 GitHub Issue">GitHub ↗</Button>
+      )}
+    </div>
+  );
+}
+
 export function App() {
   const params = new URLSearchParams(window.location.search);
   const initView = params.get("view") || "";
@@ -88,7 +129,8 @@ export function App() {
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(initRepo);
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
   const [levelFilter, setLevelFilter] = useState<LevelFilter>("ALL");
-  const [selectedId, setSelectedId] = useState<number>(initTask);
+  const [selection, setSelection] = useState({ id: initTask, key: "" });
+  const selectedId = selection.id;
   const [sortByTokens, setSortByTokens] = useState(false);
 
   // Dispatch modal
@@ -285,7 +327,7 @@ export function App() {
         const r = p.repos.find((x) => x.id === id);
         if (r) return r;
       }
-      return projects[0]?.repos[0];
+      return undefined;
     },
     [projects],
   );
@@ -358,9 +400,10 @@ export function App() {
   const orgRunningCount = tasks.filter((t) => t.group === "running").length;
   const orgAttentionCount = tasks.filter((t) => t.group === "attention").length;
 
+  const matchesSelection = (t: DevLoopTask) => selection.key ? taskKey(t) === selection.key : t.id === selectedId;
   const selectedTask: DevLoopTask | undefined =
-    visibleTasks.find((t) => t.id === selectedId) ??
-    scopedTasks.find((t) => t.id === selectedId) ??
+    visibleTasks.find(matchesSelection) ??
+    scopedTasks.find(matchesSelection) ??
     visibleTasks[0] ??
     tasks[0];
 
@@ -422,7 +465,7 @@ export function App() {
       title: newTitle.trim(),
       level: newLevel,
     });
-    setSelectedId(created.id);
+    setSelection({ id: created.id, key: taskKey(created) });
     setNewTitle("");
     setDispatchOpen(false);
     await refreshWorkspace();
@@ -536,10 +579,10 @@ export function App() {
 
     return (
       <div
-        key={t.id}
+        key={taskKey(t)}
         data-testid={`task-row-${t.id}`}
-        className={`dl-row ${selectedTask && t.id === selectedTask.id ? "is-selected" : ""}`}
-        onClick={() => setSelectedId(t.id)}
+        className={`dl-row ${t === selectedTask ? "is-selected" : ""}`}
+        onClick={() => setSelection({ id: t.id, key: taskKey(t) })}
       >
         <div
           className="mono"
@@ -1049,7 +1092,7 @@ export function App() {
               .filter((t) => t.tokens)
               .map((t) => (
                 <div
-                  key={t.id}
+                  key={taskKey(t)}
                   style={{
                     width: `${((t.tokens! / Math.max(totalTokens, 1)) * 100).toFixed(1)}%`,
                     background:
@@ -1129,14 +1172,7 @@ export function App() {
                   {selectedTask.level}
                 </Badge>
               </div>
-              <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-                <Button variant="ghost" size="sm">
-                  Lody ↗
-                </Button>
-                <Button variant="ghost" size="sm">
-                  GitHub ↗
-                </Button>
-              </div>
+              <TaskLinks task={selectedTask} repo={selectedTaskRepo} />
             </div>
 
             <div className="dl-drawer-body">

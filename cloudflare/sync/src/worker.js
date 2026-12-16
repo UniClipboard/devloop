@@ -149,10 +149,10 @@ async function upsertTask(db, deviceId, task, defaultProjId, defaultRepoId, time
     .prepare(
       `INSERT INTO tasks(
          task_key, device_id, issue_id, project_id, repo_id,
-         level, task_group, phase, title, subtitle, session, pr,
+         level, task_group, phase, title, subtitle, session, lody_workspace_id, pr,
          execution_key, delivery_guid, revisions, tokens, elapsed,
          gui_confirmed, gate1_approved, rev_history_json, updated_at
-       ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(task_key) DO UPDATE SET
          project_id = excluded.project_id,
          repo_id = excluded.repo_id,
@@ -162,6 +162,7 @@ async function upsertTask(db, deviceId, task, defaultProjId, defaultRepoId, time
          title = excluded.title,
          subtitle = excluded.subtitle,
          session = excluded.session,
+         lody_workspace_id = excluded.lody_workspace_id,
          pr = excluded.pr,
          execution_key = excluded.execution_key,
          delivery_guid = excluded.delivery_guid,
@@ -185,6 +186,7 @@ async function upsertTask(db, deviceId, task, defaultProjId, defaultRepoId, time
       title,
       subtitle,
       session,
+      task.lodyWorkspaceId || null,
       pr,
       executionKey,
       deliveryGuid,
