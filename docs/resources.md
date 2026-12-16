@@ -178,6 +178,8 @@ commands for delivery. Match both rename paths against base policy using the
 merge-base diff. Archive the candidate tree directly from Git objects. All jobs
 share one source digest. Uncommitted files never enter this archive.
 
+Only the requested device and VM providers run during verification. Emulator-only Android checks query boot state only for emulator-prefixed serials. Full discovery remains available via `devloop resource list`.
+
 Each profile needs one machine with all required capabilities. The controller
 maps `win32` to Windows. It supports platform constraints, discovered tool tags
 and up to one ready VM or device per profile. Unrecognized capabilities fail

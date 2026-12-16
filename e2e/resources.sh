@@ -49,6 +49,12 @@ SH
 cat > ../bin/native <<'SH'
 #!/bin/sh
 set -eu
+if test -n "${CHECK_PROBES:-}"; then
+    case "${0##*/}:$*" in
+        "xcrun:simctl "*|"adb:devices -l"|"adb:-s emulator-"*) ;;
+        *) touch "$CHECK_PROBES" ;;
+    esac
+fi
 case "${0##*/}" in
 pgrep) exit 0 ;;
 utmctl) printf 'UUID Status Name\nprivate-u started Linux ARM\nprivate-z stopped Linux x86\n' ;;
@@ -181,7 +187,9 @@ echo dirty > input
 cat > ../commands.json <<'JSON'
 {"phone":["sh","-ec","test \"$DEVLOOP_RESOURCE_KIND\" = ios-simulator && test \"$(cat input)\" = candidate; echo \"$DEVLOOP_RESOURCE_NODE\" > \"$DEVLOOP_RESOURCE_OUT/node\""],"tablet":["sh","-ec","test \"$ANDROID_SERIAL\" = emulator-5554; echo \"$DEVLOOP_RESOURCE_NODE\" > \"$DEVLOOP_RESOURCE_OUT/node\""]}
 JSON
+export CHECK_PROBES="$work/unrelated-probe"
 devloop resource verify --base "$base" --head "$head" --commands ../commands.json --out ../pass
+test ! -e "$CHECK_PROBES"
 test "$(cat ../pass/phone/node)" != "$(cat ../pass/tablet/node)"
 echo '{"absent":["true"]}' > ../missing.json
 status=0

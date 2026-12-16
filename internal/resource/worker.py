@@ -125,7 +125,7 @@ def simulators():
             )
 
 
-def android():
+def android(requested):
     lines = read("adb", "devices", "-l").splitlines()
     if not lines or not lines[0].startswith("List of devices"):
         raise ValueError("unexpected adb listing")
@@ -135,6 +135,12 @@ def android():
         uid, state, *fields = line.split()
         name = next((x[6:] for x in fields if x.startswith("model:")), "Android")
         virtual = uid.startswith("emulator-")
+        # Never query a physical device for an emulator-only job. Unknown
+        # serial formats require explicit device discovery.
+        if requested == {"android-emulator"} and not virtual:
+            continue
+        if requested == {"android-device"} and virtual:
+            continue
         if state == "device":
             try:
                 if not virtual:
@@ -155,7 +161,7 @@ def android():
         yield kind, uid, name, state, state == "device"
 
 
-def probe_tool(key):
+def probe_tool(key, requested):
     try:
         if key == "utm":
             if not shutil.which("utmctl"):
@@ -172,7 +178,7 @@ def probe_tool(key):
             ):
                 return [], "closed"
         if key == "adb":
-            return list(android()), "ok"
+            return list(android(requested)), "ok"
         if key == "avd":
             return [
                 ("android-emulator", "avd:" + name, name, "stopped", False)
@@ -207,18 +213,24 @@ PROVIDERS = {
 
 
 def discover(kind):
-    keys = (
-        list(PROVIDERS)
-        if kind == "all"
-        else (["adb"] if kind.startswith("android-") else [kind])
-    )
+    requested = {kind} if isinstance(kind, str) else set(kind)
+    android_kinds = requested & {"android-emulator", "android-device"}
+    keys = list(PROVIDERS) if kind == "all" else sorted(requested - android_kinds)
+    if android_kinds:
+        keys.append("adb")
     resources, ids, checks = {}, {}, {}
     active_avds = set()
     with ThreadPoolExecutor(max_workers=7) as executor:
-        for key, (rows, check) in zip(keys, executor.map(probe_tool, keys)):
+        for key, (rows, check) in zip(
+            keys, executor.map(lambda key: probe_tool(key, android_kinds), keys)
+        ):
             checks[key] = check
             for category, uid, name, state, ok in rows:
-                if not uid or not isinstance(uid, str) or kind not in ("all", category):
+                if (
+                    not uid
+                    or not isinstance(uid, str)
+                    or (kind != "all" and category not in requested)
+                ):
                     continue
                 if key == "adb" and category == "android-emulator":
                     active_avds.add(name)

@@ -442,11 +442,7 @@ def main():
                 parser.error("Use the resource alias from devloop resource list")
             kind = category
     elif args.action in ("match", "verify"):
-        kind = (
-            "all"
-            if any(set(p["requires"]).intersection(KINDS) for p in profiles)
-            else None
-        )
+        kind = sorted({cap for p in profiles for cap in p["requires"] if cap in KINDS})
     else:
         kind = "all"
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
