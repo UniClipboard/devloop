@@ -12,14 +12,15 @@ import (
 func (c *client) dispatch(n int, p object, wait bool) object {
 	require(!c.offline, "offline inputs are read only")
 	require(text(p["action"]), "missing action")
+	pol := c.policy()
 	for _, p := range requests(p) {
 		if acquire(str(p["action"])) {
-			require(len(missingCaps(list(obj(p["data"])["capabilities"]))) == 0, "local capability unavailable")
+			require(len(missingCapsWithPolicy(list(obj(p["data"])["capabilities"]), pol)) == 0, "local capability unavailable")
 		}
 	}
 	branch := str(api("repos/" + c.repo)["default_branch"])
 	require(branch != "", "missing default branch")
-	response := gh(nil, "workflow", "run", "devloop.yml", "--repo", c.repo, "--ref", branch, "-f", "issue="+strconv.Itoa(n), "-f", "request="+string(encode(p)))
+	response := gh(nil, "workflow", "run", pol.Repository.TransitionWorkflow, "--repo", c.repo, "--ref", branch, "-f", "issue="+strconv.Itoa(n), "-f", "request="+string(encode(p)))
 	match := regexp.MustCompile(`(?i)^https://github\.com/` + regexp.QuoteMeta(c.repo) + `/actions/runs/([0-9]+)$`).FindStringSubmatch(response)
 	result := object{"status": "pending", "number": n, "id": p["id"], "run": nil}
 	if match == nil {

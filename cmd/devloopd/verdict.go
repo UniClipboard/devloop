@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/UniClipboard/devloop/internal/attestation"
 )
@@ -98,4 +100,62 @@ func submitVerdict(ctx context.Context, c Config, view snapshot, impl, v Receipt
 		return "", errors.New("unexpected confirmed phase")
 	}
 	return phase, nil
+}
+
+// submitCIOnlyVerify advances L0/L1 candidates configured with gate3.mode=ci_only
+// without launching an extra Verifier LLM session.
+func submitCIOnlyVerify(ctx context.Context, c Config, view snapshot) (string, error) {
+	s := view.State
+	k := s.Candidate
+	shortHead := k.Head
+	if len(shortHead) > 12 {
+		shortHead = shortHead[:12]
+	}
+	receipt := map[string]any{
+		"issue":       c.Issue,
+		"gate":        3,
+		"head":        k.Head,
+		"base":        k.Base,
+		"result":      "passed",
+		"environment": "GitHub",
+		"execution":   fmt.Sprintf("ci-only-%s-%d", shortHead, s.Revision),
+		"harness":     "ci_only",
+		"time":        time.Now().UTC().Format(time.RFC3339),
+	}
+	file, err := stageJSON(receipt)
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(file)
+	n := strconv.Itoa(c.Issue)
+	var batch []map[string]string
+	if err = policy(ctx, c, &batch, "receipts", n, file); err != nil {
+		return "", err
+	}
+	if len(batch) != 1 {
+		return "", errors.New("missing published observation")
+	}
+	req := map[string]any{
+		"v":        1,
+		"action":   "verify",
+		"revision": s.Revision,
+		"id":       fmt.Sprintf("gate3-ci-%d", s.Revision),
+		"data": map[string]any{
+			"generation": s.Generation,
+			"evidence":   batch[0],
+		},
+	}
+	path, err := stageJSON(req)
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(path)
+	var confirmation struct{ Status, Phase string }
+	if err = policy(ctx, c, &confirmation, "request", n, path, "--wait"); err != nil {
+		return "", err
+	}
+	if confirmation.Status != "confirmed" || confirmation.Phase != "in-review" {
+		return "", errors.New("unconfirmed ci-only gate 3 transition")
+	}
+	return "in-review", nil
 }

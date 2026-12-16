@@ -1,45 +1,34 @@
 package workflow
 
 import (
+	"os"
 	"os/exec"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/UniClipboard/devloop/internal/policy"
 )
 
-var sensitive = regexp.MustCompile(`(?i)(^|/)(architecture|auth|billing|cloudauth|crypto|e2ee|identity|metrics|observability|otlp|pairing|posthog|relay|relayclient|relaycrypto|relayserver|release|releaseinfo|secret|security|tailcat|telemetry|trust)([/_.-]|$)`)
-var ui = regexp.MustCompile(`(^|/)(ui|desktopui|boardui|views|screens|components)/|\.(tsx|jsx|css|vue|svelte)$`)
-var protected = regexp.MustCompile(`^(docs/(contracts|decisions|architecture)|\.github/(workflows|actions)|tools/(issuebus|release|package|enginecheck)|\.agents/skills/dev-loop|release|nix|\.archify)/|\.(gradle(\.kts)?|podspec(\.json)?)$`)
-var docs = regexp.MustCompile(`^((docs/guidelines|docs-site/content/docs)/.*\.mdx?|docs-site/public/images/docs/.*\.png|app/expo/src/i18n/locales/.*\.json|app/desktop/internal/i18n/locales\.json|(LESSONS|README|README_zh|CONTRIBUTING)\.md)$`)
-var manifests = strings.Fields("AGENTS.md go.mod go.sum go.work go.work.sum package.json package-lock.json bun.lock bun.lockb yarn.lock pnpm-lock.yaml Package.swift Package.resolved Gemfile Gemfile.lock libs.versions.toml Cargo.toml Cargo.lock requirements.txt pyproject.toml uv.lock flake.nix flake.lock skills-lock.json Podfile Podfile.lock")
+func levelWithPolicy(pol *policy.Config, files []string, floor, branch string, multiOutcome, hasChannels, independent bool) policy.EvalResult {
+	require(one(floor, "L0", "L1", "L2", "L3"), "invalid merge level")
+	if pol == nil {
+		pol = policy.BuiltinDefault()
+	}
+	return pol.Evaluate(policy.EvalInput{
+		Files:        files,
+		Floor:        floor,
+		Branch:       branch,
+		MultiOutcome: multiOutcome,
+		HasChannels:  hasChannels,
+		Independent:  independent,
+	})
+}
 
 func level(files []string, floor string) string {
-	require(one(floor, "L0", "L1", "L2", "L3"), "invalid merge level")
-	dirs := map[string]bool{}
-	if len(files) >= 25 {
-		return "L3"
-	}
-	for _, p := range files {
-		if p == "devloop" || protected.MatchString(p) || sensitive.MatchString(p) || one(path.Base(p), manifests...) || strings.HasPrefix(p, "engine/") && !strings.HasPrefix(p, "engine/internal/") {
-			return "L3"
-		}
-		if docs.MatchString(p) {
-			continue
-		}
-		dirs[path.Dir(p)] = true
-		if ui.MatchString(p) || strings.HasPrefix(p, "engine/internal/") || strings.HasPrefix(p, "app/") {
-			floor = max(floor, "L2")
-		}
-	}
-	if len(files) > 0 && len(dirs) == 0 && len(files) < 8 {
-		return floor
-	}
-	if len(files) > 4 || len(dirs) > 1 {
-		return max(floor, "L2")
-	}
-	return max(floor, "L1")
+	return levelWithPolicy(policy.BuiltinDefault(), files, floor, "", false, false, false).Level
 }
+
 func gitPaths(args ...string) []string {
 	b := must(exec.Command("git", args...).Output())
 	if len(b) == 0 {
@@ -47,8 +36,9 @@ func gitPaths(args ...string) []string {
 	}
 	return strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
 }
+
 func escalation(args []string) object {
-	base, floor := "HEAD", "L0"
+	base, floor, branch, policyFile := "HEAD", "L0", "", strings.TrimSpace(os.Getenv("DEVLOOP_POLICY_FILE"))
 	var files []string
 	for len(args) > 0 {
 		if args[0] == "--files" {
@@ -62,6 +52,11 @@ func escalation(args []string) object {
 			require(text(base) && !strings.HasPrefix(base, "-"), "invalid base")
 		case "--level":
 			floor = args[1]
+		case "--branch":
+			branch = args[1]
+		case "--policy":
+			policyFile = args[1]
+			require(text(policyFile), "invalid policy path")
 		default:
 			require(false, "unsupported option")
 		}
@@ -71,21 +66,64 @@ func escalation(args []string) object {
 		files = append(gitPaths("diff", "--name-only", "--no-renames", "-z", base, "--"), gitPaths("ls-files", "--others", "--exclude-standard", "-z")...)
 	}
 	files = sorted(files)
-	l := level(files, floor)
-	reasons := []string{}
-	if l >= "L2" {
-		reasons = append(reasons, "merge_level:"+l)
+
+	var pol *policy.Config
+	customPolicy := false
+	if policyFile != "" {
+		cfg, err := policy.LoadFile(policyFile)
+		require(err == nil, errText(err))
+		pol = cfg
+		customPolicy = true
+	} else if inMatchingGitRepo("") {
+		cfg, found, err := policy.LoadFromGitRef("", base)
+		if err == nil {
+			pol = cfg
+			customPolicy = found
+		} else if found {
+			require(false, err.Error())
+		}
 	}
-	if (one("go.mod", files...) || one("go.sum", files...)) && (!one("nix/package.nix", files...) || !one("nix/unic.nix", files...)) {
-		reasons = append(reasons, "missing_nix_vendor_hash_update:nix/package.nix,nix/unic.nix")
+	if pol == nil {
+		pol = policy.BuiltinDefault()
 	}
-	return object{"escalate": l >= "L2", "level": l, "tier": l, "files": files, "file_count": len(files), "reasons": reasons}
+
+	res := levelWithPolicy(pol, files, floor, branch, false, false, false)
+	out := object{
+		"escalate":   res.Escalate,
+		"level":      res.Level,
+		"tier":       res.Tier,
+		"files":      res.Files,
+		"file_count": res.FileCount,
+		"reasons":    res.Reasons,
+	}
+	if customPolicy || res.SelfModified || len(res.VerificationProfiles) > 0 || len(res.RequiredCapabilities) > 0 {
+		out["policy"] = res.Policy
+		out["self_modified"] = res.SelfModified
+		if len(res.VerificationProfiles) > 0 {
+			out["verification_profiles"] = res.VerificationProfiles
+		}
+		if len(res.RequiredCapabilities) > 0 {
+			out["required_capabilities"] = res.RequiredCapabilities
+		}
+		if len(res.InvariantViolations) > 0 {
+			out["invariant_violations"] = res.InvariantViolations
+		}
+	}
+	return out
 }
-func scope(files []string) []string {
+
+func scopeWithPolicy(pol *policy.Config, files []string) []string {
+	if pol == nil {
+		pol = policy.BuiltinDefault()
+	}
 	files = sorted(slices.Clone(files))
-	require(len(files) > 0 && level(files, "L0") < "L2", "scope needs standard review")
+	require(len(files) > 0 && pol.IsL1FastScope(files), "scope needs standard review")
 	for _, p := range files {
-		require(text(p) && path.Clean(p) == p && p != "." && p != ".." && !strings.HasPrefix(p, "../") && !strings.Contains(p, "\\") && !regexp.MustCompile(`^(/|\.github/|release/|engine/|app/)`).MatchString(p), "scope needs standard review")
+		require(text(p) && path.Clean(p) == p && p != "." && p != ".." && !strings.HasPrefix(p, "../") && !strings.Contains(p, "\\"), "scope needs standard review")
 	}
 	return files
+}
+
+func scope(files []string) []string {
+	return scopeWithPolicy(policy.BuiltinDefault(), files)
 }

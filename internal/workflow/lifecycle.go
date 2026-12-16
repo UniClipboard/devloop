@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/UniClipboard/devloop/internal/policy"
 )
 
 type edge struct {
@@ -30,6 +32,12 @@ var digest = regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString
 
 func acquire(a string) bool { return one(a, "claim", "resume", "takeover") }
 func lease(s, e object) {
+	leaseWithPolicy(s, e, policy.BuiltinDefault())
+}
+func leaseWithPolicy(s, e object, pol *policy.Config) {
+	if pol == nil {
+		pol = policy.BuiltinDefault()
+	}
 	a, d := str(e["action"]), obj(e["data"])
 	now := stamp(e["at"])
 	require(!now.IsZero(), "invalid time")
@@ -39,7 +47,7 @@ func lease(s, e object) {
 		switch a {
 		case "warn":
 			require(s["takeover_at"] == nil && !now.Before(stamp(s["until"])), "lease active")
-			s["takeover_at"] = iso(now.Add(15 * time.Minute))
+			s["takeover_at"] = iso(now.Add(time.Duration(pol.Lifecycle.WarnGraceMinutes) * time.Minute))
 			s["activity"] = e["at"]
 			return
 		case "takeover":
@@ -55,7 +63,7 @@ func lease(s, e object) {
 		s["generation"] = num(s["generation"]) + 1
 	}
 	s["owner"] = e["actor"]
-	s["until"] = iso(now.Add(30 * time.Minute))
+	s["until"] = iso(now.Add(time.Duration(pol.Lifecycle.LeaseMinutes) * time.Minute))
 	s["activity"] = e["at"]
 	s["takeover_at"] = nil
 }
@@ -100,6 +108,12 @@ func record(s, e object, g int) {
 	}
 }
 func enroll(s, d object) {
+	enrollWithPolicy(s, d, policy.BuiltinDefault())
+}
+func enrollWithPolicy(s, d object, pol *policy.Config) {
+	if pol == nil {
+		pol = policy.BuiltinDefault()
+	}
 	deps := []int{}
 	if raw, ok := d["dependencies"]; ok {
 		for _, v := range array(raw) {
@@ -111,11 +125,12 @@ func enroll(s, d object) {
 	s["dependencies"] = deps
 	caps := sorted(list(d["capabilities"]))
 	platforms := 0
+	allowedOther := append(slices.Clone(pol.Repository.Capabilities.Tools), pol.Repository.Capabilities.Environments...)
 	for _, v := range caps {
-		if one(v, "darwin", "linux", "win32") {
+		if one(v, pol.Repository.Capabilities.Platforms...) {
 			platforms++
 		} else {
-			require(one(v, "gh", "git", "go", "bun"), "invalid capabilities")
+			require(one(v, allowedOther...), "invalid capabilities")
 		}
 	}
 	require(platforms <= 1, "invalid capabilities")
@@ -139,6 +154,12 @@ func enroll(s, d object) {
 	}
 }
 func advance(s, e object) {
+	advanceWithPolicy(s, e, policy.BuiltinDefault())
+}
+func advanceWithPolicy(s, e object, pol *policy.Config) {
+	if pol == nil {
+		pol = policy.BuiltinDefault()
+	}
 	p, a, d := str(s["phase"]), str(e["action"]), obj(e["data"])
 	candidate := obj(s["candidate"])
 	dest := ""
@@ -162,19 +183,19 @@ func advance(s, e object) {
 		}
 	case "claim", "resume":
 		require((s["checkpoint"] != nil) == (a == "resume"), "checkpoint required for resume")
-		lease(s, e)
+		leaseWithPolicy(s, e, pol)
 		if a == "resume" {
 			require(d["head"] == obj(s["checkpoint"])["head"], "wrong checkpoint")
 			s["resumed"] = s["checkpoint"]
 			delete(s, "checkpoint")
 		}
 	case "handoff":
-		lease(s, e)
+		leaseWithPolicy(s, e, pol)
 		require(sha(str(d["head"])) && sha(str(d["blob"])), "invalid commit")
 		s["checkpoint"] = object{"head": d["head"], "blob": d["blob"]}
 		s["owner"] = nil
 	case "check":
-		lease(s, e)
+		leaseWithPolicy(s, e, pol)
 		require(num(d["pr"]) > 0, "invalid PR")
 		out := str(d["outcome"])
 		require(one(out, list(s["required"])...) && obj(s["prs"])[out] == nil, "unexpected outcome")
@@ -188,7 +209,7 @@ func advance(s, e object) {
 		require(text(k), "missing problem")
 		r := obj(s["repairs"])
 		r[k] = num(r[k]) + 1
-		if num(r[k]) > 2 || d["architecture"] == true {
+		if num(r[k]) > pol.Lifecycle.MaxRepairsPerProblem || d["architecture"] == true {
 			a = "plan"
 			dest = "planning"
 		}
@@ -244,6 +265,12 @@ func advance(s, e object) {
 	s["phase"] = dest
 }
 func apply(s, e object) {
+	applyWithPolicy(s, e, policy.BuiltinDefault())
+}
+func applyWithPolicy(s, e object, pol *policy.Config) {
+	if pol == nil {
+		pol = policy.BuiltinDefault()
+	}
 	a, d, p := str(e["action"]), obj(e["data"]), str(s["phase"])
 	require(num(e["v"]) == 1 && e["revision"] != nil && num(e["revision"]) == num(s["revision"]) && reflect.DeepEqual(encode(e["revision"]), encode(s["revision"])), "stale revision or version")
 	require(text(e["id"]) && text(e["actor"]), "missing request identity")
@@ -258,7 +285,7 @@ func apply(s, e object) {
 	switch a {
 	case "create":
 		require(p == "", "duplicate creation")
-		enroll(s, d)
+		enrollWithPolicy(s, d, pol)
 	case "evidence":
 		require(one(p, "in-progress", "verifying", "in-review"), "unexpected observation")
 		require(num(d["generation"]) > 0 && num(d["generation"]) == num(s["generation"]), "stale generation")
@@ -267,7 +294,7 @@ func apply(s, e object) {
 		require(obj(d["evidence"])["result"] != "passed", "pass through gate action")
 		record(s, e, g)
 	case "renew", "warn", "takeover":
-		lease(s, e)
+		leaseWithPolicy(s, e, pol)
 	case "block", "unblock":
 		k := str(d["reason"])
 		require(one(k, reasons...), "unknown blocker")
@@ -292,7 +319,7 @@ func apply(s, e object) {
 		require(o["result"] == "passed" && sha(str(d["source"])) && o["head"] == d["source"], "publication not verified")
 		obj(s["published"])[channel] = d
 	default:
-		advance(s, e)
+		advanceWithPolicy(s, e, pol)
 	}
 	labels := []string{"status:" + str(s["phase"])}
 	for _, r := range list(s["blockers"]) {
@@ -302,12 +329,15 @@ func apply(s, e object) {
 	s["revision"] = num(s["revision"]) + 1
 }
 func replay(events []object) object {
+	return replayWithPolicy(events, policy.BuiltinDefault())
+}
+func replayWithPolicy(events []object, pol *policy.Config) object {
 	s := object{"closed": false, "phase": nil, "revision": 0}
 	seen := map[string]bool{}
 	for _, e := range events {
 		id := str(e["id"])
 		require(!seen[id], "ambiguous history")
-		apply(s, e)
+		applyWithPolicy(s, e, pol)
 		seen[id] = true
 	}
 	return s

@@ -61,6 +61,8 @@ func (c *client) cutover() time.Time {
 	cutover := os.Getenv("DEVLOOP_CUTOVER")
 	if c.offline || strings.EqualFold(c.repo, "UniClipboard/UniClipboard") {
 		cutover = "2026-12-15T16:49:25Z"
+	} else if cutover == "" {
+		cutover = c.policy().Repository.Cutover
 	}
 	require(cutover == "" || !stamp(cutover).IsZero(), "invalid cutover")
 	return stamp(cutover)

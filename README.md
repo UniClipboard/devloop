@@ -28,6 +28,15 @@ verification sessions under one GitHub account. The opt-in signer also
 supports existing candidates with confirmed implementation provenance.
 Run `python3 e2e/gates.py` for offline acceptance.
 
+## Repository policy (`.github/devloop.yml`)
+
+Each repository can define its own `L0`–`L3` classification, gate policies,
+verification capability requirements (including offline simulators), cross-file
+invariants and CI rules in `.github/devloop.yml` on its trusted default branch.
+See [Repository Policy](docs/policy.md) and [devloop.schema.json](schemas/devloop.schema.json).
+Run `devloop policy init`, `devloop policy validate`, and `python3 e2e/policy.py`
+for offline acceptance.
+
 ## Installation
 
 Install the prebuilt matching `devloop` CLI and `devloopd` daemon together via npm (Node.js 18+, no `postinstall` scripts):

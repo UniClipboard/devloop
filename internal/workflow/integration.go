@@ -11,11 +11,20 @@ import (
 	"time"
 )
 
+func (c *client) requiredWorkflow() (string, string) {
+	wfs := c.policy().CI.RequiredWorkflows
+	if len(wfs) > 0 {
+		return wfs[0].Name, wfs[0].Path
+	}
+	return "PR checks", ".github/workflows/pr-checks.yml"
+}
+
 func (c *client) ci(k, p object, wait bool) string {
+	wfName, wfPath := c.requiredWorkflow()
 	prefix := "https://github.com/" + c.repo + "/actions/runs/"
 	run := 0
 	for _, v := range rows(p["statusCheckRollup"]) {
-		if v["workflowName"] == "PR checks" && strings.HasPrefix(str(v["detailsUrl"]), prefix) {
+		if v["workflowName"] == wfName && strings.HasPrefix(str(v["detailsUrl"]), prefix) {
 			id, _, _ := strings.Cut(strings.TrimPrefix(str(v["detailsUrl"]), prefix), "/")
 			run = max(run, number(id))
 		}
@@ -29,7 +38,7 @@ func (c *client) ci(k, p object, wait bool) string {
 			linked = true
 		}
 	}
-	require(linked && facts["event"] == "pull_request" && facts["head_sha"] == k["head"] && facts["path"] == ".github/workflows/pr-checks.yml", "wrong CI run")
+	require(linked && facts["event"] == "pull_request" && facts["head_sha"] == k["head"] && facts["path"] == wfPath, "wrong CI run")
 	if wait && facts["status"] != "completed" {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 		defer cancel()
@@ -72,18 +81,25 @@ func (c *client) integrate(n int, p object, actor, token string) object {
 	}
 	require(s["phase"] == "verified" && one("merge", list(r["actions"])...), "stale approval")
 	k := obj(s["candidate"])
+	pol := c.policy()
 	l := c.decision(s, str(nested(s, "observations", "3")["actor"]))
-	if l == "L3" {
+	if pol.LevelSpecFor(l).Policy.Gates.Gate4.Merge == "manual" {
 		return object{"level": l, "status": "manual integration required"}
 	}
 	pr := num(k["pr"])
 	current := func() object { return c.pr(pr, "state,mergeCommit") }
 	if current()["state"] == "OPEN" {
+		advisoryLogins := []string{}
+		for _, adv := range pol.CI.AdvisoryChecks {
+			if adv.AppSlug != "" {
+				advisoryLogins = append(advisoryLogins, adv.AppSlug+"[bot]")
+			}
+		}
 		latest := map[string]string{}
 		for _, review := range pages(fmt.Sprintf("repos/%s/pulls/%d/reviews?per_page=100", c.repo, pr)) {
 			login := str(obj(review["user"])["login"])
 			state := str(review["state"])
-			if login != "coderabbitai[bot]" && !one(state, "COMMENTED", "PENDING") {
+			if !one(login, advisoryLogins...) && !one(state, "COMMENTED", "PENDING") {
 				latest[login] = state
 			}
 		}
@@ -100,7 +116,7 @@ func (c *client) integrate(n int, p object, actor, token string) object {
 	}
 	merged := current()
 	require(merged["state"] == "MERGED", "integration pending")
-	skips := conditional(c.checks(k))
+	skips := c.conditional(c.checks(k))
 	for name := range obj(k["skips"]) {
 		delete(skips, name)
 	}

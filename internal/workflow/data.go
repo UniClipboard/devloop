@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/UniClipboard/devloop/internal/policy"
 )
 
 // Objects preserve optional fields from versioned JSON records.
@@ -131,6 +133,7 @@ type client struct {
 	defaultBranch string
 	repo          string
 	offline       bool
+	pol           *policy.Config
 	issues        map[int]object
 	order         []int
 	pulls         []object

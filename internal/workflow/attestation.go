@@ -47,6 +47,17 @@ func (c *client) gateStatus(n int, r object) object {
 	if s["phase"] == "in-progress" {
 		delete(r, "changed")
 		require(one("check", list(r["actions"])...) && gh(nil, "api", "user", "--jq", ".login") == s["owner"], "wrong implementation owner")
+		spec := c.policy().LevelSpecFor(str(s["level"]))
+		r["policy"] = object{
+			"level":         str(s["level"]),
+			"agent_tier":    spec.Policy.AgentTier,
+			"gate2_mode":    spec.Policy.Gates.Gate2.Mode,
+			"gate3_mode":    spec.Policy.Gates.Gate3.Mode,
+			"verifier_tier": spec.Policy.Gates.Gate3.VerifierTier,
+			"gate4_approve": spec.Policy.Gates.Gate4.Approve,
+			"gate4_merge":   spec.Policy.Gates.Gate4.Merge,
+			"batch":         spec.Policy.Batch,
+		}
 	} else {
 		require(s["phase"] == "in-review" || one("verify", list(r["actions"])...), "verification unavailable")
 		k := obj(s["candidate"])
@@ -57,6 +68,18 @@ func (c *client) gateStatus(n int, r object) object {
 			return r
 		}
 		c.verifyEvidence(n, "check", object{"evidence": nested(s, "observations", "2")}, s)
+		eval, _ := c.evaluateCandidate(s)
+		r["policy"] = object{
+			"level":                 eval.Level,
+			"agent_tier":            eval.Policy.AgentTier,
+			"gate2_mode":            eval.Policy.Gates.Gate2.Mode,
+			"gate3_mode":            eval.Policy.Gates.Gate3.Mode,
+			"verifier_tier":         eval.Policy.Gates.Gate3.VerifierTier,
+			"gate4_approve":         eval.Policy.Gates.Gate4.Approve,
+			"gate4_merge":           eval.Policy.Gates.Gate4.Merge,
+			"batch":                 eval.Policy.Batch,
+			"required_capabilities": eval.RequiredCapabilities,
+		}
 	}
 	return r
 }

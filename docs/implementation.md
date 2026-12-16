@@ -18,9 +18,18 @@ completion require separate evidence. No existing schedule was modified.
 
 Read [Gate 3](gate3.md) before selecting a signer or adopting a candidate.
 Run `python3 e2e/gates.py` alongside the existing acceptance commands.
-The release build runs both service suites. Changes to internal/attestation
+The release build runs all service suites (`e2e/run.py`, `e2e/gates.py`, and
+`e2e/policy.py`). Changes to `internal/attestation` and `internal/policy`
 also trigger release builds. Hosted workflow and live Lody acceptance remain
 separate deployment steps.
+
+## Repository policy handoff
+
+Read [Repository Policy](policy.md) and [devloop.schema.json](../schemas/devloop.schema.json)
+for `.github/devloop.yml` schema, fail-closed trust boundaries (default-branch
+loading and forced L3 self-modification), L0/L1 fast-track (`ci_only` Gate 2/3,
+tier routing) and two-layer verification capability probes. Run `python3 e2e/policy.py`
+and inspect the printed `artifacts/e2e/policy-*/receipt.json`.
 
 ## Repository CLI handoff
 

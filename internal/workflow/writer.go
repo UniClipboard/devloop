@@ -127,15 +127,17 @@ func (c *client) verifyEvidence(n int, a string, d, s object) {
 	}
 }
 func (c *client) validateTransition(i, prior, s, e object, admin bool) {
+	pol := c.policy()
 	n := num(i["number"])
 	a, d := str(e["action"]), obj(e["data"])
 	if a == "ready" && prior["phase"] == "triage" {
-		require(prior["level"] != "L3", "L3 requires an approved plan")
+		spec := pol.LevelSpecFor(str(prior["level"]))
+		require(spec.Policy.Gates.Gate1 != "required_human", str(prior["level"])+" requires an approved plan")
 	}
 	if one(a, "warn", "takeover") {
-		since := time.Now().UTC().Truncate(time.Second).Add(-30 * time.Minute)
+		since := time.Now().UTC().Truncate(time.Second).Add(-time.Duration(pol.Lifecycle.LeaseMinutes) * time.Minute)
 		if a == "takeover" {
-			since = since.Add(15 * time.Minute)
+			since = time.Now().UTC().Truncate(time.Second).Add(-time.Duration(pol.Lifecycle.WarnGraceMinutes) * time.Minute)
 		}
 		if t := stamp(prior["activity"]); t.After(since) {
 			since = t
@@ -156,7 +158,8 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 	if postMergeApproval(e) {
 		require(obj(d["evidence"])["base"] == obj(prior["candidate"])["base"], "wrong approval base")
 		require(admin && d["human_approval"] == obj(prior["candidate"])["head"], "administrator must confirm approved head")
-		require(c.decision(prior, str(nested(prior, "observations", "3")["actor"])) == "L3", "post-merge approval requires L3")
+		l := c.decision(prior, str(nested(prior, "observations", "3")["actor"]))
+		require(pol.LevelSpecFor(l).Policy.Gates.Gate4.Merge == "manual", "post-merge approval requires L3")
 	}
 	if acquire(a) || one(a, "create", "merge", "release") || postMergeApproval(e) {
 		pending := c.pending(n, s["dependencies"].([]int))
@@ -172,8 +175,11 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 	if a == "verify" {
 		c.decision(s, str(e["actor"]))
 	}
-	if a == "merge" && c.decision(prior, str(nested(prior, "observations", "3")["actor"])) == "L3" {
-		require(admin && d["human_approval"] == obj(prior["candidate"])["head"], "maintainer must confirm approved head")
+	if a == "merge" {
+		l := c.decision(prior, str(nested(prior, "observations", "3")["actor"]))
+		if pol.LevelSpecFor(l).Policy.Gates.Gate4.Merge == "manual" {
+			require(admin && d["human_approval"] == obj(prior["candidate"])["head"], "maintainer must confirm approved head")
+		}
 	}
 	if one(a, "check", "verify", "approve", "merge", "requeue") {
 		k := obj(s["candidate"])
@@ -210,11 +216,12 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 	c.verifyEvidence(n, a, d, s)
 }
 func (c *client) process(i, p object, actor string, admin bool) {
+	pol := c.policy()
 	n := num(i["number"])
 	a := str(p["action"])
 	events := c.events(i)
 	id := c.identity()
-	require(one("devloop", labels(i)...) || len(events) == 0 && a == "create" || len(events) > 0 && a == "reconcile", "issue not enrolled")
+	require(one(pol.Repository.DispatchLabel, labels(i)...) || len(events) == 0 && a == "create" || len(events) > 0 && a == "reconcile", "issue not enrolled")
 	if len(events) == 0 {
 		bot := num(obj(i["user"])["id"]) == id.bot
 		if bot {
@@ -232,7 +239,7 @@ func (c *client) process(i, p object, actor string, admin bool) {
 			}
 		}
 	}
-	prior := replay(events)
+	prior := replayWithPolicy(events, pol)
 	c.preserve(i, labels(i))
 	require(len(holds(i, events)) == 0, "explicit hold")
 	require(len(p) == 5 && num(p["v"]) == 1 && text(p["id"]) && obj(p["data"]) != nil, "unexpected request fields")
@@ -259,13 +266,13 @@ func (c *client) process(i, p object, actor string, admin bool) {
 	}
 	require(i["state"] == "open" || a == "merge" && recovery || backfill, "issue is closed")
 	e["at"] = iso(time.Now())
-	s := replay(append(events, e))
+	s := replayWithPolicy(append(events, e), pol)
 	c.validateTransition(i, prior, s, e, admin)
 	raw := strings.ReplaceAll(string(encode(e)), "-", `\u002d`)
 	body := fmt.Sprintf("@%s · %s · %s · revision %d\n\n%s%s -->", actor, a, s["phase"], s["revision"], marker, raw)
 	comment := c.write(n, "POST", "/comments", "body="+body)
 	i["history"] = append(rows(i["history"]), comment)
-	require(equal(replay(c.events(i)), s), "unconfirmed comment")
+	require(equal(replayWithPolicy(c.events(i), pol), s), "unconfirmed comment")
 	// A manually merged PR may have closed the issue. Project the final
 	// state only after its merge event, without reopening the issue.
 	if !backfill {
@@ -319,11 +326,16 @@ func (c *client) writer(n int, p object, actor string) object {
 		c.pulls = nil
 		i := c.read(n)
 		if len(batch) > 1 && one(str(item["action"]), "create", "check") {
+			pol := c.policy()
 			scope := obj(item["data"])
 			if item["action"] == "check" {
-				scope = replay(c.events(i))
+				scope = replayWithPolicy(c.events(i), pol)
 			}
-			require(len(list(scope["required"])) == 1 && len(list(scope["channels"])) == 0 && (scope["dependencies"] == nil || equal(scope["dependencies"], []int{})) && scope["independent"] != true, "batch requires L1 scope")
+			lvl := str(scope["level"])
+			if lvl == "" {
+				lvl = "L0"
+			}
+			require(pol.LevelSpecFor(lvl).Policy.Batch && len(list(scope["required"])) == 1 && len(list(scope["channels"])) == 0 && (scope["dependencies"] == nil || equal(scope["dependencies"], []int{})) && scope["independent"] != true, "batch requires L1 scope")
 		}
 		c.process(i, item, actor, admin)
 	}

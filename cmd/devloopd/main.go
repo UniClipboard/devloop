@@ -30,8 +30,11 @@ type Scope struct {
 
 type Config struct {
 	gateKey  ed25519.PrivateKey
-	Verifier string `json:",omitempty"`
-	EventID  int64  `json:",omitempty"`
+	Verifier string                 `json:",omitempty"`
+	Agents   map[string]string      `json:",omitempty"`
+	Provides []string               `json:",omitempty"`
+	Probes   map[string]ProbeConfig `json:",omitempty"`
+	EventID  int64                  `json:",omitempty"`
 	Scope
 	Relay, Workspace, Machine, Agent string
 	CLI                              []string
@@ -81,8 +84,19 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 		}
 	}
 	if gates || c.Verifier != "" {
-		if (!gates && mode != "dispatch") || c.Verifier == "" || c.Verifier == c.Agent || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GATE_KEY") == "" {
+		verifier := c.agentForTier("verifier")
+		if (!gates && mode != "dispatch") || verifier == "" || verifier == c.Agent || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GATE_KEY") == "" {
 			return "select a distinct read-only verifier and signing key"
+		}
+		for tier, id := range c.Agents {
+			if tier != "verifier" && id == verifier {
+				return "select a distinct read-only verifier and signing key"
+			}
+		}
+	}
+	for name, probe := range c.Probes {
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(probe.Check) == "" || probe.TimeoutSec < 0 {
+			return "invalid capability probe"
 		}
 	}
 	if gates {
