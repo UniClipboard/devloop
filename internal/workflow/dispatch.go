@@ -11,6 +11,10 @@ import (
 
 func (c *client) dispatch(n int, p object, wait bool) object {
 	require(!c.offline, "offline inputs are read only")
+	require(text(p["action"]), "missing action")
+	if acquire(str(p["action"])) {
+		require(len(missingCaps(list(obj(p["data"])["capabilities"]))) == 0, "local capability unavailable")
+	}
 	branch := str(api("repos/" + c.repo)["default_branch"])
 	require(branch != "", "missing default branch")
 	response := gh(nil, "workflow", "run", "devloop.yml", "--repo", c.repo, "--ref", branch, "-f", "issue="+strconv.Itoa(n), "-f", "request="+string(encode(p)))
@@ -52,6 +56,7 @@ func (c *client) dispatch(n int, p object, wait bool) object {
 	r := compact(c.inspect(i))
 	d := obj(r["drift"])
 	require(len(list(d["add"]))+len(list(d["remove"])) == 0 && d["closure"] == false, "projection incomplete")
+	r["metrics"] = metrics(events, samples(nil))
 	r["status"] = "confirmed"
 	r["run"] = run
 	r["id"] = p["id"]

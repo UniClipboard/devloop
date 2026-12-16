@@ -69,6 +69,8 @@ try:
             GIT_CONFIG_GLOBAL=os.devnull,
             GIT_CONFIG_NOSYSTEM="1",
             GH_HOST="offline.invalid",
+            CODEX_HOME=str(work),
+            CODEX_THREAD_ID="",
             GH_TOKEN="fixture",
             PYTHONOPTIMIZE="",
         )
@@ -130,6 +132,28 @@ print(json.dumps([fixture(events[:n]) for events in (data["merge"], data["releas
                 recover(binary, Path(folder))
             receipt["scenarios"].append("automatic-unblock")
             compare([fixtures[0]], "scan")
+        if args.stage >= 4:
+            (scripts / "reference_adapter.py").write_bytes(
+                (root / "e2e/reference_adapter.py").read_bytes()
+            )
+            for name in ("metrics", "receipts", "workflow"):
+                path = scripts / (name + "_e2e.py")
+                path.write_text(
+                    path.read_text()
+                    .replace(
+                        "from metrics import budget, report",
+                        "from reference_adapter import budget, report",
+                    )
+                    .replace(
+                        "from receipts import publish",
+                        "from reference_adapter import publish",
+                    )
+                    .replace(
+                        'GITHUB_REPOSITORY="test/repo",',
+                        'GITHUB_REPOSITORY="test/repo", DEVLOOP_BOT_LOGIN="uniclipboard-devloop[bot]", DEVLOOP_BOT_ID="369410763", DEVLOOP_APP_ID="6231015",',
+                    )
+                )
+                scenario(name)
         receipt["passed"] = True
 finally:
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")

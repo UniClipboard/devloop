@@ -14,6 +14,10 @@ import (
 
 const overview = `Usage: devloop [--repo OWNER/NAME] COMMAND
 
+  request   Submit a revision-bound App transition
+  receipts  Publish a batch of evidence to an issue branch
+  metrics   Inspect attempts and observed usage
+  budget    Check advisory usage thresholds
   scan      Discover actionable issues in priority order
   recover   Request one verified automatic unblock
   status    Inspect confirmed history, blockers and delivery state
@@ -89,6 +93,22 @@ func run(args []string) (any, error) {
 	cmd, args := args[0], args[1:]
 	help := slices.Contains(args, "--help")
 	switch cmd {
+	case "metrics", "budget", "request", "receipts":
+		if help {
+			switch cmd {
+			case "request":
+				return `Usage: devloop request NUMBER FILE [--wait]
+Submit JSON {"v":1,"id":"example-1","revision":0,"action":"create","data":{"required":["fix"],"channels":[],"level":"L1"}}.
+Use next and status first for enrolled work. Confirm the exact revision and ID.
+Use --wait to follow the returned run and verify events and projection.
+Pending is not ownership. Check history before retrying with identical data.`, nil
+			case "receipts":
+				return "Usage: devloop receipts NUMBER FILE...\nPublish public-safe JSON in one push to evidence/NUMBER. Include issue, gate, head, base, result, environment, execution, harness and UTC time. Use returned observations in input order.", nil
+			default:
+				return "Usage: devloop " + cmd + " NUMBER [--usage-log FILE]...\nRead local usage deltas from task-specific logs or the current thread. Missing data stays null. Review scope if the advisory budget is exceeded.", nil
+			}
+		}
+		return workflow.Run(repo, fixture, cmd, args)
 	case "scan", "recover":
 		if help {
 			if cmd == "scan" {

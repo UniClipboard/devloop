@@ -130,3 +130,9 @@ DEVLOOP_BOT_ID and DEVLOOP_APP_ID from the trusted installation.
 Stage 3 adds intake, recovery and an intercepted automatic unblock.
 Run the same command with `--stage 3`. A dispatch without an identified
 run remains pending. The CLI never clears a second blocker in that call.
+
+Stage 4 adds request confirmation, ordered evidence publication, budget and
+metrics. Run with `--stage 4`. The harness redirects upstream Python calls
+for receipts and metrics to CLI invocations. Workflow uses a fake gh and
+the pinned writer. Check both hook rejection and concurrent push recovery.
+A receipt is public once pushed. Approval remains a separate App transition.

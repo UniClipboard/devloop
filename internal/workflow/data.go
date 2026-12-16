@@ -154,6 +154,28 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 			require(len(args) == 0, "scan takes no arguments")
 			return c.scan()
 		}
+		require(len(args) > 0, "expected one issue number")
+		if cmd == "request" || cmd == "receipts" {
+			require(!c.offline, "offline inputs are read only")
+			n := number(args[0])
+			if cmd == "receipts" {
+				return c.publish(n, args[1:])
+			}
+			require(len(args) == 2 || len(args) == 3 && args[2] == "--wait", "expected NUMBER FILE [--wait]")
+			return c.dispatch(n, obj(decode(must(os.ReadFile(args[1])))), len(args) == 3)
+		}
+		if cmd == "metrics" || cmd == "budget" {
+			files := []string{}
+			for j := 1; j < len(args); j += 2 {
+				require(args[j] == "--usage-log" && j+1 < len(args), "expected --usage-log FILE")
+				files = append(files, args[j+1])
+			}
+			i := c.read(number(args[0]))
+			if cmd == "budget" {
+				return budget(i, samples(files))
+			}
+			return metrics(c.events(i), samples(files))
+		}
 		require(len(args) == 1, "expected one issue number")
 		n := number(args[0])
 		if cmd == "recover" {
