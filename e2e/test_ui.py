@@ -5,6 +5,7 @@ import json
 import os
 import platform
 import secrets
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -202,8 +203,13 @@ with tempfile.TemporaryDirectory() as tmp:
         checks.append({"check": "runtime_backend_datasource_swap", "passed": True})
 
         # 7. Headless Chrome smoke verification of rendered frontend in fixture mode
-        chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-        if Path(chrome).exists():
+        chrome = (
+            shutil.which("google-chrome")
+            or shutil.which("chromium")
+            or shutil.which("chromium-browser")
+            or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        )
+        if chrome and Path(chrome).exists():
             dom = subprocess.run(
                 [
                     chrome,
