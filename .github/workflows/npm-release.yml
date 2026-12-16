@@ -1,0 +1,191 @@
+name: Publish npm package
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'npm/**'
+      - 'e2e/npm_pack.py'
+      - '.github/workflows/npm-release.yml'
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Semver version to stage or publish (e.g. 0.1.0 or 0.1.0-rc.1)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Run npm publish --dry-run without publishing to npmjs.org'
+        required: false
+        default: true
+        type: boolean
+      dist_tag:
+        description: 'Optional npm dist-tag override (defaults to latest, or next for prereleases)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-stage:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      is_tag: ${{ steps.resolve.outputs.is_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            version="${REF_NAME#v}"
+            is_tag="true"
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            version="${INPUT_VERSION#v}"
+            is_tag="false"
+          else
+            version="0.0.0-pr.${PR_NUMBER:-0}"
+            is_tag="false"
+          fi
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "Invalid semver version: $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "is_tag=$is_tag" >> "$GITHUB_OUTPUT"
+      - name: Run Go and offline E2E verification
+        run: |
+          go vet ./...
+          go test ./cmd/devloop/... ./cmd/devloopd/...
+          python3 e2e/run.py
+          python3 e2e/gates.py
+          python3 e2e/cli.py
+          python3 e2e/npm_pack.py
+      - name: Cross-compile release binaries
+        shell: bash
+        run: |
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os=${target%/*}
+            arch=${target#*/}
+            for tool in devloop devloopd; do
+              file="${tool}-${os}-${arch}"
+              if [[ "$os" == windows ]]; then file+=.exe; fi
+              CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -o "dist/$file" "./cmd/$tool"
+            done
+          done
+          cd dist
+          shasum -a 256 devloop-* devloopd-* > SHA256SUMS
+      - name: Stage npm packages and verify dry-run publish
+        shell: bash
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          node npm/scripts/stage.mjs \
+            --version "$VERSION" \
+            --dist dist \
+            --out npm-stage \
+            --verify-checksums \
+            --commit "$GITHUB_SHA"
+          node npm/scripts/publish.mjs \
+            --stage npm-stage \
+            --dry-run \
+            --receipt npm-stage/dry-run-receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devloop-npm-dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: verify-and-stage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: devloop-npm-dist
+          path: dist
+      - name: Verify checksums and restage npm packages with executable bits
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-stage.outputs.version }}
+        run: |
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          node npm/scripts/stage.mjs \
+            --version "$VERSION" \
+            --dist dist \
+            --out npm-stage \
+            --verify-checksums \
+            --commit "$GITHUB_SHA"
+      - name: Publish npm packages
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          DIST_TAG: ${{ inputs.dist_tag }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          args=(--stage npm-stage --receipt npm-stage/publish-receipt.json)
+          if [[ -n "$DIST_TAG" ]]; then
+            args+=(--tag "$DIST_TAG")
+          fi
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$DRY_RUN" != "false" ]]; then
+            args+=(--dry-run)
+          else
+            args+=(--provenance)
+          fi
+          node npm/scripts/publish.mjs "${args[@]}"
+      - name: Publish tagged GitHub release
+        if: needs.verify-and-stage.outputs.is_tag == 'true'
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.verify-and-stage.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "GitHub release $tag already exists; skipping."
+            exit 0
+          fi
+          gh release create "$tag" devloop-* devloopd-* SHA256SUMS \
+            --target "$GITHUB_SHA" \
+            --title "v$VERSION" \
+            --notes "Built from $GITHUB_SHA. Install via \`npm install -g @uniclipboard/devloop@$VERSION\`."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devloop-npm-publish-receipt
+          path: npm-stage/publish-receipt.json
+          if-no-files-found: error

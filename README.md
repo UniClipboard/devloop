@@ -19,9 +19,21 @@ verification sessions under one GitHub account. The opt-in signer also
 supports existing candidates with confirmed implementation provenance.
 Run `python3 e2e/gates.py` for offline acceptance.
 
+## Installation
+
+Install the prebuilt matching `devloop` CLI and `devloopd` daemon together via npm (Node.js 18+, no `postinstall` scripts):
+
+```sh
+npm install -g @uniclipboard/devloop
+```
+
+Supported prebuilt npm platforms: macOS (`arm64`, `x64`), Linux static (`x64`, `arm64`, glibc and musl) and Windows (`x64`, `arm64`).
+To build from source with Go instead, run `go install github.com/UniClipboard/devloop/cmd/devloop@latest` and `go install github.com/UniClipboard/devloop/cmd/devloopd@latest` (or `go install ./cmd/devloop ./cmd/devloopd` from a checkout).
+See [Daemon and npm releases](docs/implementation.md#daemon-releases) for checksum verification and npm release automation.
+
 ## Repository CLI
 
-Build the standalone CLI with `go install ./cmd/devloop ./cmd/devloopd`. Run `devloop init`
+After installing `devloop` and `devloopd`, run `devloop init`
 at a project root to add a managed discovery block to AGENTS.md. This only
 updates local instructions. It does not install a skill, enable dispatch or
 replace a repository's existing launcher. Keep the original launcher in use

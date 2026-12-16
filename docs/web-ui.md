@@ -70,15 +70,17 @@ devloop enroll --server https://devloop-sync.<subdomain>.workers.dev --token dlv
 
 Apply `0002_lody_workspace.sql`, `0003_device_limit.sql`,
 `0004_lody_workspace_slug.sql` and `0005_task_progress.sql` in order from
-`cloudflare/sync/migrations/` to D1 before deploying the sync Worker and Pages Functions. Upgrade
+`cloudflare/sync/migrations/` to D1 (for example, `wrangler d1 migrations apply devloop-cloud --remote` followed by `wrangler deploy` in `cloudflare/sync/`) before deploying the sync Worker and Pages Functions. Upgrade
 `devloopd` for both sync and dispatch. Run them against the same SQLite file.
 The Pages deployment alone cannot change admission on an older daemon.
 
 Open the device manager with the plus button beside Devices. Edit a device's
 concurrent task limit and save. The authenticated endpoint
 `POST /api/v1/devices/{id}/max-parallel` accepts a positive safe integer in
-`{"maxParallel": 3}`. It returns 204 on save, 400 for invalid values and 404
-for missing or revoked devices.
+`{"maxParallel": 3}`. It returns 204 on save, 400 for invalid values or
+malformed device IDs, 404 for missing or revoked devices, and 503
+(`code: "migration_required"`) if D1 has not applied `0003_device_limit.sql`
+yet.
 
 D1 stores the latest request separately from the reported limit. Each sync
 push returns the requesting device's `desired_max_parallel`, including after
@@ -155,6 +157,8 @@ Set `{"mode": "primary"}` to switch back to the primary SQLite store. Without `-
 | Unknown token count in SQLite receipt | `tokens: null` (`unknown`) preserved faithfully |
 | Attempt to remove the last repository in a project | Rejected with `400` (`project must retain at least one repository`) |
 | Calling `/api/v1/__test__/datasource` when override flag is off | Returns `404` |
+| `POST /api/v1/devices/{id}/max-parallel` before D1 applies `0003_device_limit.sql` | Returns `503` JSON (`code: "migration_required"`) with migration instructions instead of crashing with `500` |
+| `POST /api/v1/devices/{id}/max-parallel` with malformed percent-encoded `{id}` | Returns `400` JSON instead of `500` |
 
 ## Task drawer links
 

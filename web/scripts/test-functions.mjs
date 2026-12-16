@@ -407,6 +407,7 @@ try {
       assert.equal((await setLimit(enrolled.device_id, invalid)).status, 400);
     }
     assert.equal((await setLimit("missing", 1)).status, 404);
+    assert.equal((await setLimit("%E0%A4%A", 2)).status, 400);
     assert.equal((await heartbeat(4)).desired_max_parallel, 7);
     const pending = await workspace();
     assert.equal(pending.daemon.maxSlot, 4);
@@ -437,7 +438,50 @@ try {
     assert.equal(legacyDevice.maxParallel, 7);
     assert.equal(legacyDevice.desiredMaxParallel, undefined);
     assert.equal("token_hash" in legacyDevice, false);
+    assert.equal((await setLimit(enrolled.device_id, 0)).status, 400);
+    const legacyLimitRes = await setLimit(enrolled.device_id, 5);
+    assert.equal(legacyLimitRes.status, 503);
+    const legacyLimitBody = await legacyLimitRes.json();
+    assert.equal(legacyLimitBody.code, "migration_required");
+    assert.match(legacyLimitBody.error, /0003_device_limit\.sql/);
     sqlite.exec("ROLLBACK TO legacy_schema; RELEASE legacy_schema");
+
+    // Wrapped Cloudflare D1 missing-column errors also return 503; other D1 errors return structured JSON 500.
+    const makeFailingDb = (err) => ({
+      prepare() {
+        return {
+          bind() { return this; },
+          async run() { throw err; },
+        };
+      },
+    });
+    for (const d1Err of [
+      new Error("D1_ERROR: no such column: desired_max_parallel: SQLITE_ERROR"),
+      new Error("D1_ERROR", { cause: new Error("no such column: desired_max_parallel") }),
+    ]) {
+      const wrappedRes = await handler({
+        request: new Request(`https://ui.example.org/api/v1/devices/${enrolled.device_id}/max-parallel`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Cf-Access-Jwt-Assertion": validToken },
+          body: JSON.stringify({ maxParallel: 5 }),
+        }),
+        env: { ...d1Env, DB: makeFailingDb(d1Err) },
+      });
+      assert.equal(wrappedRes.status, 503);
+      assert.equal((await wrappedRes.json()).code, "migration_required");
+    }
+    const lockedRes = await handler({
+      request: new Request(`https://ui.example.org/api/v1/devices/${enrolled.device_id}/max-parallel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Cf-Access-Jwt-Assertion": validToken },
+        body: JSON.stringify({ maxParallel: 5 }),
+      }),
+      env: { ...d1Env, DB: makeFailingDb(new Error("D1_ERROR: database is locked")) },
+    });
+    assert.equal(lockedRes.status, 500);
+    const lockedBody = await lockedRes.json();
+    assert.equal(typeof lockedBody.error, "string");
+    assert.equal(lockedBody.error.includes("database is locked"), false);
 
     // 8e. Revoking device from Web UI removes it and blocks sync worker with 401
     const revRes = await handler({

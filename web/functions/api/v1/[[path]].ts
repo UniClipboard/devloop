@@ -190,6 +190,32 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
   }
 }
 
+function decodePathSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
+function isMissingColumnError(err: unknown, column: string): boolean {
+  const needle = `no such column: ${column.toLowerCase()}`;
+  const seen = new Set<unknown>();
+  let cur: unknown = err;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const msg = cur instanceof Error ? cur.message : typeof cur === "string" ? cur : "";
+    if (msg.toLowerCase().includes(needle)) {
+      return true;
+    }
+    cur =
+      typeof cur === "object" && cur !== null && "cause" in cur
+        ? (cur as { cause?: unknown }).cause
+        : undefined;
+  }
+  return false;
+}
+
 function initialSnapshot(): WorkspaceSnapshot {
   return {
     source: "pages:fixture",
@@ -649,15 +675,34 @@ export function createApiHandler(options?: {
 
     const limitMatch = rawPath.match(/^devices\/([^/]+)\/max-parallel$/);
     if (limitMatch && method === "POST") {
+      const deviceId = decodePathSegment(limitMatch[1]);
+      if (!deviceId) {
+        return jsonResponse({ error: "无效的设备 ID" }, 400);
+      }
       const body = (await request.json().catch(() => null)) as { maxParallel?: unknown } | null;
       const limit = body?.maxParallel;
       if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1) {
         return jsonResponse({ error: "并发任务上限必须是正整数" }, 400);
       }
-      const result = await db
-        .prepare("UPDATE devices SET desired_max_parallel = ? WHERE id = ? AND revoked_at IS NULL")
-        .bind(limit, decodeURIComponent(limitMatch[1]))
-        .run();
+      let result: { meta?: { changes?: number }; changes?: number };
+      try {
+        result = await db
+          .prepare("UPDATE devices SET desired_max_parallel = ? WHERE id = ? AND revoked_at IS NULL")
+          .bind(limit, deviceId)
+          .run();
+      } catch (err) {
+        if (isMissingColumnError(err, "desired_max_parallel")) {
+          return jsonResponse(
+            {
+              error:
+                "云端 D1 数据库尚未应用 0003_device_limit.sql 迁移，请先在 cloudflare/sync 执行 D1 迁移并重新部署 devloop-sync Worker。",
+              code: "migration_required",
+            },
+            503,
+          );
+        }
+        return jsonResponse({ error: "保存设备并发上限失败，请稍后重试" }, 500);
+      }
       if (!(result.meta?.changes ?? result.changes)) {
         return jsonResponse({ error: "设备不存在或已吊销" }, 404);
       }
