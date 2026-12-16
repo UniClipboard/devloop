@@ -6,9 +6,32 @@ The DevLoop Web UI (`web/`) is built with MIT-licensed **affectUI** components a
 2. Task level (`L1` / `L2` / `L3`), revision count, and per-task / scoped token usage (`unknown` remains `unknown`).
 3. Hands-on operator controls (pause/resume, manual GUI confirmation, resolving `create_uncertain` holds, multi-repo binding per project, and synthetic task dispatch).
 
-## Running Locally
+## Running Locally (`devloop` CLI)
 
-Build the frontend and start `devloopd ui` backed by a real SQLite state database:
+Use the unified `devloop` CLI for normal foreground and background operation:
+
+```sh
+# 1. Authenticate (Cloudflare Access + optional Tunnel; official OAuth planned)
+devloop login --team-url https://<team>.cloudflareaccess.com --aud <AUD> --allowlist you@example.org
+
+# 2. Run in the foreground (dispatcher + local UI/API in one supervisor, Ctrl+C to stop)
+devloop start
+devloop start --tunnel          # explicitly enable Cloudflare Tunnel for this run
+devloop start --ui-only         # run only the UI/API server without dispatcher
+
+# 3. Or run as a background service (launchd on macOS, PID daemon elsewhere)
+devloop daemon start
+devloop daemon status
+devloop daemon logs --lines 50
+devloop daemon restart
+devloop daemon stop
+```
+
+Runtime settings are saved to `$DEVLOOP_HOME/runtime.json` (`~/Library/Application Support/DevLoop/runtime.json` on macOS). Tunnel exposure is strictly opt-in (`--tunnel` or `devloop login --enable-tunnel`) and fails closed unless `cf-access` authentication is configured.
+
+### Low-level `devloopd ui` (CI / Development)
+
+To invoke the low-level daemon directly or run Vite hot-reload:
 
 ```sh
 cd web && npm install && npm run build && cd ..
