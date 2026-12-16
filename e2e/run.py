@@ -50,6 +50,21 @@ class GitHub(http.server.BaseHTTPRequestHandler):
             case == "dispatch"
             and self.headers["Authorization"] == "Bearer " + env["DEVLOOP_CONSUMER"]
         )
+        if self.path == "/v1/sync/push":
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            reported_limits.append(data["device"]["max_parallel"])
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    dict(
+                        ok=True,
+                        device_id="dev_test",
+                        desired_max_parallel=requested_limit,
+                    )
+                ).encode()
+            )
+            return
         if self.path == "/v1/leases":
             if not deliveries:
                 self.send_response(204)
@@ -324,6 +339,10 @@ holds = {}
 closed = set()
 
 
+requested_limit = None
+reported_limits = []
+
+
 def check_dispatch():
     global case
     case = "dispatch"
@@ -359,8 +378,10 @@ def check_dispatch():
                 )
             snapshots = []
 
-            def verify(expected, flags=()):
-                assert worker("2s", flags=flags).wait(timeout=8) == 4
+            def verify(expected, flags=(), process=None):
+                if process is None:
+                    process = worker("2s", flags=flags)
+                assert process.wait(timeout=8) == 4
                 with sqlite3.connect("worker.db") as db:
                     rows = {
                         n: json.loads(raw)
@@ -382,6 +403,54 @@ def check_dispatch():
             phases = {n: "pending" for n in range(41, 48)}
             phases.update({42: "bound", 43: "bound"})
             verify(phases, ["-max-parallel", "2"])
+            Path("device.json").write_text(
+                json.dumps(
+                    dict(
+                        server=url,
+                        device_id="dev_test",
+                        device_token=env["DEVLOOP_CONSUMER"],
+                    )
+                )
+            )
+
+            def sync_limit(limit):
+                global requested_limit
+                requested_limit = limit
+                subprocess.run(
+                    [
+                        binary,
+                        "-device",
+                        "device.json",
+                        "-state",
+                        "worker.db",
+                        "-once",
+                        "sync",
+                    ],
+                    check=True,
+                    timeout=6,
+                    env=env,
+                )
+
+            sync_limit(1)
+            verify(phases)  # Keep two active sessions and admit nothing.
+            # Raise the limit while this dispatcher is running with a lower CLI fallback.
+            sync_limit(2)
+            live = worker("3s", flags=["-max-parallel", "1"])
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                with sqlite3.connect("worker.db") as db:
+                    if db.execute("SELECT applied FROM dispatch_limit").fetchone() == (
+                        2,
+                    ):
+                        break
+                time.sleep(0.04)
+            else:
+                raise AssertionError("dispatcher did not observe limit 2")
+            sync_limit(3)
+            phases[44] = "bound"
+            verify(phases, process=live)
+            sync_limit(4)
+            assert reported_limits == [2, 1, 2, 3], reported_limits
             phases.update({44: "bound", 45: "bound"})
             verify(phases)
             holds.update({42: "blocked:decision", 43: "status:planning"})
@@ -395,7 +464,15 @@ def check_dispatch():
             phases.update({44: "closed", 45: "closed", 46: "closed", 41: "bound"})
             verify(phases)
             closed.clear()
-            results.append(dict(case=case, exit=4, starts=7, snapshots=snapshots))
+            results.append(
+                dict(
+                    case=case,
+                    exit=4,
+                    starts=7,
+                    snapshots=snapshots,
+                    reported_limits=reported_limits,
+                )
+            )
             print(case, "parallel admission passed")
         finally:
             os.chdir(root)

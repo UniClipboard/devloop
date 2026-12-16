@@ -63,13 +63,14 @@ type cloudDeviceCommand struct {
 }
 
 type syncPushResponse struct {
-	OK           bool                 `json:"ok"`
-	DeviceID     string               `json:"device_id"`
-	Accepted     int                  `json:"accepted"`
-	Deduplicated int                  `json:"deduplicated"`
-	SyncCursor   int64                `json:"sync_cursor"`
-	Commands     []cloudDeviceCommand `json:"commands"`
-	Error        string               `json:"error,omitempty"`
+	DesiredMaxParallel *int                 `json:"desired_max_parallel"`
+	OK                 bool                 `json:"ok"`
+	DeviceID           string               `json:"device_id"`
+	Accepted           int                  `json:"accepted"`
+	Deduplicated       int                  `json:"deduplicated"`
+	SyncCursor         int64                `json:"sync_cursor"`
+	Commands           []cloudDeviceCommand `json:"commands"`
+	Error              string               `json:"error,omitempty"`
 }
 
 var errDeviceRevoked = errors.New("device token invalid or revoked; re-run `devloop enroll`")
@@ -108,6 +109,9 @@ func newCloudSyncAgent(creds DeviceCredentials, db *sql.DB, store *SQLiteWorkspa
 			created_at TEXT NOT NULL,
 			sent_at TEXT
 		)`); err != nil {
+		return nil, err
+	}
+	if _, err := db.Exec(`UPDATE dispatch_limit SET device_id=?, desired=NULL WHERE id=1 AND device_id IS NOT ?`, creds.DeviceID, creds.DeviceID); err != nil {
 		return nil, err
 	}
 	orgName := ""
@@ -240,6 +244,10 @@ func (a *cloudSyncAgent) syncOnce(ctx context.Context, forceSnapshot bool) (sync
 	}
 
 	snap, _ := a.store.Snapshot()
+	var reported int
+	if err := a.db.QueryRow(`SELECT coalesce(applied, ?) FROM dispatch_limit WHERE id=1`, a.maxParallel).Scan(&reported); err != nil {
+		return syncPushResponse{}, err
+	}
 	host, _ := os.Hostname()
 	reqBody := syncPushRequest{
 		Device: syncDeviceMeta{
@@ -247,7 +255,7 @@ func (a *cloudSyncAgent) syncOnce(ctx context.Context, forceSnapshot bool) (sync
 			OS:           runtime.GOOS,
 			Arch:         runtime.GOARCH,
 			Paused:       snap.Daemon.Paused,
-			MaxParallel:  a.maxParallel,
+			MaxParallel:  reported,
 			OrgName:      a.orgName,
 			RepoFullName: a.repoFullName,
 			RepoNumID:    a.repoNumID,
@@ -283,6 +291,15 @@ func (a *cloudSyncAgent) syncOnce(ctx context.Context, forceSnapshot bool) (sync
 	var parsed syncPushResponse
 	if err := json.Unmarshal(respBytes, &parsed); err != nil {
 		return syncPushResponse{}, fmt.Errorf("invalid sync push response: %w", err)
+	}
+
+	if limit := parsed.DesiredMaxParallel; limit != nil {
+		if *limit < 1 || parsed.DeviceID != a.creds.DeviceID {
+			return parsed, errors.New("invalid device limit response")
+		}
+		if _, err := a.db.Exec(`UPDATE dispatch_limit SET desired=? WHERE id=1 AND device_id=? AND desired IS NOT ?`, *limit, parsed.DeviceID, *limit); err != nil {
+			return parsed, err
+		}
 	}
 
 	seqs := make([]int64, 0, len(events))
