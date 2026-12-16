@@ -464,6 +464,7 @@ func runSyncLoop(devicePath, statePath, reportPath, configPath string, maxParall
 		return err
 	}
 
+	store.lodyWorkspaceID = cfg.Workspace
 	agent, err := newCloudSyncAgent(creds, db, store, cfg, maxParallel, nil)
 	if err != nil {
 		return err

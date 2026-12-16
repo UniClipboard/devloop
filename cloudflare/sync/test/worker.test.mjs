@@ -7,6 +7,7 @@ import { createSyncHandler, sha256Hex } from "../src/worker.js";
 function createLocalD1(schemaPath) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(fs.readFileSync(schemaPath, "utf8"));
+  sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0002_lody_workspace.sql"), "utf8"));
 
   return {
     sqlite,

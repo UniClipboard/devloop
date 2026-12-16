@@ -110,9 +110,12 @@ with tempfile.TemporaryDirectory() as tmp:
             ),
         )
 
+    config = Path(tmp) / "profile.json"
+    config.write_text(json.dumps(dict(Name="example-org/demo", Repository=202, Workspace="ws-test")))
     proc = subprocess.Popen(
         [
             str(binary),
+            "-config", str(config),
             "-listen",
             addr,
             "-state",
@@ -164,6 +167,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert code == 200 and snap["source"] == "sqlite"
         by_id = {t["id"]: t for t in snap["tasks"]}
         assert by_id[42]["group"] == "running" and by_id[42]["tokens"] == 91200 and by_id[42]["guiConfirmed"] is False
+        assert by_id[42]["lodyWorkspaceId"] == "ws-test"
         assert by_id[43]["group"] == "attention" and by_id[43]["tokens"] is None
         checks.append({"check": "real_sqlite_read", "tasks": len(snap["tasks"]), "passed": True})
 
@@ -228,6 +232,16 @@ with tempfile.TemporaryDirectory() as tmp:
             assert 'data-testid="workspace-shell"' in dom
             assert 'data-testid="task-row-42"' in dom
             assert 'data-testid="sidebar-org"' in dom
+            assert 'href="lody://session/lody-sess-042a?workspace=ws-demo"' in dom
+            assert 'href="https://github.com/acme-org/core-daemon/issues/42"' in dom
+            uncertain = subprocess.run(
+                [chrome, "--headless=new", "--disable-gpu", "--virtual-time-budget=3000",
+                 "--dump-dom", f"{base}/?source=fixture&scenario=uncertain&task=43"],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            assert 'href="lody:' not in uncertain
+            assert 'href="https://github.com/acme-org/macos-client/issues/43"' in uncertain
+            checks.append({"check": "drawer_external_links", "passed": True})
             checks.append({"check": "headless_browser_dom_testids", "passed": True})
 
             empty_dom = subprocess.run(
