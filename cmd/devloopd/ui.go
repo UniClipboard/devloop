@@ -56,24 +56,25 @@ type UIRevision struct {
 }
 
 type UITask struct {
-	ID              int          `json:"id"`
-	ProjectID       string       `json:"projectId"`
-	RepoID          string       `json:"repoId"`
-	Level           string       `json:"level"` // "L1" | "L2" | "L3"
-	Group           string       `json:"group"` // "running" | "attention" | "completed" | "queued"
-	Title           string       `json:"title"`
-	Subtitle        string       `json:"subtitle"`
-	Session         string       `json:"session"`
-	LodyWorkspaceID string       `json:"lodyWorkspaceId,omitempty"`
-	PR              string       `json:"pr"`
-	ExecutionKey    string       `json:"executionKey"`
-	DeliveryGuid    string       `json:"deliveryGuid"`
-	Revisions       int          `json:"revisions"`
-	Tokens          *int         `json:"tokens"`
-	Elapsed         string       `json:"elapsed"`
-	GuiConfirmed    bool         `json:"guiConfirmed"`
-	Gate1Approved   bool         `json:"gate1Approved"`
-	RevHistory      []UIRevision `json:"revHistory"`
+	ID                int          `json:"id"`
+	ProjectID         string       `json:"projectId"`
+	RepoID            string       `json:"repoId"`
+	Level             string       `json:"level"` // "L1" | "L2" | "L3"
+	Group             string       `json:"group"` // "running" | "attention" | "completed" | "queued"
+	Title             string       `json:"title"`
+	Subtitle          string       `json:"subtitle"`
+	Session           string       `json:"session"`
+	LodyWorkspaceSlug string       `json:"lodyWorkspaceSlug,omitempty"`
+	LodyWorkspaceID   string       `json:"lodyWorkspaceId,omitempty"`
+	PR                string       `json:"pr"`
+	ExecutionKey      string       `json:"executionKey"`
+	DeliveryGuid      string       `json:"deliveryGuid"`
+	Revisions         int          `json:"revisions"`
+	Tokens            *int         `json:"tokens"`
+	Elapsed           string       `json:"elapsed"`
+	GuiConfirmed      bool         `json:"guiConfirmed"`
+	Gate1Approved     bool         `json:"gate1Approved"`
+	RevHistory        []UIRevision `json:"revHistory"`
 }
 
 type UIDaemonStatus struct {
@@ -110,12 +111,13 @@ type WorkspaceStore interface {
 // ============================================================
 
 type SQLiteWorkspaceStore struct {
-	mu              sync.Mutex
-	db              *sql.DB
-	reportPath      string
-	org             UIOrg
-	defaultDef      []UIProject
-	lodyWorkspaceID string
+	mu                sync.Mutex
+	db                *sql.DB
+	reportPath        string
+	org               UIOrg
+	defaultDef        []UIProject
+	lodyWorkspaceSlug string
+	lodyWorkspaceID   string
 }
 
 func NewSQLiteWorkspaceStore(db *sql.DB, reportPath string, org UIOrg, seedProjects []UIProject) (*SQLiteWorkspaceStore, error) {
@@ -334,6 +336,7 @@ func (s *SQLiteWorkspaceStore) Snapshot() (UIWorkspaceSnapshot, error) {
 	activeCount := 0
 	for i, t := range tasks {
 		tasks[i].LodyWorkspaceID = s.lodyWorkspaceID
+		tasks[i].LodyWorkspaceSlug = s.lodyWorkspaceSlug
 		if t.Group == "running" {
 			activeCount++
 		}
@@ -1196,12 +1199,12 @@ func runUIServer(addr, statePath, reportPath, configPath, source, fixtureFile, s
 
 	org := UIOrg{ID: "org-acme", Name: "Acme Org", Slug: "acme-org", OwnerEmail: allowlist[0]}
 	var seedProjects []UIProject
-	var lodyWorkspaceID string
+	var profile Config
 	if configPath != "" {
 		if raw, err := os.ReadFile(configPath); err == nil {
 			var c Config
 			if json.Unmarshal(raw, &c) == nil && c.Name != "" && c.Repository > 0 {
-				lodyWorkspaceID = c.Workspace
+				profile = c
 				parts := strings.SplitN(c.Name, "/", 2)
 				if len(parts) == 2 {
 					org.Name = parts[0]
@@ -1249,7 +1252,8 @@ func runUIServer(addr, statePath, reportPath, configPath, source, fixtureFile, s
 		if err != nil {
 			return err
 		}
-		st.lodyWorkspaceID = lodyWorkspaceID
+		st.lodyWorkspaceID = profile.Workspace
+		st.lodyWorkspaceSlug = lodyWorkspaceSlug(profile)
 		store = st
 	case "fixture":
 		seed := defaultFixtureSnapshot()

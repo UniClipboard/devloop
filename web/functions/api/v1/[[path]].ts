@@ -417,7 +417,7 @@ export function createApiHandler(options?: {
         .all<Record<string, unknown>>(),
       db
         .prepare(
-          // Pages can update before D1 adds the optional lody_workspace_id column.
+          // Pages can update before D1 adds the optional Lody workspace columns.
           `SELECT * FROM tasks
            ORDER BY updated_at DESC, issue_id DESC`,
         )
@@ -514,6 +514,7 @@ export function createApiHandler(options?: {
         title: String(r.title || `Issue #${r.issue_id}`),
         subtitle: String(r.subtitle || ""),
         session: String(r.session || "—"),
+        lodyWorkspaceSlug: String(r.lody_workspace_slug || "") || undefined,
         lodyWorkspaceId: String(r.lody_workspace_id || "") || undefined,
         pr: String(r.pr || "—"),
         executionKey: String(r.execution_key || ""),

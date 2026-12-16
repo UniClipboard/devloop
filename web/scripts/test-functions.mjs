@@ -268,6 +268,7 @@ try {
     sqlite.exec(fs.readFileSync(schemaPath, "utf8"));
     sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0002_lody_workspace.sql"), "utf8"));
     sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0003_device_limit.sql"), "utf8"));
+    sqlite.exec(fs.readFileSync(path.join(path.dirname(schemaPath), "0004_lody_workspace_slug.sql"), "utf8"));
     const d1 = {
       prepare(sql) {
         return {
@@ -344,7 +345,7 @@ try {
               event_id: "evt-d1-1",
               seq: 1,
               kind: "task_snapshot",
-              tasks: [{ id: 88, session: "sess-88", lodyWorkspaceId: "ws-test", level: "L2", group: "running", phase: "bound", title: "Issue #88 · Cloud D1 sync", revisions: 1, tokens: 12000 }],
+              tasks: [{ id: 88, session: "sess-88", lodyWorkspaceId: "ws-test", lodyWorkspaceSlug: "demo-team", level: "L2", group: "running", phase: "bound", title: "Issue #88 · Cloud D1 sync", revisions: 1, tokens: 12000 }],
             },
           ],
         }),
@@ -367,6 +368,7 @@ try {
     assert.equal(ws.devices[0].status, "online");
     assert.equal(ws.tasks[0].id, 88);
     assert.equal(ws.tasks[0].session, "sess-88");
+    assert.equal(ws.tasks[0].lodyWorkspaceSlug, "demo-team");
     assert.equal(ws.tasks[0].lodyWorkspaceId, "ws-test");
     assert.equal(ws.tasks[0].deviceId, enrolled.device_id);
 
@@ -412,6 +414,7 @@ try {
     // Pages may roll out while a database is still on the initial schema.
     sqlite.exec("SAVEPOINT legacy_schema");
     sqlite.exec("ALTER TABLE devices DROP COLUMN desired_max_parallel");
+    sqlite.exec("ALTER TABLE tasks DROP COLUMN lody_workspace_slug");
     sqlite.exec("ALTER TABLE tasks DROP COLUMN lody_workspace_id");
     const legacyRes = await handler({
       request: new Request("https://ui.example.org/api/v1/workspace", {
@@ -422,6 +425,7 @@ try {
     assert.equal(legacyRes.status, 200);
     const legacy = await legacyRes.json();
     assert.equal(legacy.tasks[0].session, "sess-88");
+    assert.equal(legacy.tasks[0].lodyWorkspaceSlug, undefined);
     assert.equal(legacy.tasks[0].lodyWorkspaceId, undefined);
     const legacyDevice = legacy.devices.find(d => d.id === enrolled.device_id);
     assert.equal(legacyDevice.maxParallel, 7);

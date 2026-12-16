@@ -78,19 +78,50 @@ function githubIssueUrl(task: DevLoopTask, repo?: RepoItem) {
 }
 
 function TaskLinks({ task, repo }: { task: DevLoopTask; repo?: RepoItem }) {
-  const { session, lodyWorkspaceId } = task;
+  const { session, lodyWorkspaceId, lodyWorkspaceSlug } = task;
   const workspace = lodyWorkspaceId ? `?workspace=${encodeURIComponent(lodyWorkspaceId)}` : "";
   const lody = session && /^[a-zA-Z0-9_-]+$/.test(session) ? `lody://session/${session}${workspace}` : undefined;
+  const web = lody && lodyWorkspaceSlug && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(lodyWorkspaceSlug)
+    ? `https://lody.ai/${lodyWorkspaceSlug}/sessions/${session}` : undefined;
   const github = githubIssueUrl(task, repo);
+  const webLink = useRef<HTMLAnchorElement>(null);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), [lody, web]);
+
+  function scheduleFallback(event: React.MouseEvent<HTMLAnchorElement>) {
+    if (!web || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    pending.current?.abort();
+    // External protocols have no success callback. Stop if the user leaves or interacts again.
+    const controller = new AbortController();
+    pending.current = controller;
+    const cancel = () => controller.abort();
+    const options = { signal: controller.signal };
+    window.addEventListener("blur", cancel, options);
+    window.addEventListener("pagehide", cancel, options);
+    document.addEventListener("visibilitychange", cancel, options);
+    document.addEventListener("pointerdown", cancel, options);
+    document.addEventListener("keydown", cancel, options);
+    const timer = window.setTimeout(() => {
+      cancel();
+      if (!document.hidden && webLink.current?.href === web) webLink.current.click();
+    }, 1800);
+    controller.signal.addEventListener("abort", () => window.clearTimeout(timer));
+  }
 
   return (
     <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
       {lody ? (
-        <a className="ui-button" data-variant="ghost" data-size="sm" href={lody} title="在 Lody 中打开会话">
+        <a className="ui-button" data-variant="ghost" data-size="sm" href={lody} onClick={scheduleFallback} title="在 Lody 中打开会话">
           Lody ↗
         </a>
       ) : (
         <Button variant="ghost" size="sm" disabled title="尚未绑定 Lody 会话">Lody ↗</Button>
+      )}
+      {web && (
+        <a ref={webLink} className="ui-button" data-variant="ghost" data-size="sm" href={web}
+          referrerPolicy="no-referrer" title="在浏览器中打开 Lody 会话">
+          网页版 ↗
+        </a>
       )}
       {github ? (
         <a className="ui-button" data-variant="ghost" data-size="sm" href={github}

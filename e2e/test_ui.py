@@ -10,6 +10,7 @@ import shutil
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -111,7 +112,16 @@ with tempfile.TemporaryDirectory() as tmp:
         )
 
     config = Path(tmp) / "profile.json"
-    config.write_text(json.dumps(dict(Name="example-org/demo", Repository=202, Workspace="ws-test")))
+    cli = Path(tmp) / "lody.py"
+    cli.write_text("""import json, sys
+assert sys.argv[1:] == ["workspace", "list", "--json"]
+print(json.dumps({"ok": True, "workspaces": [
+    {"id": "other", "slug": "wrong", "isDefault": True},
+    {"id": "ws-test", "slug": "demo-team"},
+]}))
+""")
+    config.write_text(json.dumps(dict(Name="example-org/demo", Repository=202,
+                                      Workspace="ws-test", CLI=[sys.executable, str(cli)])))
     proc = subprocess.Popen(
         [
             str(binary),
@@ -168,6 +178,7 @@ with tempfile.TemporaryDirectory() as tmp:
         by_id = {t["id"]: t for t in snap["tasks"]}
         assert by_id[42]["group"] == "running" and by_id[42]["tokens"] == 91200 and by_id[42]["guiConfirmed"] is False
         assert by_id[42]["lodyWorkspaceId"] == "ws-test"
+        assert by_id[42]["lodyWorkspaceSlug"] == "demo-team"
         assert by_id[43]["group"] == "attention" and by_id[43]["tokens"] is None
         checks.append({"check": "real_sqlite_read", "tasks": len(snap["tasks"]), "passed": True})
 
@@ -233,6 +244,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert 'data-testid="task-row-42"' in dom
             assert 'data-testid="sidebar-org"' in dom
             assert 'href="lody://session/lody-sess-042a?workspace=ws-demo"' in dom
+            assert 'href="https://lody.ai/demo-team/sessions/lody-sess-042a"' in dom
             assert 'href="https://github.com/acme-org/core-daemon/issues/42"' in dom
             uncertain = subprocess.run(
                 [chrome, "--headless=new", "--disable-gpu", "--virtual-time-budget=3000",
@@ -240,7 +252,15 @@ with tempfile.TemporaryDirectory() as tmp:
                 capture_output=True, text=True, check=True,
             ).stdout
             assert 'href="lody:' not in uncertain
+            assert 'href="https://lody.ai/' not in uncertain
             assert 'href="https://github.com/acme-org/macos-client/issues/43"' in uncertain
+            legacy = subprocess.run(
+                [chrome, "--headless=new", "--disable-gpu", "--virtual-time-budget=3000",
+                 "--dump-dom", f"{base}/?source=fixture&scenario=default&task=41"],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            assert 'href="lody://session/lody-sess-041c"' in legacy
+            assert 'href="https://lody.ai/' not in legacy
             checks.append({"check": "drawer_external_links", "passed": True})
             checks.append({"check": "headless_browser_dom_testids", "passed": True})
 
@@ -272,6 +292,36 @@ with tempfile.TemporaryDirectory() as tmp:
 
                 def do_GET(self):
                     rel = self.path.split("?", 1)[0].lstrip("/")
+                    if rel == "links.html":
+                        # Exercise the built app without invoking a protocol handler or leaving localhost.
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html")
+                        self.end_headers()
+                        self.wfile.write((dist_dir / "index.html").read_bytes())
+                        self.wfile.write(b"""<script>
+                        const clicked = [];
+                        document.addEventListener("click", event => {
+                          event.preventDefault();
+                          clicked.push(event.target.href);
+                        }, true);
+                        const ready = setInterval(() => {
+                          const link = document.querySelector('a[href^="lody:"]');
+                          if (!link) return;
+                          clearInterval(ready);
+                          link.click();
+                          window.dispatchEvent(new Event("blur"));
+                          setTimeout(() => {
+                            if (clicked.length !== 1) return;
+                            link.click();
+                            setTimeout(() => {
+                              if (clicked.length === 3 && clicked[1] === link.href &&
+                                  clicked[2] === "https://lody.ai/demo-team/sessions/lody-sess-042a")
+                                document.body.dataset.fallback = "passed";
+                            }, 2200);
+                          }, 2200);
+                        }, 50);
+                        </script>""")
+                        return
                     if not rel or not (dist_dir / rel).is_file():
                         self.path = "/index.html"
                     return super().do_GET()
@@ -285,6 +335,13 @@ with tempfile.TemporaryDirectory() as tmp:
             spa_thread = threading.Thread(target=spa_server.serve_forever, daemon=True)
             spa_thread.start()
             try:
+                link_dom = subprocess.run(
+                    [chrome, "--headless=new", "--disable-gpu", "--virtual-time-budget=6000",
+                     "--dump-dom", f"http://127.0.0.1:{spa_port}/links.html?source=fixture&scenario=default"],
+                    capture_output=True, text=True, check=True,
+                ).stdout
+                assert 'data-fallback="passed"' in link_dom
+                checks.append({"check": "lody_blur_cancels_and_timeout_opens_web", "passed": True})
                 spa_dom = subprocess.run(
                     [
                         chrome,
