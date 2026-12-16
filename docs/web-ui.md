@@ -131,6 +131,26 @@ Set `{"mode": "primary"}` to switch back to the primary SQLite store. Without `-
 | Attempt to remove the last repository in a project | Rejected with `400` (`project must retain at least one repository`) |
 | Calling `/api/v1/__test__/datasource` when override flag is off | Returns `404` |
 
+## Task drawer links
+
+GitHub opens the selected repository's issue in a new tab. A local dispatch
+number, missing repository, placeholder repository or conflicting repository
+number disables the link. Lody opens the bound session through the registered
+`lody://session/<sessionId>?workspace=<workspaceId>` handler. Missing or
+unconfirmed sessions have no link. Older snapshots without a workspace ID
+use the session URI without a query string.
+
+Use the matching worker profile with `devloopd -config profile.json ... ui`.
+For cloud sync, apply `cloudflare/sync/migrations/0002_lody_workspace.sql`
+before deploying the sync Worker. Upgrade the local sync daemon so its next
+snapshot includes `lodyWorkspaceId`. Pages also reads pre-migration rows.
+
+Run the UI acceptance below with Chrome installed. Check the
+`drawer_external_links` receipt entry for issue 42 and unbound issue 43.
+For live acceptance, select a bound task, open GitHub and compare the owner,
+repository and issue number. Click Lody and confirm the workspace and session
+in the desktop app. Repeat with a different task. Fixture IDs are synthetic.
+
 ## Acceptance Verification
 
 ```sh
@@ -138,5 +158,6 @@ go vet ./...
 go test -v ./cmd/devloopd/...
 cd web && npm run build && npm run test:functions && cd ..
 python3 e2e/run.py
+node cloudflare/sync/test/worker.test.mjs
 python3 e2e/test_ui.py
 ```
