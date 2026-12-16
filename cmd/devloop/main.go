@@ -26,6 +26,7 @@ GitHub workflow bus:
   recover   Request one verified automatic unblock
   gate-status  Check the current candidate and worker eligibility
   check-escalation  Classify changed files and detect required review
+  resource  Discover, reserve and run on private execution hosts
   policy    Initialize, validate or inspect .github/devloop.yml
   action    Run a trusted workflow step
   metrics   Inspect attempts and observed usage
@@ -74,6 +75,9 @@ const createHelp = `Usage:
    check GitHub before retrying. Creation never confirms a lease.`
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "resource" {
+		os.Exit(resourceCLI(os.Args[2:]))
+	}
 	result, err := run(os.Args[1:])
 	if err != nil {
 		json.NewEncoder(os.Stdout).Encode(map[string]string{"error": err.Error()})

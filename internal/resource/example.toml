@@ -1,0 +1,12 @@
+[nodes.here]
+transport = "local"
+
+# [nodes.studio]
+# transport = "ssh"
+# host = "mac-studio"
+# repositories = ["/work/example/.git"]
+
+# [nodes.builder]
+# transport = "ssh"
+# host = "linux-builder"
+# repositories = ["/work/example/.git"]

@@ -413,10 +413,10 @@ resp = dict(ok=True, sessionId=sid, userTurnId=turn, agentConfigId=agent, worksp
 if op == "status":
     resp.update(workspace=dict(id="workspace"), agent=dict(agentConfigId=agent), latestUserMsgId=turn, lastHandledUserMsgId=turn)
 if op == "history":
-    reply = Path("impl.reply").read_text()
+    reply = Path("resource.reply" if agent == "readonly" else "impl.reply").read_text()
     resp.update(total=2, entries=[
         dict(role="user", id=turn, text=Path(sid + ".prompt").read_text()),
-        dict(role="assistant", text=reply, completedAt="2025-12-16T01:05:00Z"),
+        dict(role="assistant", text=reply, completedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())),
     ])
 print(json.dumps(resp))
 """)
@@ -449,9 +449,12 @@ print(json.dumps(resp))
         db = home / "gate.sqlite"
         report = home / "report.json"
 
+        # These launch-only steps expect one turn and a budget exit. Polling
+        # again before the fixture can publish its reply races the deadline.
+        launch_window = ["-budget", "4s", "-poll", "5s"]
         # Step 1: in-progress -> devloopd launches flash-agent (tier=fast for L0!)
         p1 = subprocess.run(
-            [bindir / "devloopd", "-config", cfg, "-state", db, "-report", report, "-budget", "2s", "-poll", "1s", "gates"],
+            [bindir / "devloopd", "-config", cfg, "-state", db, "-report", report, *launch_window, "gates"],
             cwd=work, env=env, capture_output=True, text=True,
         )
         assert p1.returncode == 4, (p1.returncode, p1.stderr)
@@ -480,6 +483,14 @@ print(json.dumps(resp))
 
         # Part C: Capability probe gating for mobile/ios/** (requires ios-simulator)
         env["TEST_PATH"] = "mobile/ios/App.swift"
+        candidate = work / env["TEST_PATH"]
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        candidate.write_text("// fixture")
+        git("add", env["TEST_PATH"])
+        git("commit", "-qm", "iOS change")
+        env["HEAD_SHA"] = git("rev-parse", "HEAD")
+        g2file.write_text(json.dumps(dict(json.loads(g2file.read_text()), head=env["HEAD_SHA"])))
+        obs2 = cli("receipts", "1", str(g2file))[0]
         # Reset issue to verifying with mobile/ios/App.swift candidate
         state.write_text(json.dumps(dict(number=1, state="open", created_at="2026-12-16T01:00:00Z", labels=[], history=[])))
         req("mc0", 0, "create", dict(required=["ios"], channels=[], level="L2"))
@@ -496,10 +507,11 @@ print(json.dumps(resp))
             CLI=[str(lody)],
         )))
         # Launch standard-agent in-progress
-        subprocess.run(
-            [bindir / "devloopd", "-config", cfg_fail_probe, "-state", db2, "-report", report, "-budget", "2s", "-poll", "1s", "gates"],
+        launch = subprocess.run(
+            [bindir / "devloopd", "-config", cfg_fail_probe, "-state", db2, "-report", report, *launch_window, "gates"],
             cwd=work, env=env, capture_output=True, text=True,
         )
+        assert launch.returncode == 4, (launch.returncode, launch.stderr)
         req("mchk3", 3, "check", dict(generation=1, outcome="ios", pr=2, head=env["HEAD_SHA"], base=env["BASE"], evidence=obs2))
         (work / "impl.reply").write_text(f"example/project issue #1 generation 1 {env['HEAD_SHA']} {obs2['sha256']}")
 
@@ -513,10 +525,34 @@ print(json.dumps(resp))
         all_launches = (work / "launches.log").read_text().splitlines()
         assert "readonly" not in all_launches, all_launches
 
+        # A private inventory admits Gate 3 only after a booted fixture appears.
+        (home / "resources.toml").write_text('[nodes.local]\ntransport="local"\nmax_load=9999\n')
+        # The synthetic worker must never contend with a real host reservation.
+        env["HOME"] = str(home)
+        env["DEVLOOP_HOME"] = str(home)
+        env["PATH"] = str(bindir) + os.pathsep + env["PATH"]
+        xcrun = bindir / "xcrun"
+        devices = {"devices":{"runtime.iOS-18":[dict(udid="fixture",name="Phone",state="Booted",isAvailable=True)]}}
+        xcrun.write_text("#!/bin/sh\necho '" + json.dumps(devices) + "'\n")
+        xcrun.chmod(0o700)
+        commands = home / "commands.json"
+        commands.write_text(json.dumps({"ios-sim":["test","-f",env["TEST_PATH"]]}))
+        result = run_cmd([bindir / "devloop", "resource", "verify", "--base", env["BASE"],
+                          "--head", env["HEAD_SHA"], "--commands", commands, "--out", home / "outputs"],
+                         cwd=work, env=env)
+        (work / "resource.reply").write_text(json.dumps(dict(
+            head=env["HEAD_SHA"], base=env["BASE"], result="passed", environment="fixture",
+            execution="isolated", harness="devloop resource verify", checks="file exists",
+            findings="offline fixture", resource_receipt=result.stdout.strip())))
+        p4 = run_cmd(p3.args, cwd=work, env=env)
+        assert json.loads(report.read_text())["Phase"] == "in-review", p4.stderr
+        assert "devloop resource verify" in next(work.glob("readonly-*.prompt")).read_text()
+
         return {
             "l0_ci_only_lane_merged": l0_lane_merged,
             "l0_fast_tier_agent": launches[0],
             "l0_verifier_launches": 0,
+            "resource_gate3": "in-review",
             "ios_missing_probe_phase": "capability_unavailable",
             "launches": all_launches,
         }

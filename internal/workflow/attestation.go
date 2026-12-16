@@ -79,6 +79,7 @@ func (c *client) gateStatus(n int, r object) object {
 			"gate4_merge":           eval.Policy.Gates.Gate4.Merge,
 			"batch":                 eval.Policy.Batch,
 			"required_capabilities": eval.RequiredCapabilities,
+			"verification_profiles": eval.VerificationProfiles,
 		}
 	}
 	return r

@@ -35,6 +35,11 @@ Classification is monotonic (`effective = max(declared_floor, escalations, match
 
 ## Two-layer verification capabilities & offline simulators
 
+[Resource execution](resources.md) keeps each matched profile together and
+schedules profiles independently when a private inventory is configured.
+`required_capabilities` is the aggregate for display. Use `verification_profiles`
+for placement. Only include requirements for the gate being executed.
+
 ### 1. Repository YAML (requirements)
 
 Declare abstract capability names under `repository.capabilities` and bind path-matched verification requirements under `verification.profiles`:
@@ -89,7 +94,8 @@ Map logical agent tiers (`fast`, `standard`, `reasoning`, `verifier`) and declar
 ```
 
 - `devloopd` runs probes with DevLoop/GitHub/Lody secrets stripped and exports passing capabilities via `DEVLOOP_CAPABILITIES` when invoking `devloop`.
-- If a candidate requires a capability (for example `ios-simulator`) that fails its probe on the current host, `devloopd` halts with `capability_unavailable` instead of launching an invalid verification turn.
+- Without an inventory, missing local capabilities block a verification turn.
+- With an inventory, the dispatcher checks each Gate 3 profile against the available hosts. It reports `capability_unavailable` if a profile has no eligible target. Resource-backed Gate 3 profiles require independent verification. Keep CI-only levels free of Gate 3 resource requirements.
 - For `L0` and `L1` candidates with `gate3.mode: ci_only` (and not `independent`), `devloopd` skips launching a separate Verifier LLM session and submits a deterministic `ci_only` Gate 3 verification directly.
 
 ## Failure matrix

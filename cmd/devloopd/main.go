@@ -29,12 +29,13 @@ type Scope struct {
 }
 
 type Config struct {
-	gateKey  ed25519.PrivateKey
-	Verifier string                 `json:",omitempty"`
-	Agents   map[string]string      `json:",omitempty"`
-	Provides []string               `json:",omitempty"`
-	Probes   map[string]ProbeConfig `json:",omitempty"`
-	EventID  int64                  `json:",omitempty"`
+	resourceHome string
+	gateKey      ed25519.PrivateKey
+	Verifier     string                 `json:",omitempty"`
+	Agents       map[string]string      `json:",omitempty"`
+	Provides     []string               `json:",omitempty"`
+	Probes       map[string]ProbeConfig `json:",omitempty"`
+	EventID      int64                  `json:",omitempty"`
 	Scope
 	Relay, Workspace, Machine, Agent string
 	CLI                              []string
@@ -204,6 +205,7 @@ func main() {
 	if mode != "relay" {
 		reportPath, reportErr := filepath.Abs(*report)
 		configPath, configErr := filepath.Abs(*config)
+		c.resourceHome = filepath.Dir(configPath)
 		if reportErr != nil || configErr != nil || reportPath == path || reportPath == configPath || filepath.Ext(reportPath) != ".json" {
 			fail("use a distinct JSON report path")
 		}
