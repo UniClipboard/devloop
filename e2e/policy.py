@@ -527,6 +527,8 @@ print(json.dumps(resp))
 
         # A private inventory admits Gate 3 only after a booted fixture appears.
         (home / "resources.toml").write_text('[nodes.local]\ntransport="local"\nmax_load=9999\n')
+        # The synthetic worker must never contend with a real host reservation.
+        env["HOME"] = str(home)
         env["DEVLOOP_HOME"] = str(home)
         env["PATH"] = str(bindir) + os.pathsep + env["PATH"]
         xcrun = bindir / "xcrun"
