@@ -37,7 +37,19 @@ type RepositoryConfig struct {
 	DispatchLabel      string             `yaml:"dispatch_label" json:"dispatch_label"`
 	TransitionWorkflow string             `yaml:"transition_workflow" json:"transition_workflow"`
 	Cutover            string             `yaml:"cutover" json:"cutover,omitempty"`
+	Evidence           EvidenceConfig     `yaml:"evidence" json:"evidence"`
+	StateLog           StateLogConfig     `yaml:"state_log" json:"state_log"`
 	Capabilities       CapabilitiesConfig `yaml:"capabilities" json:"capabilities"`
+}
+
+type EvidenceConfig struct {
+	Store         string `yaml:"store" json:"store"`
+	IssueFallback string `yaml:"issue_fallback" json:"issue_fallback"`
+}
+
+type StateLogConfig struct {
+	Store         string `yaml:"store" json:"store"`
+	Notifications string `yaml:"notifications" json:"notifications"`
 }
 
 type CapabilitiesConfig struct {
@@ -243,6 +255,18 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Repository.TransitionWorkflow == "" {
 		c.Repository.TransitionWorkflow = "devloop.yml"
+	}
+	if c.Repository.Evidence.Store == "" {
+		c.Repository.Evidence.Store = "branch"
+	}
+	if c.Repository.Evidence.IssueFallback == "" {
+		c.Repository.Evidence.IssueFallback = "none"
+	}
+	if c.Repository.StateLog.Store == "" {
+		c.Repository.StateLog.Store = "comment_log"
+	}
+	if c.Repository.StateLog.Notifications == "" {
+		c.Repository.StateLog.Notifications = "human_only"
 	}
 	if len(c.Repository.Capabilities.Platforms) == 0 {
 		c.Repository.Capabilities.Platforms = []string{"darwin", "linux", "win32"}
@@ -611,6 +635,18 @@ func (c *Config) Validate() error {
 		if _, err := time.Parse(time.RFC3339Nano, c.Repository.Cutover); err != nil {
 			return fmt.Errorf("invalid repository.cutover timestamp: %w", err)
 		}
+	}
+	if !slices.Contains([]string{"branch", "artifact"}, c.Repository.Evidence.Store) {
+		return fmt.Errorf("invalid repository.evidence.store %q (expected branch or artifact)", c.Repository.Evidence.Store)
+	}
+	if !slices.Contains([]string{"none", "branch"}, c.Repository.Evidence.IssueFallback) {
+		return fmt.Errorf("invalid repository.evidence.issue_fallback %q (expected none or branch)", c.Repository.Evidence.IssueFallback)
+	}
+	if !slices.Contains([]string{"comment_log", "single_comment", "issue_artifact"}, c.Repository.StateLog.Store) {
+		return fmt.Errorf("invalid repository.state_log.store %q (expected comment_log, single_comment or issue_artifact)", c.Repository.StateLog.Store)
+	}
+	if !slices.Contains([]string{"human_only", "silent"}, c.Repository.StateLog.Notifications) {
+		return fmt.Errorf("invalid repository.state_log.notifications %q (expected human_only or silent)", c.Repository.StateLog.Notifications)
 	}
 	knownCaps := map[string]bool{}
 	for _, group := range []struct {
@@ -1042,6 +1078,14 @@ func BuiltinDefault() *Config {
 		Repository: RepositoryConfig{
 			DispatchLabel:      "devloop",
 			TransitionWorkflow: "devloop.yml",
+			Evidence: EvidenceConfig{
+				Store:         "branch",
+				IssueFallback: "none",
+			},
+			StateLog: StateLogConfig{
+				Store:         "comment_log",
+				Notifications: "human_only",
+			},
 			Capabilities: CapabilitiesConfig{
 				Platforms: []string{"darwin", "linux", "win32"},
 				Tools:     []string{"git", "gh", "go", "bun"},

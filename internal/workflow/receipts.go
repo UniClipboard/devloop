@@ -53,7 +53,16 @@ func observation(n int, b []byte) object {
 	require(!stamp(o["time"]).IsZero() && sha(str(o["head"])) && sha(str(o["base"])) && one(str(o["result"]), "pending", "running", "passed", "failed", "blocked", "skipped", "stale"), "invalid receipt")
 	return o
 }
-func (c *client) publish(n int, files []string) []object {
+func (c *client) publish(n int, args []string) []object {
+	require(!c.offline, "missing receipt files")
+	prFlag, attachments, files := parseReceiptsArgs(args)
+	if c.policy().Repository.Evidence.Store == "artifact" {
+		return c.publishArtifacts(n, prFlag, attachments, files)
+	}
+	require(prFlag == 0 && len(attachments) == 0, "artifact flags require repository.evidence.store=artifact")
+	return c.publishBranch(n, files)
+}
+func (c *client) publishBranch(n int, files []string) []object {
 	require(!c.offline && len(files) > 0, "missing receipt files")
 	observations := []object{}
 	batch := map[string][]byte{}

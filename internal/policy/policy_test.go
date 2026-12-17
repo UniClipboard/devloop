@@ -597,3 +597,72 @@ func TestGlobMatching(t *testing.T) {
 		t.Fatal("single star must not cross slash")
 	}
 }
+
+func TestEvidencePolicyValidation(t *testing.T) {
+	base := `
+version: 1
+repository:
+  evidence:
+    store: artifact
+    issue_fallback: branch
+levels:
+  L3:
+    match:
+      paths: [".github/devloop.yml"]
+    policy:
+      gates:
+        gate4:
+          merge: manual
+`
+	cfg, err := Parse([]byte(base))
+	if err != nil {
+		t.Fatalf("expected valid artifact evidence policy, got error: %v", err)
+	}
+	if cfg.Repository.Evidence.Store != "artifact" || cfg.Repository.Evidence.IssueFallback != "branch" {
+		t.Fatalf("unexpected evidence config: %+v", cfg.Repository.Evidence)
+	}
+
+	if BuiltinDefault().Repository.Evidence.Store != "branch" || BuiltinDefault().Repository.Evidence.IssueFallback != "none" {
+		t.Fatalf("unexpected builtin evidence defaults: %+v", BuiltinDefault().Repository.Evidence)
+	}
+
+	badStore := strings.Replace(base, "store: artifact", "store: gist", 1)
+	if _, err := Parse([]byte(badStore)); err == nil {
+		t.Fatal("expected invalid repository.evidence.store to fail")
+	}
+	badFallback := strings.Replace(base, "issue_fallback: branch", "issue_fallback: comment", 1)
+	if _, err := Parse([]byte(badFallback)); err == nil {
+		t.Fatal("expected invalid repository.evidence.issue_fallback to fail")
+	}
+
+	stateCfg, err := Parse([]byte(`
+version: 1
+repository:
+  state_log:
+    store: single_comment
+    notifications: silent
+levels:
+  L3:
+    match:
+      paths: [".github/devloop.yml"]
+    policy:
+      gates:
+        gate4:
+          merge: manual
+`))
+	if err != nil {
+		t.Fatalf("expected valid state_log config, got: %v", err)
+	}
+	if stateCfg.Repository.StateLog.Store != "single_comment" || stateCfg.Repository.StateLog.Notifications != "silent" {
+		t.Fatalf("unexpected state_log config: %+v", stateCfg.Repository.StateLog)
+	}
+	if BuiltinDefault().Repository.StateLog.Store != "comment_log" || BuiltinDefault().Repository.StateLog.Notifications != "human_only" {
+		t.Fatalf("unexpected builtin state_log defaults: %+v", BuiltinDefault().Repository.StateLog)
+	}
+	if _, err := Parse([]byte("version: 1\nrepository:\n  state_log:\n    store: wiki\nlevels:\n  L3:\n    policy:\n      gates:\n        gate4:\n          merge: manual\n")); err == nil {
+		t.Fatal("expected invalid state_log.store to fail")
+	}
+	if _, err := Parse([]byte("version: 1\nrepository:\n  state_log:\n    notifications: all\nlevels:\n  L3:\n    policy:\n      gates:\n        gate4:\n          merge: manual\n")); err == nil {
+		t.Fatal("expected invalid state_log.notifications to fail")
+	}
+}

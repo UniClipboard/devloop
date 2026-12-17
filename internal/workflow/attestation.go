@@ -33,7 +33,9 @@ func (c *client) gateStatus(n int, r object) object {
 		return r
 	}
 	require(clean(r) && len(list(r["holds"])) == 0 && len(list(s["blockers"])) == 0 && len(r["pending_dependencies"].([]int)) == 0, "held or inconsistent task")
-	c.origin()
+	if c.policy().Repository.Evidence.Store != "artifact" {
+		c.origin()
+	}
 	for _, e := range c.events(c.read(n)) {
 		switch e["action"] {
 		case "claim", "takeover", "resume", "repair":
@@ -68,7 +70,7 @@ func (c *client) gateStatus(n int, r object) object {
 			r["changed"] = true
 			return r
 		}
-		c.verifyEvidence(n, "check", object{"evidence": nested(s, "observations", "2")}, s)
+		c.verifyConfirmedEvidence(n, "check", object{"evidence": nested(s, "observations", "2")}, s)
 		eval, _ := c.evaluateCandidate(s)
 		r["policy"] = object{
 			"level":                 eval.Level,

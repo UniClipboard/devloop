@@ -30,18 +30,45 @@ func (c *client) identity() identity {
 }
 func (c *client) events(i object) []object {
 	id := c.identity()
+	n := num(i["number"])
 	out := []object{}
+	var compactDoc object
 	for _, comment := range rows(i["history"]) {
 		user := obj(comment["user"])
 		body := str(comment["body"])
-		if user["login"] != id.login || !strings.Contains(body, marker) {
+		if user["login"] != id.login {
 			continue
 		}
-		require(user["type"] == "Bot" && num(user["id"]) == id.bot && num(obj(comment["performed_via_github_app"])["id"]) == id.app && strings.Count(body, marker) == 1 && strings.HasSuffix(body, " -->") && text(comment["created_at"]) && str(comment["created_at"]) == str(comment["updated_at"]), "ambiguous control comment")
-		_, raw, _ := strings.Cut(body, marker)
-		e := obj(decode([]byte(strings.TrimSuffix(raw, " -->"))))
-		require(num(e["issue"]) == num(i["number"]), "wrong issue")
-		out = append(out, e)
+		hasLegacy := strings.Contains(body, marker)
+		hasCompact := strings.Contains(body, stateLogMarker)
+		if !hasLegacy && !hasCompact {
+			continue
+		}
+		require(!(hasLegacy && hasCompact), "ambiguous control comment")
+		if hasLegacy {
+			require(user["type"] == "Bot" && num(user["id"]) == id.bot && num(obj(comment["performed_via_github_app"])["id"]) == id.app && strings.Count(body, marker) == 1 && strings.HasSuffix(body, " -->") && text(comment["created_at"]) && str(comment["created_at"]) == str(comment["updated_at"]), "ambiguous control comment")
+			_, raw, _ := strings.Cut(body, marker)
+			e := obj(decode([]byte(strings.TrimSuffix(raw, " -->"))))
+			require(num(e["issue"]) == n, "wrong issue")
+			out = append(out, e)
+		} else {
+			require(compactDoc == nil, "ambiguous state log")
+			require(user["type"] == "Bot" && num(user["id"]) == id.bot && num(obj(comment["performed_via_github_app"])["id"]) == id.app, "ambiguous state log")
+			compactDoc = extractStateLog(body)
+		}
+	}
+	if art := obj(i["state_artifact"]); art != nil {
+		require(compactDoc == nil, "ambiguous state log")
+		require(str(art["name"]) == stateArtifactName && str(art["type"]) == "generic", "ambiguous state log")
+		compactDoc = extractStateLog(str(art["body"]))
+	}
+	if compactDoc != nil {
+		firstPrev := ""
+		if len(out) > 0 {
+			firstPrev = sha256Hex(encode(out[len(out)-1]))
+		}
+		compactEvents, _ := c.verifyStateLog(n, compactDoc, firstPrev)
+		out = append(out, compactEvents...)
 	}
 	return out
 }
@@ -81,6 +108,9 @@ func (c *client) read(n int) object {
 			continue
 		}
 		i["history"] = history
+		if !c.offline && c.policy().Repository.StateLog.Store == "issue_artifact" {
+			c.loadStateArtifact(i)
+		}
 		need := false
 		events := c.events(i)
 		cut := c.cutover()

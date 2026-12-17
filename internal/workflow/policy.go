@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"bytes"
 	"encoding/base64"
 	"net/url"
 	"os"
@@ -85,9 +86,11 @@ func inMatchingGitRepo(repo string) bool {
 func (c *client) fetchRemotePolicy() (*policy.Config, bool, error) {
 	endpoint := "repos/" + c.repo + "/contents/" + policy.DefaultPath + "?ref=" + url.QueryEscape(c.branch())
 	cmd := exec.Command("gh", "api", endpoint)
-	out, err := cmd.CombinedOutput()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		msg := strings.ToLower(string(out))
+		msg := strings.ToLower(string(out) + "\n" + stderr.String())
 		if strings.Contains(msg, "404") || strings.Contains(msg, "not found") {
 			return policy.BuiltinDefault(), false, nil
 		}

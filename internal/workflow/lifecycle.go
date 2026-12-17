@@ -73,7 +73,15 @@ func record(s, e object, g int) {
 	result := str(o["result"])
 	require(g >= 1 && g <= 4 && one(result, "passed", "failed", "running", "pending", "stale", "blocked", "skipped"), "missing result")
 	require(text(o["environment"]) && text(o["execution"]) && text(o["harness"]) && !stamp(o["time"]).IsZero(), "missing execution details")
-	require(sha(str(o["blob"])) && sha(str(o["head"])) && (g != 2 || sha(str(o["base"]))), "invalid commit")
+	require(sha(str(o["head"])) && (g != 2 || sha(str(o["base"]))), "invalid commit")
+	switch evidenceStore(o) {
+	case "branch":
+		require(sha(str(o["blob"])) && o["artifact"] == nil, "invalid commit")
+	case "artifact":
+		require(o["blob"] == nil && validArtifactRef(obj(o["artifact"])), "invalid artifact reference")
+	default:
+		require(false, "unsupported evidence store")
+	}
 	require(digest(str(o["sha256"])), "invalid checksum")
 	if result == "skipped" {
 		require(text(o["policy"]) && text(o["reason"]), "unexplained skip")

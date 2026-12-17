@@ -21,7 +21,7 @@ GitHub workflow bus:
   next      List possible transitions for an enrolled issue
   reconcile Compare labels and closure without writing
   request   Submit a revision-bound App transition
-  receipts  Publish a batch of evidence to an issue branch
+  receipts  Publish gate evidence to GitHub Artifacts or an issue branch
   l1        Start or finish a small single-worker change
   recover   Request one verified automatic unblock
   gate-status  Check the current candidate and worker eligibility
@@ -149,7 +149,7 @@ func run(args []string) (any, error) {
 			case "request":
 				return requestDetails(args)
 			case "receipts":
-				return "Usage: devloop receipts NUMBER FILE...\nPublish public-safe JSON in one push to evidence/NUMBER. Include issue, gate, head, base, result, environment, execution, harness and UTC time. Use returned observations in input order.", nil
+				return "Usage: devloop receipts NUMBER [--pr PR] [--attach SLUG:TYPE:FILE]... FILE...\nPublish public-safe JSON evidence to GitHub PR/Issue Artifacts (when repository.evidence.store=artifact) or evidence/NUMBER (default branch store). Include issue, gate, head, base, result, environment, execution, harness and UTC time. Use returned observations in input order.", nil
 			default:
 				return "Usage: devloop " + cmd + " NUMBER [--usage-log FILE]...\nRead local usage deltas from task-specific logs or the current thread. Missing data stays null. Review scope if the advisory budget is exceeded.", nil
 			}

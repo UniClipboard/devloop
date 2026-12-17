@@ -19,6 +19,22 @@
         "dispatch_label": { "type": "string", "minLength": 1, "default": "devloop" },
         "transition_workflow": { "type": "string", "pattern": "^[^/]+$", "default": "devloop.yml" },
         "cutover": { "type": "string", "format": "date-time" },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "store": { "type": "string", "enum": ["branch", "artifact"], "default": "branch" },
+            "issue_fallback": { "type": "string", "enum": ["none", "branch"], "default": "none" }
+          }
+        },
+        "state_log": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "store": { "type": "string", "enum": ["comment_log", "single_comment", "issue_artifact"], "default": "comment_log" },
+            "notifications": { "type": "string", "enum": ["human_only", "silent"], "default": "human_only" }
+          }
+        },
         "capabilities": {
           "type": "object",
           "additionalProperties": false,

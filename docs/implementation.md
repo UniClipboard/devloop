@@ -18,10 +18,45 @@ completion require separate evidence. No existing schedule was modified.
 
 Read [Gate 3](gate3.md) before selecting a signer or adopting a candidate.
 Run `python3 e2e/gates.py` alongside the existing acceptance commands.
-The release build runs all service suites (`e2e/run.py`, `e2e/gates.py`, and
-`e2e/policy.py`). Changes to `internal/attestation` and `internal/policy`
-also trigger release builds. Hosted workflow and live Lody acceptance remain
-separate deployment steps.
+The release build runs all service suites (`e2e/run.py`, `e2e/gates.py`,
+`e2e/policy.py`, `e2e/artifacts.py`, and `e2e/statelog.py`). Changes to `internal/attestation`
+and `internal/policy` also trigger release builds. Hosted workflow and live
+Lody acceptance remain separate deployment steps.
+
+## GitHub Artifacts evidence store and compact state log handoff
+
+Read [GitHub Artifacts Evidence Store](artifacts.md) for:
+
+- `repository.evidence.store: artifact` replacing per-issue `evidence/<N>` Git
+  branches with GitHub Pull Request Artifacts and Issue Artifacts (tamper-evident
+  Markdown/JSON envelopes, `embedded_html` attachments, `issue_fallback: branch`
+  and legacy `blob` cutover coexistence).
+- `repository.state_log.store: single_comment | issue_artifact` replacing
+  per-revision bot comment spam with one RSA/Ed25519 hash-chained rolling status
+  dashboard plus `human_only` or `silent` notifications.
+
+Run `python3 e2e/artifacts.py` and `python3 e2e/statelog.py` and inspect the
+printed `artifacts/e2e/artifacts-*/receipt.json` and
+`artifacts/e2e/statelog-*/receipt.json`.
+
+Hosted sandbox rehearsal (2026-12-17, operator-selected private sandbox, zero
+live Lody agent runs) confirmed:
+
+- Live GitHub REST API parity for both PR Artifacts (`PUT`/`GET`/`LIST` with
+  `commit_oid`, `generic` and `embedded_html`, exact byte-for-byte SHA-256
+  fidelity, `created_at == updated_at`, single version on creation, and
+  post-close readability) and Issue Artifacts (`POST`/`GET`/`PATCH` for `plan`
+  and `generic`).
+- Real GitHub App installation token (`pull-requests: read`, `issues: write`)
+  verified Gate 1 Issue Artifact, Gate 2 PR Artifact + `embedded_html` visual
+  diff attachment, and Gate 3 PR Artifact + Ed25519 `session_proof` across 8
+  hosted transitions with zero `evidence/*` Git branches and zero machine state
+  comments (`issue_artifact` + `human_only`).
+- `single_comment` + `human_only` confirmed 5 hosted transitions (`batch` +
+  `renew` + `block:decision`) updated into 1 rolling RSA-signed Bot status
+  comment plus 1 human notice.
+- Caught and fixed `fetchRemotePolicy()` in `internal/workflow/policy.go`
+  mixing `gh` stderr into stdout when using `CombinedOutput()`.
 
 ## Repository policy handoff
 
