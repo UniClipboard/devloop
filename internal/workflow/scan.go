@@ -69,6 +69,9 @@ func (c *client) cutover() time.Time {
 }
 func (c *client) eligible(i object) bool {
 	names := labels(i)
+	if batchReport(i) && !one("devloop", names...) {
+		return false
+	}
 	created := stamp(i["created_at"])
 	if created.IsZero() || i["state"] != "open" || i["locked"] == true || len(holds(i, nil)) > 0 || i["assignees"] != nil && len(array(i["assignees"])) > 0 {
 		return false
@@ -96,7 +99,14 @@ func (c *client) offer(i object) object {
 		if num(obj(i["user"])["id"]) == c.identity().bot || !c.eligible(i) || c.related(i, 0, time.Time{}) {
 			return nil
 		}
-		return object{"number": i["number"], "revision": 0, "actions": []string{"create"}}
+		offer := object{"number": i["number"], "revision": 0, "actions": []string{"create"}}
+		if deps := c.intakeDependencies(i); len(deps) > 0 {
+			if !c.intakeReady(i, deps) {
+				return nil
+			}
+			offer["dependencies"] = deps
+		}
+		return offer
 	}
 	require(one("devloop", labels(i)...), "missing enrollment label")
 	r := c.inspect(i)
@@ -157,4 +167,20 @@ func (c *client) recover(n int) object {
 		caps = list(s["capabilities"])
 	}
 	return c.dispatch(n, object{"v": 1, "id": fmt.Sprintf("recover-%d-%d-%s", n, rev, reason), "revision": rev, "action": "unblock", "data": object{"automatic": true, "reason": reason, "capabilities": caps}}, true)
+}
+
+// Re-read only the selected issue and its prerequisites in a fresh CLI process.
+// A create offer authorizes enrollment only. The App still owns the lease.
+func (c *client) preflight(n int) []object {
+	i := c.read(n)
+	if i["pull_request"] != nil || !one(c.policy().Repository.DispatchLabel, labels(i)...) || len(c.events(i)) != 0 {
+		return []object{}
+	}
+	offer := c.offer(i)
+	if offer == nil {
+		return []object{}
+	}
+	c.checkLegacyOwnership(i)
+	offer["title"] = i["title"]
+	return []object{offer}
 }

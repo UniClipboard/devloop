@@ -39,6 +39,23 @@ if sys.argv[1] == "repo":
     sys.exit()
 assert sys.argv[1:4] == ["api", "--method", "POST"]
 mode = os.getenv("RESPONSE")
+if mode.startswith("batch"):
+    path = sys.argv[4].removeprefix("repos/sample/first/issues")
+    payload = json.load(sys.stdin)
+    with open("batch-posts", "a") as log:
+        print(json.dumps([path, payload]), file=log)
+    if not path:
+        n = sum(1 for _ in open("batch-posts"))
+        assert "devloop" not in payload["labels"]
+        print(json.dumps(dict(number=n,id=100+n,html_url=f"https://github.com/sample/first/issues/{n}",
+                              body=payload["body"],labels=[dict(name=x) for x in payload["labels"]])))
+    elif path.endswith("/labels"):
+        print(json.dumps([dict(name=x) for x in payload["labels"]]))
+    elif mode == "batch-lost":
+        sys.exit(1)
+    else:
+        print(json.dumps(dict(id=next(iter(payload.values())))))
+    sys.exit()
 if sys.argv[4].endswith("/labels"):
     raise AssertionError(f"unexpected extra label POST: {sys.argv[4:]}")
 assert sys.argv[5:] == ["--input", "-"]
@@ -164,6 +181,63 @@ print(json.dumps({"number":7,"html_url":f"https://github.com/{repo}/issues/7",
     posts = (work / "posts").read_text().splitlines()
     assert [json.loads(line) for line in posts] == [preview] * 7
 
+    group = dict(key="group", dependencies=[], issue=issue)
+    first = dict(key="first", parent="group", dependencies=[], issue=issue)
+    last = dict(key="last", parent="group", dependencies=["first"], issue=issue)
+    calls = (work / "calls").read_bytes()
+    for rows in (
+        [],
+        [group, group],
+        [first],
+        [dict(group, dependencies=["group"])],
+        [group, dict(first, dependencies=["group"])],
+        [group, dict(first, dependencies=["missing"])],
+        [group, first, dict(last, dependencies=["first", "first"])],
+        [group, dict(key="child", parent="group", issue=issue)],
+        [group, dict(first, issue={})],
+    ):
+        draft.write_text(json.dumps(dict(issues=rows)))
+        run(*submit, ok=False)
+    draft.write_text(json.dumps(dict(issues=[group, last, first])))
+    plan = run(*submit, "--dry-run")
+    assert [r["key"] for r in plan] == ["first", "last", "group"]
+    assert (work / "calls").read_bytes() == calls
+    log = work / "batch-posts"
+    assert "do not recreate" in run(*submit, mode="batch-lost", ok=False)["error"]
+    assert len(log.read_text().splitlines()) == 4
+    log.unlink()
+    result = run(*submit, mode="batch")
+    writes = [json.loads(x) for x in log.read_text().splitlines()]
+    assert writes[3:8] == [
+        ["/3/sub_issues", {"sub_issue_id": 101}],
+        ["/3/sub_issues", {"sub_issue_id": 102}],
+        ["/2/dependencies/blocked_by", {"issue_id": 101}],
+        ["/3/dependencies/blocked_by", {"issue_id": 102}],
+        ["/3/dependencies/blocked_by", {"issue_id": 101}],
+    ]
+    assert writes[8:] == [[f"/{n}/labels", {"labels": ["devloop"]}] for n in (1, 2, 3)]
+    snapshot = work / "snapshot.json"
+    reports = [
+        dict(
+            number=r["number"],
+            body=r["issue"]["body"],
+            state="open",
+            history=[],
+            prs=[],
+            created_at="2026-12-17T00:00:00Z",
+            labels=[],
+        )
+        for r in result
+    ]
+    snapshot.write_text(json.dumps(reports))
+    assert run("--fixture", snapshot, "scan") == []
+    for report in reports:
+        report["labels"] = [dict(name="devloop")]
+    snapshot.write_text(json.dumps(reports))
+    assert run("--fixture", snapshot, "scan") == [
+        dict(number=1, revision=0, actions=["create"])
+    ]
+
 reference = None
 if args.reference:
     revision = "b88fbbad0c1233f2ecf07f98252745630ab0c85b"
@@ -204,6 +278,9 @@ receipt = dict(
     transport="fake-gh",
     elapsed_ms=int((time.monotonic() - start) * 1000),
     scenarios=[
+        "batch-validation-and-preview",
+        "batch-partial-write",
+        "batch-native-links-and-intake",
         "help",
         "doctor",
         "init",
@@ -217,6 +294,7 @@ receipt = dict(
         "dispatch-compat",
         "skip-dispatch-on-create-error",
     ],
+    batch_posts=len(writes),
     posts=len(posts),
     label_posts=0,
     retries=0,

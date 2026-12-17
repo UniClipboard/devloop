@@ -49,7 +49,7 @@ Use --fixture FILE before a read command to replay an offline issue array.`
 
 const issueHelp = `Usage: devloop issue COMMAND
 
-  create    Prepare, preview or submit one GitHub issue
+  create    Prepare, preview or submit a GitHub issue or batch
 
 Run devloop issue create --help. Opening a report does not claim work.`
 
@@ -57,6 +57,12 @@ const createHelp = `Usage:
   devloop issue create --template
   devloop issue create FILE [--dispatch] --dry-run
   devloop [--repo OWNER/NAME] issue create FILE [--dispatch]
+
+For a batch, supply {"issues":[{"key":"base","dependencies":[],"issue":{...}},
+{"key":"next","parent":"group","dependencies":["base"],"issue":{...}},
+{"key":"group","dependencies":[],"issue":{...}}]}. Each issue uses the single
+report template. Parents depend on all children. Preview in dependency order.
+Batch submission applies devloop only after all GitHub links are confirmed.
 
 1. Save the JSON template outside the checkout. Use the reporter's language.
    Set type to bug, documentation or enhancement. Supply a single-line title
@@ -158,7 +164,7 @@ func run(args []string) (any, error) {
 	case "scan", "recover":
 		if help {
 			if cmd == "scan" {
-				return "Usage: devloop scan\nRead eligible issues in priority order. Check stderr before treating [] as idle. Select at most one issue. A create offer permits intake only. Check status for enrolled work.", nil
+				return "Usage: devloop scan [--intake NUMBER]\nRead all eligible issues in priority order. Use --intake to recheck one selected issue before opening a coordinator. Check stderr before treating [] as idle. A create offer permits intake only. Check status for enrolled work.", nil
 			}
 			return "Usage: devloop recover NUMBER\nRequest one revision-bound unblock for a verified dependency, capability or proof. Leave manual holds intact. Inspect pending requests before retrying.", nil
 		}

@@ -193,7 +193,7 @@ func (c *client) pending(n int, deps []int) []int {
 		visited[k] = false
 		i := c.read(k)
 		events := c.events(i)
-		s := replay(events)
+		s := replayWithPolicy(events, c.policy())
 		require(len(events) > 0, "unmanaged dependency")
 		if s["closed"] != true || s["phase"] == "cancelled" || i["state"] != "closed" || len(holds(i, events)) > 0 {
 			out = append(out, k)

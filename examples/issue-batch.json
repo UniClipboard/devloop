@@ -1,0 +1,39 @@
+{
+  "issues": [
+    {
+      "key": "guide",
+      "dependencies": [],
+      "issue": {
+        "type": "documentation",
+        "title": "Integrate the export guide",
+        "context": "Users need a complete export example.",
+        "expected": "The guide shows the released export command.",
+        "acceptance": ["Run the guide example against the shipped CLI."]
+      }
+    },
+    {
+      "key": "cli",
+      "parent": "guide",
+      "dependencies": ["format"],
+      "issue": {
+        "type": "enhancement",
+        "title": "Add an export command",
+        "context": "The command needs the agreed file format.",
+        "expected": "Export writes a valid file.",
+        "acceptance": ["Validate command output against the format example."]
+      }
+    },
+    {
+      "key": "format",
+      "parent": "guide",
+      "dependencies": [],
+      "issue": {
+        "type": "documentation",
+        "title": "Specify the export format",
+        "context": "Consumers need a stable format.",
+        "expected": "The specification includes a valid example.",
+        "acceptance": ["Parse the example as JSON."]
+      }
+    }
+  ]
+}

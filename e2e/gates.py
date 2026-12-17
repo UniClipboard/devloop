@@ -22,6 +22,7 @@ def fake(args):
             "--parent" not in args
             and args[args.index("--repo") + 1] == "example/project"
         )
+        assert args[args.index("--title") + 1] == "#1 [Export [CSV] $HOME]"
         agent = args[args.index("--agent-config") + 1]
         if agent == "readonly":
             assert args[args.index("--mcp-server-ids") + 1] == "[]"
@@ -278,6 +279,21 @@ def scenario(home, work, env, state, git, cli):
     send("plan", 1)
     send("ready", 2, plan="Check scoped behavior", evidence=evidence(1))
     send("claim", 3)
+    # A valid claim may outlive local availability of a required capability.
+    claimed = state.read_text()
+    unavailable = json.loads(claimed)
+    marker = "<!-- unic-devloop: "
+    for index in (0, 3):
+        row = unavailable["history"][index]
+        event = json.loads(row["body"].split(marker)[1][:-4])
+        event["data"]["capabilities"] = [
+            "linux" if sys.platform == "darwin" else "darwin"
+        ]
+        row["body"] = marker + json.dumps(event) + " -->"
+    state.write_text(json.dumps(unavailable))
+    daemon("capability_unavailable")
+    assert not list(work.glob("*.prompt"))
+    state.write_text(claimed)
     daemon("implementing", 4)
     daemon("implementing", 4)
     assert len(list(work.glob("*.prompt"))) == 1
@@ -491,6 +507,8 @@ def scenario(home, work, env, state, git, cli):
             "repair",
             "changed-head",
             "resumed-implementation",
+            "implementation-capability-unavailable",
+            "implementation-and-verification-issue-titles",
             "fresh-verifier",
             "expired-L3-generation-2",
             "L3-manual-merge",
@@ -535,5 +553,6 @@ if __name__ == "__main__":
         for level, filename in (("L0", "README.md"), ("L1", "fix.go")):
             delivery.exercise(run / "devloop", filename=filename)
             record["scenarios"].append(level + "-integration")
+        record["scenarios"].append("dependency-intake-and-writer")
         (run / "receipt.json").write_text(json.dumps(record, indent=2) + "\n")
         print(run / "receipt.json")

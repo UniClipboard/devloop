@@ -11,6 +11,15 @@
 - A bound coordinator, worker output, PR and actual integration are different
   evidence. Never mark an issue delivered on CLI acceptance.
 
+- A stale offer, changed label actor, new hold, linked PR, existing ownership
+  or incomplete preflight must never launch a coordinator. Continue with the
+  next eligible issue when a candidate fails.
+- Multiple simultaneous creates must fit the remaining slots. An uncertain
+  response must not lose a successful sibling or trigger a second create.
+- Missing implementation capabilities must block a managed worker even after claim.
+- Give each coordinator its exact issue and numeric prerequisites. Never
+  delegate queue selection to the model.
+
 ## Deployment contract
 
 Run one daemon per repository. Give each its own scope, secrets,
@@ -88,8 +97,9 @@ or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
    On macOS use a user LaunchAgent with a private working directory,
    RunAtLoad, KeepAlive and a restart throttle. Supply the standalone CLI
    endpoints from the signed-in account. Never pass a parent session.
-   The daemon runs its sibling devloop with --repo OWNER/NAME scan. No
-   target checkout is executed. Any scan diagnostics prevent admission.
+   The daemon runs its sibling CLI with `--repo OWNER/NAME scan`. Diagnostics
+   from this shared scan stop the round. A failed targeted check defers only
+   that issue. The daemon never executes a target checkout for admission.
 
    ```sh
    go build -o devloop ./cmd/devloop
@@ -99,7 +109,7 @@ or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
 
 5. Apply the label to each selected issue as the configured operator.
    Match the delivery GUID, Acknowledged flag, issue key and session ID.
-   Open the coordinator to check its actual worktree, scan, enrollment,
+   Inspect the issue receipt and the coordinator's worktree, enrollment,
    confirmed lease and child receipt. The coordinator reads AGENTS.md, follows
    devloop --help and obtains any required human approval. The daemon never supplies
    approval or starts a coding worker directly.
@@ -128,10 +138,35 @@ deduplicate against restarts and late webhook deliveries, and never require
 manual webhook redelivery or relabeling.
 Existing SQLite state pinned to the legacy `devloop-dispatch` label migrates
 automatically in place to `devloop` when all other profile fields match.
-The oldest offered
-issues start first. Only a revision-zero create offer qualifies. A historical
-issue awaiting repository policy stays pending and is checked again after
-five minutes when capacity exists. No relabeling is required.
+
+### Selecting work before session creation
+
+One repository scan returns multiple offers. Only a revision-zero `create`
+offer qualifies for a new coordinator. Each free slot takes the oldest remaining
+candidate by receipt time, then issue number. Slots run concurrently. If a
+candidate fails preflight, its slot takes the next candidate in the same round
+without waiting for other launches. Completion order may differ from queue order.
+
+1. Reconfirm the latest dispatch label actor from GitHub.
+2. Run `devloop --repo OWNER/NAME scan --intake NUMBER` in a fresh process.
+   This checks the selected issue, App history, holds, dependencies, linked
+   pull requests and legacy ownership. An empty array or any diagnostic
+   prevents creation. Check the Lody catalog for both the legacy execution-key
+   title and the new `#42 [Issue title]` display name. An exact collision in
+   the same workspace pauses creation for inspection, even across repositories.
+   Recheck the repository identity, issue state, labels,
+   lock and assignees before reserving capacity.
+3. Reserve the slot in SQLite before invoking Lody. Pass the issue number,
+   revision and numeric dependencies to the coordinator. It starts enrollment
+   directly. It does not scan the queue or decide which issue to take.
+
+Unconfirmed, changed or blocked offers stay pending. The daemon retries when
+capacity exists, normally after five minutes. No relabeling is required.
+A successful preflight is a snapshot. It cannot lock GitHub. The App rechecks
+the transition at write time. A coordinator starts with permission to prepare
+enrollment only. Scope, required capabilities and approval rules may still
+need to be established. Implementation requires a confirmed lease. Managed
+implementation also checks current capabilities before starting a worker.
 
 The positive `-max-parallel` limit defaults to four. A saved
 [device limit](web-ui.md#per-device-admission-limits) overrides this fallback
@@ -162,6 +197,10 @@ acceptance suite exercises:
 - `dispatch_direct`: zero-relay, zero-Cloudflare GitHub-bus polling without
   `Relay`, `HookID` or `DEVLOOP_CONSUMER`, verifying operator event filtering,
   PR rejection, ETag 304 conditional polling, admission and restart idempotency.
+  With one active session and a limit of three, reject a newly linked PR,
+  unresolved legacy ownership and a changed operator. Two fake create calls
+  must overlap while a third eligible issue stays queued. Inspect
+  `simultaneous_creates` and `batch` in the JSON receipt.
 - `dispatch_go_relay`: self-hosted Go `devloopd relay` in dispatch mode
   verifying HMAC signature rejection, hook/repo/operator/state filtering,
   per-issue deduplication, restart persistence and end-to-end dispatch admission.

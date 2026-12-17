@@ -46,7 +46,7 @@ sequenceDiagram
         D->>P: Request claim for observed revision
         P-->>D: Confirm owner and generation
         D->>D: Reserve execution key and record starting
-        D->>L: Create session with correlation title
+        D->>L: Create session with issue number and title
         L-->>D: Session and turn references
         D->>D: Persist binding before further work
         D->>L: Observe this turn

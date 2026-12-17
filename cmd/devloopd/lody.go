@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +14,20 @@ import (
 
 const prompt = "Visibility test only. Reply with DEVLOOP_OK. Do not use tools or change files."
 
-func title(r Receipt) string { return "DevLoop [" + r.Key + "]" }
+func title(r Receipt) string {
+	if r.sessionTitle != "" {
+		return r.sessionTitle
+	}
+	return "DevLoop [" + r.Key + "]"
+}
+
+func issueSessionTitle(number int, subject string) string {
+	subject = strings.TrimSpace(subject)
+	if subject == "" {
+		return fmt.Sprintf("#%d", number)
+	}
+	return fmt.Sprintf("#%d [%s]", number, subject)
+}
 
 type limited struct {
 	data     bytes.Buffer
@@ -100,14 +114,6 @@ func matches(ctx context.Context, c Config, r Receipt) (int, bool) {
 		}
 	}
 	return n, true
-}
-
-func create(ctx context.Context, c Config, r *Receipt) bool {
-	msg := prompt
-	if c.Operator != 0 {
-		msg = intakePrompt(c.Name, c.Issue, c.Verifier != "")
-	}
-	return launch(ctx, c, r, msg, c.Operator != 0)
 }
 
 func launch(ctx context.Context, c Config, r *Receipt, msg string, repo bool) bool {

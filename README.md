@@ -14,7 +14,9 @@ covers both **direct GitHub-bus polling** (no webhook relay, no Cloudflare) and
 **optional webhook-accelerated delivery** using either the self-hosted Go relay
 (`devloopd relay`) or the optional Cloudflare Worker inbox (`cloudflare/relay.js`).
 The selected maintainer adds `devloop` to each selected issue.
-The worker admits up to four issues by default. Each eligible issue gets its own repository coordinator. Repository instructions and the App govern
+The local dispatcher fills free slots concurrently, up to four active issues
+by default. It rechecks each selected issue before creating a Lody session.
+Each eligible issue gets its own repository coordinator. Repository instructions and the App govern
 ownership, human decisions, coding workers and delivery. A bound session
 does not establish that an issue has shipped.
 
@@ -82,10 +84,14 @@ devloop issue create --template
 Use `create` as an alias for `issue create`. Choose one submission mode:
 
 ```sh
-devloop create issue.json                     # Create only
+devloop create issue.json                     # Create with intake labels
 devloop create issue.json --dispatch --dry-run # Preview all labels offline
 devloop create issue.json --dispatch          # Create and request dispatch
 ```
+
+For [batch creation and dependency checks](docs/issue-batch.md), run
+`devloop issue create examples/issue-batch.json --dry-run`. Declare each
+task's prerequisites explicitly. A parent waits for all its children.
 
 Only the configured operator should request dispatch. The CLI applies and confirms
 `devloop`, `status:triage` and the issue type (`--dispatch` is kept as a

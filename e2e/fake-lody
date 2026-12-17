@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -35,7 +36,18 @@ elif op == "create":
         message = args[args.index("--prompt") + 1]
         assert repo in message and "devloop --help" in message
         assert "SKILL.md" not in message and "./devloop" not in message
-        number = args[args.index("--title") + 1].split(":")[1]
+        name = args[args.index("--title") + 1]
+        number = message.split(" issue #", 1)[1].split(" ", 1)[0]
+        assert name == f"#{number} [Export [CSV] $HOME]"
+        assert "$HOME" not in message
+        assert "devloop scan" not in message and "data.dependencies=[]" in message
+        if number in ("67", "68"):
+            # Neither call may return until both processes entered create.
+            Path("entered-" + number).touch()
+            deadline = time.monotonic() + 2
+            while not (Path("entered-67").exists() and Path("entered-68").exists()):
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
         data["sessionId"] = "session-" + number
         assert f"issue #{number} " in args[args.index("--prompt") + 1]
         assert "DEVLOOP_OK" not in args[args.index("--prompt") + 1]

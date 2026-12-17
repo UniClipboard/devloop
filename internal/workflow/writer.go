@@ -190,9 +190,20 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 		evalRes, evalPR = &res, prREST
 		require(res.Policy.Gates.Gate4.Merge == "manual", "post-merge approval requires a manual-merge level")
 	}
-	if acquire(a) || one(a, "create", "merge", "release") || postMergeApproval(e) {
+	if a == "create" {
+		declared := c.intakeDependencies(i)
+		for _, dep := range declared {
+			require(slices.Contains(s["dependencies"].([]int), dep), "missing declared dependency")
+		}
+		require(c.intakeReady(i, declared), "pending dependency")
+		if !slices.Equal(declared, s["dependencies"].([]int)) {
+			// Additional enrollment dependencies may still be pending, but must be valid.
+			c.pending(n, s["dependencies"].([]int))
+		}
+	}
+	if acquire(a) || one(a, "merge", "release") || postMergeApproval(e) {
 		pending := c.pending(n, s["dependencies"].([]int))
-		require(a == "create" || len(pending) == 0, "pending dependency")
+		require(len(pending) == 0, "pending dependency")
 	}
 	if d["session_proof"] != nil {
 		require(a == "verify" || a == "repair" || a == "evidence" && num(d["gate"]) == 3 && obj(d["evidence"])["result"] == "blocked", "invalid proof action")
@@ -274,13 +285,7 @@ func (c *client) process(i, p object, actor string, admin bool) {
 		require(bot || !c.related(i, 0, time.Time{}), "linked PR")
 	}
 	if len(events) == 0 || acquire(a) {
-		for _, comment := range rows(i["history"]) {
-			if regexp.MustCompile(`<!--\s*unic-bus:`).MatchString(str(comment["body"])) {
-				login := str(obj(comment["user"])["login"])
-				permission := api("repos/" + c.repo + "/collaborators/" + url.PathEscape(login) + "/permission")
-				require(one(str(permission["permission"]), "read", "triage", "none"), "legacy ownership")
-			}
-		}
+		c.checkLegacyOwnership(i)
 	}
 	prior := replayWithPolicy(events, pol)
 	c.preserve(i, labels(i))
@@ -431,4 +436,15 @@ func (c *client) writer(n int, p object, actor string) object {
 		require(f.Close() == nil && err == nil, "failed to signal integration")
 	}
 	return object{"integrate": integrate}
+}
+
+func (c *client) checkLegacyOwnership(i object) {
+	for _, comment := range rows(i["history"]) {
+		if regexp.MustCompile(`<!--\s*unic-bus:`).MatchString(str(comment["body"])) {
+			require(!c.offline, "unverified legacy ownership")
+			login := str(obj(comment["user"])["login"])
+			permission := api("repos/" + c.repo + "/collaborators/" + url.PathEscape(login) + "/permission")
+			require(one(str(permission["permission"]), "read", "triage", "none"), "legacy ownership")
+		}
+	}
 }

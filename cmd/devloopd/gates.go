@@ -26,12 +26,14 @@ func (c *Config) loadKey() error {
 }
 
 type snapshot struct {
-	resourceIDs   []string
-	Attempt       int
-	Changed       bool
-	CheckedAt     time.Time `json:"checked_at"`
-	CheckRevision int       `json:"check_revision"`
-	Policy        struct {
+	Title               string
+	MissingCapabilities []string `json:"missing_capabilities"`
+	resourceIDs         []string
+	Attempt             int
+	Changed             bool
+	CheckedAt           time.Time `json:"checked_at"`
+	CheckRevision       int       `json:"check_revision"`
+	Policy              struct {
 		Level                string                    `json:"level"`
 		AgentTier            string                    `json:"agent_tier"`
 		Gate2Mode            string                    `json:"gate2_mode"`
@@ -91,8 +93,8 @@ func gateLoop(db *sql.DB, c Config, path string, budget, poll time.Duration) int
 }
 
 // Reserve before launch. An uncertain create cannot be retried automatically.
-func gateSession(ctx context.Context, db *sql.DB, c Config, key, msg string, start bool) (Receipt, error) {
-	r := Receipt{Key: key}
+func gateSession(ctx context.Context, db *sql.DB, c Config, key, subject, msg string, start bool) (Receipt, error) {
+	r := Receipt{Key: key, sessionTitle: issueSessionTitle(c.Issue, subject)}
 	err := db.QueryRow("SELECT session,turn FROM gate_sessions WHERE job=?", key).Scan(&r.SessionID, &r.UserTurnID)
 	if err == sql.ErrNoRows && start {
 		if _, err = db.Exec("INSERT INTO gate_sessions VALUES(?,'','')", key); err != nil {
@@ -146,14 +148,17 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 		if err != nil || !until.After(time.Now()) {
 			return "renew_lease", nil
 		}
+		if len(view.MissingCapabilities) > 0 {
+			return "capability_unavailable", nil
+		}
 		implCfg := c
 		implCfg.Agent = c.agentForTier(view.Policy.AgentTier)
-		_, err = gateSession(ctx, db, implCfg, key, msg, true)
+		_, err = gateSession(ctx, db, implCfg, key, view.Title, msg, true)
 		return "implementing", err
 	}
 	implCfg := c
 	implCfg.Agent = c.agentForTier(view.Policy.AgentTier)
-	impl, err := gateSession(ctx, db, implCfg, key, msg, false)
+	impl, err := gateSession(ctx, db, implCfg, key, view.Title, msg, false)
 	if err == sql.ErrNoRows {
 		impl.SessionID, impl.UserTurnID = os.Getenv("DEVLOOP_LEGACY_SESSION"), os.Getenv("DEVLOOP_LEGACY_TURN")
 		if c.Operator != 0 || impl.SessionID == "" || impl.UserTurnID == "" {
@@ -219,7 +224,7 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 	if len(view.resourceIDs) > 0 {
 		msg += fmt.Sprintf(" For profiles %s use devloop resource verify --gate gate3 --base %s --head %s --commands FILE --out NEW_DIR. Supply a private JSON map of profile IDs to approved argument arrays. Respect source transfer, network and device permissions. If unavailable report blocked. On success include receipt.json as the JSON-encoded string resource_receipt. Never substitute local checks for missing results.", strings.Join(view.resourceIDs, ","), k.Base, k.Head)
 	}
-	verifier, err := gateSession(ctx, db, c, key, msg, true)
+	verifier, err := gateSession(ctx, db, c, key, view.Title, msg, true)
 	if err != nil {
 		return "", err
 	}
