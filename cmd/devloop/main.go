@@ -49,7 +49,7 @@ Use --fixture FILE before a read command to replay an offline issue array.`
 
 const issueHelp = `Usage: devloop issue COMMAND
 
-  create    Prepare, preview or submit one GitHub issue
+  create    Prepare, preview or submit a GitHub issue or batch
 
 Run devloop issue create --help. Opening a report does not claim work.`
 
@@ -57,6 +57,12 @@ const createHelp = `Usage:
   devloop issue create --template
   devloop issue create FILE [--dispatch] --dry-run
   devloop [--repo OWNER/NAME] issue create FILE [--dispatch]
+
+For a batch, supply {"issues":[{"key":"base","dependencies":[],"issue":{...}},
+{"key":"next","parent":"group","dependencies":["base"],"issue":{...}},
+{"key":"group","dependencies":[],"issue":{...}}]}. Each issue uses the single
+report template. Parents depend on all children. Preview in dependency order.
+Batch submission applies devloop only after all GitHub links are confirmed.
 
 1. Save the JSON template outside the checkout. Use the reporter's language.
    Set type to bug, documentation or enhancement. Supply a single-line title

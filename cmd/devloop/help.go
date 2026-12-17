@@ -35,7 +35,7 @@ func requestDetails(args []string) (string, error) {
 	var description string
 	switch a {
 	case "create":
-		description = "Use only after a revision-zero create offer. Set required (unique outcomes), channels, minimum policy level (declared in .github/devloop.yml), dependencies (issue numbers), independent and capabilities (OS and tools). Enrollment grants no lease."
+		description = "Use only after a revision-zero create offer. Set required (unique outcomes), channels, minimum policy level (declared in .github/devloop.yml), dependencies (issue numbers, include every dependency from the scan offer), independent and capabilities (OS and tools). Enrollment grants no lease."
 	case "plan":
 		description = "Enter planning with empty data. Record failure cases, invariants, steps and acceptance. For levels with gate1=required_human, present the exact plan and wait for explicit human Gate 1 approval."
 	case "ready":

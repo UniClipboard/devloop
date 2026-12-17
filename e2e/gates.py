@@ -535,5 +535,6 @@ if __name__ == "__main__":
         for level, filename in (("L0", "README.md"), ("L1", "fix.go")):
             delivery.exercise(run / "devloop", filename=filename)
             record["scenarios"].append(level + "-integration")
+        record["scenarios"].append("dependency-intake-and-writer")
         (run / "receipt.json").write_text(json.dumps(record, indent=2) + "\n")
         print(run / "receipt.json")

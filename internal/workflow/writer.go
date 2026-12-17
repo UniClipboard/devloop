@@ -190,9 +190,20 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 		evalRes, evalPR = &res, prREST
 		require(res.Policy.Gates.Gate4.Merge == "manual", "post-merge approval requires a manual-merge level")
 	}
-	if acquire(a) || one(a, "create", "merge", "release") || postMergeApproval(e) {
+	if a == "create" {
+		declared := c.intakeDependencies(i)
+		for _, dep := range declared {
+			require(slices.Contains(s["dependencies"].([]int), dep), "missing declared dependency")
+		}
+		require(c.intakeReady(i, declared), "pending dependency")
+		if !slices.Equal(declared, s["dependencies"].([]int)) {
+			// Additional enrollment dependencies may still be pending, but must be valid.
+			c.pending(n, s["dependencies"].([]int))
+		}
+	}
+	if acquire(a) || one(a, "merge", "release") || postMergeApproval(e) {
 		pending := c.pending(n, s["dependencies"].([]int))
-		require(a == "create" || len(pending) == 0, "pending dependency")
+		require(len(pending) == 0, "pending dependency")
 	}
 	if d["session_proof"] != nil {
 		require(a == "verify" || a == "repair" || a == "evidence" && num(d["gate"]) == 3 && obj(d["evidence"])["result"] == "blocked", "invalid proof action")

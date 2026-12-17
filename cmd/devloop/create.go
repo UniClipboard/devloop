@@ -60,6 +60,10 @@ func create(repo string, args []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(raw, &envelope) == nil && envelope["issues"] != nil {
+		return createBatch(repo, raw, preview)
+	}
 	draft, err := render(raw)
 	if err != nil {
 		return nil, err
@@ -133,12 +137,9 @@ func render(raw []byte) (payload, error) {
 func post(repo string, draft payload, dispatch bool) (any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if repo == "" {
-		name, err := exec.CommandContext(ctx, "gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").Output()
-		repo = strings.TrimSpace(string(name))
-		if err != nil || !validRepo(repo) {
-			return nil, errors.New("cannot determine repository, specify --repo OWNER/NAME")
-		}
+	repo, err := targetRepo(ctx, repo)
+	if err != nil {
+		return nil, err
 	}
 	data, err := json.Marshal(draft)
 	if err != nil {
@@ -192,4 +193,15 @@ func post(repo string, draft payload, dispatch bool) (any, error) {
 		labels = updated
 	}
 	return map[string]any{"number": issue.Number, "url": issue.URL, "labels": labels}, nil
+}
+
+func targetRepo(ctx context.Context, repo string) (string, error) {
+	if repo == "" {
+		name, err := exec.CommandContext(ctx, "gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").Output()
+		repo = strings.TrimSpace(string(name))
+		if err != nil || !validRepo(repo) {
+			return "", errors.New("cannot determine repository, specify --repo OWNER/NAME")
+		}
+	}
+	return repo, nil
 }

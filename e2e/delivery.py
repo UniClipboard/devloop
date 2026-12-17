@@ -162,6 +162,16 @@ def transport(a):
     path = a[-1]
     if path == "repos/example/project":
         return dict(default_branch="main")
+    if (directory / "next.json").exists():
+        following = json.loads((directory / "next.json").read_text())
+        if "issues?state=open" in path:
+            return [[following]]
+        if path.endswith("/issues/3"):
+            return dict(following, comments=0)
+        if "/issues/3/comments?" in path:
+            return [[]]
+        if "/issues/3/dependencies/blocked_by?" in path:
+            return [[dict(number=1, repository_url=following["repository_url"])]]
     if "issues?state=all" in path:
         return [[issue] if issue else []]
     if path == "repos/example/project/branches/main":
@@ -308,6 +318,44 @@ def exercise(binary, gates=None, *, filename="fix.go"):
         assert cli(*finish, "--test", "true")["phase"] == "merged"
         assert cli(*finish)["phase"] == "merged"
         assert json.loads(state.read_text())["state"] == "closed"
+        completed = state.read_text()
+        following = home / "next.json"
+        following.write_text(
+            json.dumps(
+                dict(
+                    number=3,
+                    state="open",
+                    created_at="2026-12-16T02:00:00Z",
+                    labels=[dict(name="devloop")],
+                    body="<!-- devloop-dependencies: [1] -->",
+                    repository_url="https://api.github.com/repos/example/project",
+                    issue_dependencies_summary=dict(total_blocked_by=1),
+                )
+            )
+        )
+        assert cli("scan") == [
+            dict(number=3, revision=0, actions=["create"], dependencies=[1])
+        ]
+        data = dict(required=["fix"], channels=[])
+        env["ISSUE"] = "3"
+
+        def reject(reason):
+            env["REQUEST"] = json.dumps(
+                dict(v=1, id="skip", revision=0, action="create", data=data)
+            )
+            assert reason in cli("action", "transition", ok=False)["error"]
+
+        reject("missing declared dependency")
+        data["dependencies"] = [1]
+        state.write_text(json.dumps(dict(json.loads(completed), state="open")))
+        assert cli("scan") == []
+        reject("pending dependency")
+        state.write_text(json.dumps(dict(json.loads(completed), history=[])))
+        assert cli("scan") == []
+        reject("pending dependency")
+        following.unlink()
+        state.write_text(completed)
+        del env["ISSUE"], env["REQUEST"]
         (home / "merged").unlink()
         env.update(
             PR="2",
