@@ -65,6 +65,9 @@ func gateLoop(db *sql.DB, c Config, path string, budget, poll time.Duration) int
 	for ctx.Err() == nil {
 		phase, err := gateStep(ctx, db, c)
 		if err != nil {
+			if ctx.Err() != nil {
+				return 4
+			}
 			fmt.Fprintln(os.Stderr, err)
 			phase = "inspection_required"
 		}

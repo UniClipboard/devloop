@@ -3,6 +3,7 @@ package workflow
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/UniClipboard/devloop/internal/attestation"
 	"github.com/UniClipboard/devloop/internal/policy"
 )
 
@@ -88,21 +90,43 @@ func (c *client) publication(s, v object) {
 		require(text(rel["published_at"]) && rel["draft"] == false && rel["tag_name"] == v["version"] && api(prefix + "/commits/" + tag)["sha"] == source, "unconfirmed publication")
 	}
 }
+func (c *client) loadReceipt(n int, a string, d, s, o object, enforcePolicy bool) object {
+	if enforcePolicy {
+		c.checkEvidenceStorePolicy(a, d, o)
+	}
+	switch evidenceStore(o) {
+	case "branch":
+		require(o["artifact"] == nil, "invalid receipt blob")
+		return c.blob(o)
+	case "artifact":
+		require(o["blob"] == nil, "invalid artifact reference")
+		return c.verifyArtifactEvidence(n, a, d, s, o)
+	default:
+		require(false, "unsupported evidence store")
+		return nil
+	}
+}
+func (c *client) verifyConfirmedEvidence(n int, a string, d, s object) {
+	c.verifyEvidenceWithPolicy(n, a, d, s, false)
+}
 func (c *client) verifyEvidence(n int, a string, d, s object) {
+	c.verifyEvidenceWithPolicy(n, a, d, s, true)
+}
+func (c *client) verifyEvidenceWithPolicy(n int, a string, d, s object, enforcePolicy bool) {
 	if a == "publish" {
 		c.publication(s, d)
 	}
 	if a == "release" {
 		for _, entry := range obj(s["published"]) {
 			c.publication(s, obj(entry))
-			c.blob(obj(obj(entry)["evidence"]))
+			c.loadReceipt(n, "publish", obj(entry), s, obj(obj(entry)["evidence"]), false)
 		}
 	}
 	if d["evidence"] == nil {
 		return
 	}
 	o := obj(d["evidence"])
-	receipt := c.blob(o)
+	receipt := c.loadReceipt(n, a, d, s, o, enforcePolicy)
 	require(num(receipt["issue"]) == n, "wrong receipt issue")
 	if a == "publish" || a == "release" {
 		keys := []string{"versions"}
@@ -285,13 +309,55 @@ func (c *client) process(i, p object, actor string, admin bool) {
 	}
 	require(i["state"] == "open" || a == "merge" && recovery || backfill, "issue is closed")
 	e["at"] = iso(time.Now())
-	s := replayWithPolicy(append(events, e), pol)
+	allEvents := append(slices.Clone(events), e)
+	s := replayWithPolicy(allEvents, pol)
 	c.validateTransition(i, prior, s, e, admin)
-	raw := strings.ReplaceAll(string(encode(e)), "-", `\u002d`)
-	body := fmt.Sprintf("@%s · %s · %s · revision %d\n\n%s%s -->", actor, a, s["phase"], s["revision"], marker, raw)
-	comment := c.write(n, "POST", "/comments", "body="+body)
-	i["history"] = append(rows(i["history"]), comment)
-	require(equal(replayWithPolicy(c.events(i), pol), s), "unconfirmed comment")
+	switch store := pol.Repository.StateLog.Store; store {
+	case "", "comment_log":
+		raw := strings.ReplaceAll(string(encode(e)), "-", `\u002d`)
+		body := fmt.Sprintf("@%s · %s · %s · revision %d\n\n%s%s -->", actor, a, s["phase"], s["revision"], marker, raw)
+		comment := c.write(n, "POST", "/comments", "body="+body)
+		i["history"] = append(rows(i["history"]), comment)
+		require(equal(replayWithPolicy(c.events(i), pol), s), "unconfirmed comment")
+	case "single_comment", "issue_artifact":
+		src, commentIdx, commentID, artNum, entries := c.findCompactStateLog(i)
+		require(src == "" || src == store, "conflicting state log store")
+		prev := ""
+		if len(entries) > 0 {
+			prev = str(entries[len(entries)-1]["sha256"])
+		} else if len(events) > 0 {
+			prev = sha256Hex(encode(events[len(events)-1]))
+		}
+		msg := attestation.StateEntryMessage(c.repo, n, prev, encode(e))
+		sig := must(attestation.SignState(stateSigningKey(), msg))
+		entry := object{"event": e, "prev": prev, "sha256": sha256Hex(msg), "sig": hex.EncodeToString(sig)}
+		doc := object{"v": 1, "repo": c.repo, "issue": n, "entries": append(entries, entry)}
+		body := renderStateLogMarkdown(s, allEvents, doc)
+		if store == "single_comment" {
+			require(len(body) <= maxSingleCommentBytes, "state comment exceeds size limit; switch to issue_artifact")
+			if commentID > 0 {
+				updated := c.patchComment(commentID, body)
+				hist := rows(i["history"])
+				hist[commentIdx] = updated
+				i["history"] = hist
+			} else {
+				created := c.write(n, "POST", "/comments", "body="+body)
+				i["history"] = append(rows(i["history"]), created)
+			}
+		} else {
+			if artNum > 0 {
+				i["state_artifact"] = c.patchIssueArtifact(n, artNum, stateArtifactName, body)
+			} else {
+				i["state_artifact"] = c.createIssueArtifact(n, stateArtifactName, "generic", body)
+			}
+		}
+		require(equal(replayWithPolicy(c.events(i), pol), s), "unconfirmed state log")
+		if note := humanNotification(pol, a, obj(e["data"]), prior, s); note != "" {
+			c.write(n, "POST", "/comments", "body="+note)
+		}
+	default:
+		require(false, "unsupported state log store")
+	}
 	// A manually merged PR may have closed the issue. Project the final
 	// state only after its merge event, without reopening the issue.
 	if !backfill {

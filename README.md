@@ -38,11 +38,14 @@ Run `python3 e2e/gates.py` for offline acceptance.
 ## Repository policy (`.github/devloop.yml`)
 
 Each repository can define its own `L0`–`L3` classification, gate policies,
-verification capability requirements (including offline simulators), cross-file
-invariants and CI rules in `.github/devloop.yml` on its trusted default branch.
-See [Repository Policy](docs/policy.md) and [devloop.schema.json](schemas/devloop.schema.json).
-Run `devloop policy init`, `devloop policy validate`, and `python3 e2e/policy.py`
-for offline acceptance.
+evidence storage (`branch` or GitHub PR/Issue `artifact`), verification
+capability requirements (including offline simulators), cross-file invariants
+and CI rules in `.github/devloop.yml` on its trusted default branch. See
+[Repository Policy](docs/policy.md),
+[GitHub Artifacts Evidence Store](docs/artifacts.md) and
+[devloop.schema.json](schemas/devloop.schema.json). Run `devloop policy init`,
+`devloop policy validate`, `python3 e2e/policy.py` and
+`python3 e2e/artifacts.py` for offline acceptance.
 
 ## Installation
 

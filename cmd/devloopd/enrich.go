@@ -15,7 +15,10 @@ import (
 	"github.com/UniClipboard/devloop/internal/workflow"
 )
 
-const devloopCommentMarker = "<!-- unic-devloop: "
+const (
+	devloopCommentMarker  = "<!-- unic-devloop: "
+	devloopStateLogMarker = "<!-- unic-devloop-log-v1: "
+)
 
 // issueEnrichment holds real GitHub Issue + DevLoop workflow metadata cached in SQLite.
 type issueEnrichment struct {
@@ -384,6 +387,58 @@ func parseDevLoopControlComment(body, createdAt string) (UIWorkflowEvent, bool) 
 	return ev, true
 }
 
+func parseDevLoopStateLogComment(body, createdAt string) []UIWorkflowEvent {
+	idx := strings.Index(body, devloopStateLogMarker)
+	if idx < 0 {
+		return nil
+	}
+	rest := body[idx+len(devloopStateLogMarker):]
+	end := strings.Index(rest, " -->")
+	if end < 0 {
+		return nil
+	}
+	var doc struct {
+		Entries []struct {
+			Event struct {
+				Action   string `json:"action"`
+				Actor    string `json:"actor"`
+				At       string `json:"at"`
+				Revision int    `json:"revision"`
+				Data     struct {
+					Reason   string `json:"reason"`
+					Gate     int    `json:"gate"`
+					Plan     string `json:"plan"`
+					Evidence struct {
+						Result    string `json:"result"`
+						Execution string `json:"execution"`
+					} `json:"evidence"`
+				} `json:"data"`
+			} `json:"event"`
+		} `json:"entries"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(rest[:end])), &doc) != nil {
+		return nil
+	}
+	out := make([]UIWorkflowEvent, 0, len(doc.Entries))
+	for _, entry := range doc.Entries {
+		p := entry.Event
+		if p.Action == "" {
+			continue
+		}
+		out = append(out, UIWorkflowEvent{
+			Revision: p.Revision + 1,
+			Action:   strings.TrimSpace(p.Action),
+			Actor:    strings.TrimSpace(p.Actor),
+			At:       firstNonEmpty(strings.TrimSpace(p.At), strings.TrimSpace(createdAt)),
+			Reason:   strings.TrimSpace(p.Data.Reason),
+			Gate:     p.Data.Gate,
+			Result:   strings.TrimSpace(p.Data.Evidence.Result),
+			Summary:  clipText(firstNonEmpty(p.Data.Evidence.Execution, p.Data.Plan), 240),
+		})
+	}
+	return out
+}
+
 func defaultFetchIssueEnrichment(ctx context.Context, repo string, issue int) (issueEnrichment, error) {
 	enr := issueEnrichment{Issue: issue}
 
@@ -424,6 +479,8 @@ func defaultFetchIssueEnrichment(ctx context.Context, repo string, issue int) (i
 				for _, c := range ghIssue.Comments {
 					if ev, ok := parseDevLoopControlComment(c.Body, c.CreatedAt); ok {
 						enr.Events = append(enr.Events, ev)
+					} else if evs := parseDevLoopStateLogComment(c.Body, c.CreatedAt); len(evs) > 0 {
+						enr.Events = append(enr.Events, evs...)
 					}
 				}
 			}

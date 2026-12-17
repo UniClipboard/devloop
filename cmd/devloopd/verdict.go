@@ -38,7 +38,7 @@ func submitVerdict(ctx context.Context, c Config, view snapshot, impl, v Receipt
 	if json.Unmarshal([]byte(raw), &report) != nil || report["head"] != k.Head || report["base"] != k.Base {
 		return "", errors.New("wrong verifier scope")
 	}
-	receipt := map[string]any{"issue": c.Issue, "gate": 3, "time": v.Updated}
+	receipt := map[string]any{"issue": c.Issue, "gate": 3, "pr": k.PR, "time": v.Updated}
 	for _, field := range strings.Fields("head base result environment execution harness checks findings") {
 		if strings.TrimSpace(report[field]) == "" {
 			return "", errors.New("missing verifier field: " + field)
@@ -71,17 +71,21 @@ func submitVerdict(ctx context.Context, c Config, view snapshot, impl, v Receipt
 	}
 	defer os.Remove(file)
 	n := strconv.Itoa(c.Issue)
-	var batch []map[string]string
+	var batch []map[string]any
 	if err = policy(ctx, c, &batch, "receipts", n, file); err != nil {
 		return "", err
 	}
 	if len(batch) != 1 {
 		return "", errors.New("missing published observation")
 	}
+	gate3Digest, _ := batch[0]["sha256"].(string)
+	if gate3Digest == "" {
+		return "", errors.New("missing published observation digest")
+	}
 	proof := attestation.Scope{
 		Repository: c.Name, Issue: c.Issue, Revision: s.Revision, Generation: s.Generation,
 		PR: k.PR, Head: k.Head, Base: k.Base, Gate2: s.Observations["2"].SHA256,
-		Gate3: batch[0]["sha256"], Result: report["result"],
+		Gate3: gate3Digest, Result: report["result"],
 		Implementer: fingerprint(impl.SessionID), Verifier: fingerprint(v.SessionID), Turn: fingerprint(v.UserTurnID),
 	}
 	data["session_proof"] = map[string]string{"implementer": proof.Implementer, "verifier": proof.Verifier, "turn": proof.Turn, "signature": hex.EncodeToString(ed25519.Sign(c.gateKey, proof.Message()))}
@@ -121,6 +125,7 @@ func submitCIOnlyVerify(ctx context.Context, c Config, view snapshot) (string, e
 	receipt := map[string]any{
 		"issue":       c.Issue,
 		"gate":        3,
+		"pr":          k.PR,
 		"head":        k.Head,
 		"base":        k.Base,
 		"result":      "passed",
@@ -135,7 +140,7 @@ func submitCIOnlyVerify(ctx context.Context, c Config, view snapshot) (string, e
 	}
 	defer os.Remove(file)
 	n := strconv.Itoa(c.Issue)
-	var batch []map[string]string
+	var batch []map[string]any
 	if err = policy(ctx, c, &batch, "receipts", n, file); err != nil {
 		return "", err
 	}
