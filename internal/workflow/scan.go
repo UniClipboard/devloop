@@ -168,3 +168,19 @@ func (c *client) recover(n int) object {
 	}
 	return c.dispatch(n, object{"v": 1, "id": fmt.Sprintf("recover-%d-%d-%s", n, rev, reason), "revision": rev, "action": "unblock", "data": object{"automatic": true, "reason": reason, "capabilities": caps}}, true)
 }
+
+// Re-read only the selected issue and its prerequisites in a fresh CLI process.
+// A create offer authorizes enrollment only. The App still owns the lease.
+func (c *client) preflight(n int) []object {
+	i := c.read(n)
+	if i["pull_request"] != nil || !one(c.policy().Repository.DispatchLabel, labels(i)...) || len(c.events(i)) != 0 {
+		return []object{}
+	}
+	offer := c.offer(i)
+	if offer == nil {
+		return []object{}
+	}
+	c.checkLegacyOwnership(i)
+	offer["title"] = i["title"]
+	return []object{offer}
+}

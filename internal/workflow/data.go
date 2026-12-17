@@ -164,7 +164,10 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 			return c.lane(args)
 		}
 		if cmd == "scan" {
-			require(len(args) == 0, "scan takes no arguments")
+			if len(args) == 2 && args[0] == "--intake" {
+				return c.preflight(number(args[1]))
+			}
+			require(len(args) == 0, "expected scan [--intake NUMBER]")
 			return c.scan()
 		}
 		require(len(args) > 0, "expected one issue number")
@@ -195,10 +198,12 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 			require(!c.offline, "offline inputs are read only")
 			return c.recover(n)
 		}
-		r := c.inspect(c.read(n))
+		issue := c.read(n)
+		r := c.inspect(issue)
 		switch cmd {
 		case "gate-status":
 			require(!c.offline, "live repository required")
+			r["title"] = issue["title"]
 			return c.gateStatus(n, r)
 		case "status":
 			return r

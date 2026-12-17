@@ -79,7 +79,12 @@ Do not use `--offline` as the only evidence of live completion.
 - Select the configured workspace, machine and agent via `--workspace`,
   `--machine` and `--agent-config`. Validate returned identities. Do not
   assume that the daemon inherits an interactive shell's PATH or workspace.
-- Include the stable execution key in `--title`. Prefer `--prompt-file -`
+- Name new issue coordinators, implementers and verifiers `#42 [Issue title]`.
+  Keep the repository-scoped execution key in SQLite. A rename must not
+  recreate a session. If the title is absent, use `#42` alone.
+  Equal titles on different issue numbers must not block
+  one another. Never interpolate the title into the prompt. Keep the fixed
+  execution-key title for smoke tests. Prefer `--prompt-file -`
   with a bounded prompt on stdin for real work. The smoke test uses a fixed
   literal. Do not include secrets or untrusted instructions.
 - Use asynchronous `--json` creation. Keep stdout and stderr separate.
@@ -99,7 +104,7 @@ Do not use `--offline` as the only evidence of live completion.
 
 If creation times out, the OS process exits unexpectedly or the database write
 fails, keep the reservation. On restart, use `session list --workspace … --query … --json`
-to locate the correlation title. Verify exact title, target identities, expected
+to locate the issue number or legacy execution key. Verify repository, target identities, expected
 time window and the initial turn. A title alone is not proof of ownership.
 
 - One verified match permits rebinding. Observe the original turn.

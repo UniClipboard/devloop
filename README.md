@@ -14,7 +14,9 @@ covers both **direct GitHub-bus polling** (no webhook relay, no Cloudflare) and
 **optional webhook-accelerated delivery** using either the self-hosted Go relay
 (`devloopd relay`) or the optional Cloudflare Worker inbox (`cloudflare/relay.js`).
 The selected maintainer adds `devloop` to each selected issue.
-The worker admits up to four issues by default. Each eligible issue gets its own repository coordinator. Repository instructions and the App govern
+The local dispatcher fills free slots concurrently, up to four active issues
+by default. It rechecks each selected issue before creating a Lody session.
+Each eligible issue gets its own repository coordinator. Repository instructions and the App govern
 ownership, human decisions, coding workers and delivery. A bound session
 does not establish that an issue has shipped.
 

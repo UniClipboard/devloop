@@ -117,6 +117,9 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 	if issue.Number != c.Issue || issue.RepositoryURL != repo || issue.State != "open" || issue.PR != nil || (c.Operator != 0 && (issue.Locked || len(issue.Assignees) > 0)) {
 		return "issue_ineligible"
 	}
+	if c.Operator != 0 && (hasBlockingOrActiveStatus(issue.Labels) || hasLabel(issue.Labels, "duplicate") || hasLabel(issue.Labels, "wontfix")) {
+		return "issue_held"
+	}
 	for _, label := range issue.Labels {
 		if label.Name == c.Label {
 			return ""
@@ -126,6 +129,7 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 }
 
 type Receipt struct {
+	sessionTitle                               string // Display only. Keep issue text out of persisted receipts.
 	Mode, Key, Delivery, Phase, Reason, Result string
 	Received                                   int64
 	Acknowledged                               bool
@@ -269,7 +273,7 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 			if !save("starting", "create_uncertain", "unknown") {
 				return 2
 			}
-			if !create(ctx, c, &r) {
+			if !launch(ctx, c, &r, prompt, false) {
 				return 3
 			}
 			if !save("bound", "", "unknown") {

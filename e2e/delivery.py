@@ -293,6 +293,7 @@ def exercise(binary, gates=None, *, filename="fix.go"):
             json.dumps(
                 dict(
                     number=1,
+                    title="Export [CSV] $HOME",
                     state="open",
                     created_at="2026-12-16T01:00:00Z",
                     labels=[],

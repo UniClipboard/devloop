@@ -50,6 +50,7 @@ class Relay(http.server.BaseHTTPRequestHandler):
             return self.reply(dict(id=scope["Repository"], full_name=scope["Name"]))
         issue = dict(
             number=42,
+            title="Export [CSV] $HOME",
             state="open",
             labels=[dict(name="devloop")],
             history=[],
@@ -57,6 +58,18 @@ class Relay(http.server.BaseHTTPRequestHandler):
             created_at="2026-12-16T00:00:00Z",
             repository_url=self.server.endpoint + url,
         )
+        if self.path.startswith(url + "/issues/42/events?"):
+            return self.reply(
+                [
+                    dict(
+                        id=1,
+                        event="labeled",
+                        created_at="2026-12-16T08:00:00Z",
+                        label=dict(name="devloop"),
+                        actor=dict(id=101, type="User"),
+                    )
+                ]
+            )
         if self.path == url + "/issues/42":
             return self.reply(issue)
         if self.path == "/scan":
@@ -147,7 +160,7 @@ def exercise(binary, fake):
                 key = str(s.scope["Repository"]) + ":42:intake"
                 assert record["Key"] == key and record["Phase"] == "bound"
                 assert (s.work / "starts").read_text().splitlines() == [
-                    "DevLoop [" + key + "]"
+                    "#42 [Export [CSV] $HOME]"
                 ]
                 keys.append(key)
             return dict(

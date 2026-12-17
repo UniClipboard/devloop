@@ -164,7 +164,7 @@ func run(args []string) (any, error) {
 	case "scan", "recover":
 		if help {
 			if cmd == "scan" {
-				return "Usage: devloop scan\nRead eligible issues in priority order. Check stderr before treating [] as idle. Select at most one issue. A create offer permits intake only. Check status for enrolled work.", nil
+				return "Usage: devloop scan [--intake NUMBER]\nRead all eligible issues in priority order. Use --intake to recheck one selected issue before opening a coordinator. Check stderr before treating [] as idle. A create offer permits intake only. Check status for enrolled work.", nil
 			}
 			return "Usage: devloop recover NUMBER\nRequest one revision-bound unblock for a verified dependency, capability or proof. Leave manual holds intact. Inspect pending requests before retrying.", nil
 		}

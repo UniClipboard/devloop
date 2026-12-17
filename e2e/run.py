@@ -104,14 +104,34 @@ class GitHub(http.server.BaseHTTPRequestHandler):
             obj = [
                 dict(
                     number=n,
+                    title="Export [CSV] $HOME",
                     state="open",
-                    labels=[],
+                    labels=[dict(name="devloop")],
                     history=[],
                     prs=[],
                     created_at="2026-12-16T01:00:00Z",
                 )
                 for n in offered
             ]
+            if case == "dispatch_direct" and 64 in offered:
+                for row in obj:
+                    if row["number"] == 64 and Path("scanned").exists():
+                        row["prs"] = [dict(title="Fixes #64")]
+                    if row["number"] == 65:
+                        row["history"] = [dict(body="<!-- unic-bus: old owner -->")]
+                Path("scanned").touch()
+            if case == "dispatch":
+                obj.append(
+                    dict(
+                        number=40,
+                        state="open",
+                        labels=[dict(name="devloop")],
+                        body="<!-- devloop-dependencies: [42] -->",
+                        history=[],
+                        prs=[],
+                        created_at="2026-12-16T01:00:00Z",
+                    )
+                )
         elif self.path.startswith("/repos/example-org/demo/issues?"):
             if not missed_issues:
                 self.send_error(404)
@@ -139,9 +159,24 @@ class GitHub(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(json.dumps(obj).encode())
             return
-        elif self.path.startswith("/repos/example-org/demo/issues/") and "/events" in self.path:
+        elif (
+            self.path.startswith("/repos/example-org/demo/issues/")
+            and "/events" in self.path
+        ):
             n = int(self.path.split("/")[5])
             events = missed_events.get(n, [])
+            if case in ("dispatch", "dispatch_go_relay") and not events:
+                events = [
+                    dict(
+                        id=90000 + n,
+                        event="labeled",
+                        created_at="2026-12-16T08:00:00Z",
+                        label=dict(name="devloop"),
+                        actor=dict(id=123, type="User"),
+                    )
+                ]
+            if n == 66 and Path("scanned").exists():
+                events = [dict(events[0], actor=dict(id=999, type="User"))]
             self.send_response(200)
             self.end_headers()
             self.wfile.write(json.dumps(events).encode())
@@ -418,7 +453,7 @@ def check_dispatch():
                 )
                 assert r["Result"] == "unknown" and Path(
                     "starts"
-                ).read_text().splitlines() == ["DevLoop [202:42:intake]"]
+                ).read_text().splitlines() == ["#42 [Export [CSV] $HOME]"]
             with sqlite3.connect("worker.db") as db:
                 db.execute(
                     "CREATE UNIQUE INDEX active ON intake((1)) WHERE phase IN ('pending','starting','bound')"
@@ -453,8 +488,8 @@ def check_dispatch():
                     assert json.loads(Path(f"report-{n}.json").read_text()) == t
                 snapshots.append(rows)
 
-            deliveries.extend([42, 41, 43, 44, 45, 46, 47])
-            phases = {n: "pending" for n in range(41, 48)}
+            deliveries.extend([42, 40, 41, 43, 44, 45, 46, 47])
+            phases = {n: "pending" for n in range(40, 48)}
             phases.update({42: "bound", 43: "bound"})
             verify(phases, ["-max-parallel", "2"])
             Path("device.json").write_text(
@@ -565,6 +600,7 @@ def check_dispatch():
             deliveries.append(48)
             verify(phases)
             assert not deliveries
+            assert all(s[40]["Reason"] == "not_offered" for s in snapshots)
             missed_issues.clear()
             missed_events.clear()
             missed_etag = ""
@@ -662,14 +698,47 @@ def check_dispatch_direct():
                     and rows[61]["SessionID"] == "session-61"
                 ), rows[61]
                 assert Path("starts").read_text().splitlines() == [
-                    "DevLoop [202:61:intake]"
+                    "#61 [Export [CSV] $HOME]"
                 ]
             assert missed_not_modified[0] >= 1
+            # One existing session, two free slots. A changed PR, legacy
+            # ownership and a changed operator must not consume those slots.
+            for n in range(64, 70):
+                offered.add(n)
+                missed_issues.append(dict(number=n))
+                missed_events[n] = [dict(missed_events[61][0], id=99000 + n)]
+            missed_etag = '"direct-etag-2"'
+            assert (
+                worker("3s", flags=["-max-parallel", "3"], worker_env=direct_env).wait(
+                    timeout=8
+                )
+                == 4
+            )
+            with sqlite3.connect("worker.db") as db:
+                batch = {
+                    n: json.loads(raw)
+                    for n, raw in db.execute("SELECT issue,receipt FROM intake")
+                }
+            assert {n for n, r in batch.items() if r["Phase"] == "bound"} == {
+                61,
+                67,
+                68,
+            }, batch
+            assert all(batch[n]["Phase"] == "pending" for n in (64, 65, 66, 69))
+            assert batch[64]["Reason"] == "offer_changed"
+            assert batch[65]["Reason"] == "preflight_unavailable"
+            assert batch[66]["Reason"] == "operator_unconfirmed"
+            assert sorted(Path("starts").read_text().splitlines()) == [
+                f"#{n} [Export [CSV] $HOME]" for n in (61, 67, 68)
+            ]
             results.append(
                 dict(
                     case=case,
                     exit=4,
-                    starts=1,
+                    starts=3,
+                    simultaneous_creates=[67, 68],
+                    titles=sorted(Path("starts").read_text().splitlines()),
+                    batch=batch,
                     after_restart=rows[61],
                 )
             )
@@ -771,7 +840,7 @@ def check_dispatch_go_relay():
                     and rows[71]["SessionID"] == "session-71"
                 ), rows[71]
                 assert Path("starts").read_text().splitlines() == [
-                    "DevLoop [202:71:intake]"
+                    "#71 [Export [CSV] $HOME]"
                 ]
                 assert deliver_dispatch("d-71c", issue=71) == 204
 

@@ -8,12 +8,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
 
+type intakeOffer struct {
+	Title        string
+	Dependencies []int
+}
+
 // Use the CLI installed beside this daemon. Never execute a target checkout.
-func scan(ctx context.Context, c Config) (map[int]bool, error) {
+func scan(ctx context.Context, c Config) (map[int]intakeOffer, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	args := []string{}
@@ -33,20 +39,34 @@ func scan(ctx context.Context, c Config) (map[int]bool, error) {
 		}
 		args = append(args, "--fixture", file.Name())
 	}
+	args = append(args, "scan")
+	if c.Issue > 0 {
+		args = append(args, "--intake", strconv.Itoa(c.Issue))
+	}
 	var rows []struct {
+		intakeOffer
 		Number   int
 		Revision *int
 		Actions  []string
 	}
-	if err := policy(ctx, c, &rows, append(args, "scan")...); err != nil || rows == nil {
+	if err := policy(ctx, c, &rows, args...); err != nil || rows == nil {
 		return nil, fmt.Errorf("invalid scan result")
 	}
-	offers := map[int]bool{}
+	offers := map[int]intakeOffer{}
+	seen := map[int]bool{}
 	for _, r := range rows {
-		if _, seen := offers[r.Number]; seen || r.Number <= 0 {
+		if seen[r.Number] || r.Number <= 0 || c.Issue > 0 && r.Number != c.Issue {
 			return nil, fmt.Errorf("ambiguous scan result")
 		}
-		offers[r.Number] = r.Revision != nil && *r.Revision == 0 && len(r.Actions) == 1 && r.Actions[0] == "create"
+		seen[r.Number] = true
+		if r.Revision != nil && *r.Revision == 0 && len(r.Actions) == 1 && r.Actions[0] == "create" {
+			for _, dep := range r.Dependencies {
+				if dep <= 0 || dep == r.Number {
+					return nil, fmt.Errorf("invalid prerequisite")
+				}
+			}
+			offers[r.Number] = r.intakeOffer
+		}
 	}
 	return offers, nil
 }
