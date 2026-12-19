@@ -2,20 +2,56 @@ package workflow
 
 import (
 	"context"
+	"os"
 	"os/exec"
-
+	"path"
+	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/UniClipboard/devloop/internal/devhome"
+	"github.com/UniClipboard/devloop/internal/policy"
+	"github.com/UniClipboard/devloop/internal/resource"
 )
+
+// Check planned files locally before submitting any ownership transition.
+// Neither the inventory nor placement results belong in the GitHub request.
+func (c *client) checkPlacement(paths []string) {
+	cfg := c.policy()
+	if len(cfg.Verification.Profiles) == 0 {
+		return
+	}
+	home := must(devhome.Resolve(""))
+	_, err := os.Stat(filepath.Join(home, "resources.toml"))
+	if os.IsNotExist(err) {
+		return
+	}
+	require(err == nil && inMatchingGitRepo(c.repo), "check resource inventory and use the matching clone")
+	require(len(paths) > 0, "supply planned repository-relative data.paths for Gate 2 and 3 resource preflight")
+	for _, file := range paths {
+		require(path.Clean(file) == file && file == strings.TrimSpace(file) && file != "." && file != ".." &&
+			!strings.HasPrefix(file, "../") && !path.IsAbs(file) && !strings.ContainsAny(file, "\\*?"), "expected concrete repository-relative planned files")
+	}
+	profiles := cfg.Evaluate(policy.EvalInput{Files: paths}).VerificationProfiles
+	if len(profiles) > 0 {
+		require(resource.Run(context.Background(), home, []string{"preflight", "--claim"}, encode(profiles)) == nil, "Gate 2 or 3 resource preflight failed before claim")
+	}
+}
 
 func (c *client) dispatch(n int, p object, wait bool) object {
 	require(!c.offline, "offline inputs are read only")
 	require(text(p["action"]), "missing action")
 	pol := c.policy()
+	var planned []string
 	for _, p := range requests(p) {
+		if p["action"] == "ready" {
+			planned = list(obj(p["data"])["paths"])
+		}
 		if acquire(str(p["action"])) {
 			require(len(missingCapsWithPolicy(list(obj(p["data"])["capabilities"]), pol)) == 0, "local capability unavailable")
+			c.checkPlacement(append(planned, list(obj(p["data"])["paths"])...))
 		}
 	}
 	branch := str(api("repos/" + c.repo)["default_branch"])

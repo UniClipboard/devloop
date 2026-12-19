@@ -40,7 +40,13 @@ func (c Config) admitVerification(ctx context.Context, view *snapshot, starting 
 		return false
 	}
 	plan, err := json.Marshal(profiles)
-	if err != nil || (starting && resource.Run(ctx, home, []string{"match"}, plan) != nil) {
+	args := []string{"match"}
+	if c.OrcaVerifier != nil {
+		// Managed Orca checks export from this service clone. Lody runs in
+		// its own checkout, where its grant must be checked separately.
+		args = []string{"preflight", "--claim"}
+	}
+	if err != nil || (starting && resource.Run(ctx, home, args, plan) != nil) {
 		return false
 	}
 	for _, p := range profiles {

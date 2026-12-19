@@ -81,7 +81,7 @@ func currentReview(c Config, v snapshot) bool {
 		s.Phase == "verifying" && s.Owner != "" && s.Owner == k.Author && s.Generation > 0 &&
 		v.Attempt > 0 && v.CheckRevision > v.Attempt && s.Revision >= v.CheckRevision &&
 		!v.CheckedAt.IsZero() && !v.CheckedAt.After(time.Now()) && s.Independent &&
-		v.Policy.Gate3Mode == "independent" && !v.Policy.RequirePRMedia && len(v.resourceIDs) > 0 &&
+		v.Policy.Gate3Mode == "independent" && !v.Policy.RequirePRMedia &&
 		k.PR > 0 && k.Head != k.Base && s.Observations["2"].Result == "passed" &&
 		len(s.Observations["2"].SHA256) == 64
 }
@@ -137,7 +137,7 @@ func orcaReview(ctx context.Context, db *sql.DB, c Config, v snapshot, impl Rece
 			return "", errors.New("missing trusted verification command")
 		}
 	}
-	if !currentReview(c, v) || impl.SessionID == "" || impl.UserTurnID == "" || c.agentForTier(v.Policy.AgentTier) == c.Verifier || (v.Policy.VerifierTier != "" && c.agentForTier(v.Policy.VerifierTier) != c.Verifier) {
+	if len(v.resourceIDs) == 0 || !currentReview(c, v) || impl.SessionID == "" || impl.UserTurnID == "" || c.agentForTier(v.Policy.AgentTier) == c.Verifier || (v.Policy.VerifierTier != "" && c.agentForTier(v.Policy.VerifierTier) != c.Verifier) {
 		return "inspection_required", errors.New("unconfirmed independent review scope")
 	}
 	review := c

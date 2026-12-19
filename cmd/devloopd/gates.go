@@ -207,7 +207,11 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 	}
 	key = fmt.Sprintf("%d:%d:%d:verify", c.Repository, c.Issue, attempt)
 	var started bool
-	if len(view.Policy.Profiles) > 0 {
+	if c.OrcaVerifier != nil {
+		if !currentReview(c, view) {
+			return "inspection_required", errors.New("unconfirmed independent review scope")
+		}
+	} else if len(view.Policy.Profiles) > 0 {
 		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM gate_sessions WHERE job=?)", key).Scan(&started); err != nil {
 			return "", err
 		}

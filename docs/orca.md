@@ -203,3 +203,11 @@ turn and the Gate 3 blob. After success, verify both repositories have only
 their main worktree, hide both disposable registrations with
 `orca repo hide --repo id:ID` and discard the temporary clones. On interruption
 inspect the exact test identities before clearing any flags or branches.
+
+The dual rehearsal uses a local SSH stand-in. Before claim it evaluates
+both gates for the planned path. Gate 2 reuses the implementation clone
+grant in a linked worktree. Managed Gate 3 exports from the service clone.
+Without its own grant, the service reports `capability_unavailable` and
+prints placement details before creating a verifier. The fixture grants
+only that additional source and compares the two archive digests. The
+read-only review checkout remains unauthorized for transfers.

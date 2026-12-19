@@ -191,7 +191,7 @@ verification:
   profiles:
     - id: sample
       match_paths: ["sample.txt"]
-      applies_to: [gate3]
+      applies_to: [gate2, gate3]
       requires: [git]
       on_unavailable: queue
 """)
@@ -199,6 +199,69 @@ verification:
     git("commit", "-qm", "policy")
     git("push", "-q", "origin", "main")
     env["BASE"] = env["HEAD_SHA"] = git("rev-parse", "HEAD")
+
+    def grants(*clones):
+        rows = []
+        for clone in clones:
+            common = Path(
+                git(
+                    "-C",
+                    clone,
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-common-dir",
+                )
+            ).resolve()
+            rows.append(
+                "{path="
+                + json.dumps(str(common))
+                + ', host="fixture", mode="verify", expires=2099-01-01T00:00:00Z}'
+            )
+        (work / "resources.toml").write_text(
+            '[nodes.lab]\ntransport="ssh"\nhost="fixture"\nmax_load=9999\nrepositories=['
+            + ",".join(rows)
+            + "]\n"
+        )
+
+    def preflight(clone, authorized):
+        check = subprocess.run(
+            [
+                run / "devloop",
+                "resource",
+                "preflight",
+                "--base",
+                env["BASE"],
+                "--",
+                "sample.txt",
+            ],
+            cwd=clone,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        assert check.returncode == (0 if authorized else 75), check.stderr
+        plan = json.loads(check.stdout)
+        assert len(plan["profiles"]) == 1 and set(plan["profiles"][0]["gates"]) == {
+            "gate2",
+            "gate3",
+        }
+        node = plan["profiles"][0]["nodes"]["lab"]
+        assert node["reason"] == ("ready" if authorized else "unauthorized")
+        return node["scope_id"]
+
+    if dual:
+        env["DEVLOOP_HOME"] = str(work)
+        ssh = home / "ssh"
+        ssh.write_text("""#!/bin/sh
+set -eu
+while [ "${1#-}" != "$1" ]; do shift; done
+test "$1" = fixture || exit 255
+export HOME="$(dirname "$0")/remote"
+exec sh -c "$2"
+""")
+        ssh.chmod(0o700)
+        (home / "remote").mkdir()
+        grants(impl)
 
     def send(action, revision, **data):
         env.update(
@@ -267,7 +330,12 @@ verification:
         plan="Add sample.txt containing only the word hello followed by one newline.",
         evidence=evidence(1),
     )
-    send("claim", 3)
+    if dual:
+        git("-C", impl, "fetch", "--no-tags", work, env["BASE"])
+        scope = preflight(impl, True)
+        assert preflight(work, False) != scope
+        log("both-gates-before-claim")
+    send("claim", 3, paths=["sample.txt"])
     daemon(2, DEVLOOP_GATE_PUBLIC_KEY="invalid")
     daemon(2, DEVLOOP_LEGACY_SESSION="untrusted")
     log("rejected-key-and-legacy")
@@ -304,7 +372,6 @@ verification:
         log("expired-" + str(len(history["history"])))
 
     if dual:
-        git("-C", impl, "fetch", "--no-tags", work, env["BASE"])
         assert git("-C", impl, "status", "--porcelain") == ""
         assert git("-C", impl, "log", "-1", "--format=%s") == "seed"
         assert git("-C", impl, "branch", "--show-current") == "main"
@@ -339,6 +406,36 @@ verification:
         git("add", "sample.txt")
         git("commit", "-qm", "sample " + secrets.token_hex(6))
     head = env["HEAD_SHA"] = git("rev-parse", "HEAD")
+    if dual:
+        assert preflight(ip, True) == scope
+        commands = home / "gate2.json"
+        commands.write_text(
+            json.dumps({"sample": ["/usr/bin/grep", "-q", "^hello$", "sample.txt"]})
+        )
+        subprocess.run(
+            [
+                run / "devloop",
+                "resource",
+                "verify",
+                "--gate",
+                "gate2",
+                "--base",
+                env["BASE"],
+                "--head",
+                head,
+                "--commands",
+                commands,
+                "--out",
+                home / "gate2",
+            ],
+            env=env,
+            cwd=ip,
+            check=True,
+        )
+        gate2 = json.loads((home / "gate2/receipt.json").read_text())
+        assert gate2["profiles"]["sample"]["result"] == "passed"
+        proof["gate2_source"] = gate2["source_sha256"]
+        log("linked-grant-reused")
     obs = evidence(2)
     send(
         "check",
@@ -415,6 +512,21 @@ verification:
         return record("verify")
 
     try:
+        if dual:
+            before = state.read_bytes()
+            assert preflight(main["path"], False) != scope
+            daemon(3)
+            assert state.read_bytes() == before
+            assert (
+                json.loads((work / "report.json").read_text())["Phase"]
+                == "capability_unavailable"
+            )
+            assert len(tree()) == 1, (
+                "verifier launched despite missing service clone grant"
+            )
+            grants(impl, work)
+            assert preflight(work, True) != scope
+            log("independent-source-grant-required")
         (home / "pattern").write_text("^wrong$\n")
         (work / "receipt.json").write_text(json.dumps(dict(result="passed", head=head)))
         before = state.read_bytes()
@@ -426,6 +538,8 @@ verification:
         entry = next(t for t in tree() if t["identity"]["key"] == r["WorktreeIdentity"])
         assert entry["head"] == head and Path(entry["path"]) != work
         if dual:
+            assert preflight(entry["path"], False) != scope
+            log("review-checkout-cannot-transfer")
             assert (home / "protect.protected").read_text() == r["WorktreeIdentity"]
             assert all(
                 origin[k] != r[k]
@@ -471,6 +585,8 @@ verification:
             and resources["base"] == env["BASE"]
             and resources["gate"] == "gate3"
         )
+        if dual:
+            assert resources["source_sha256"] == proof["gate2_source"]
         assert resources["profiles"] == {"sample": {"result": "passed", "exit": 0}}
         proof.update(
             resources=resources,

@@ -46,6 +46,68 @@ host = "mac-studio"
 repositories = ["/work/example/.git"]
 ```
 
+## Before acquiring a lease
+
+From the intended clone, check the actual planned files against the trusted
+base. Include both names of a rename. Repeat after a scope change.
+
+```sh
+devloop resource preflight --base "$BASE_SHA" -- src/main.go
+devloop resource preflight --base "$BASE_SHA" --node studio --mode run -- src/main.go
+```
+
+The JSON groups Gate 2 and Gate 3 requirements by profile. Paths select checks.
+They never filter the source archive. Probes send the embedded discovery code
+without an archive or task command. Each profile needs one eligible node.
+Exit 75 means at least one profile lacks placement. Inspect each node's
+`state`, `authorization` and `reason`. A ready machine can lack the required
+capability or source permission. Wait for `busy` or `loaded`, check connectivity
+for `unavailable`, and check tools or devices for `capability_missing`.
+Computer Use only permits the separate visual reservation.
+
+With a private inventory and verification profiles, `devloop request` checks
+committed-source placement before dispatching claim, resume or takeover.
+Supply concrete repo-relative filenames in `data.paths`. A ready step in the
+same batch can also supply them. Use the matching origin and the trusted
+default branch. Requests without inventory keep the existing local checks.
+The extra `run` check is for planned working-tree commands. A run grant alone
+cannot satisfy committed verification. Preflight reserves no capacity.
+
+Ask once for all missing transfers. Identify the clone, target nodes and
+accounts, duration and modes. State the full scope from the report. For example,
+“May these nodes receive the entire tracked candidate tree for both gates,
+including unchanged files and any tracked secrets, until the agreed deadline?
+The archive excludes local edits, untracked and ignored untracked files,
+Git metadata and history.” A working-tree request must also disclose current
+edits, including staged and unstaged changes. Deleted files are absent.
+Neither mode supports symlinks or submodules. Ignore rules never remove
+tracked files from the archive.
+
+An operator can restrict a grant inside an SSH node table. Use an offset-aware
+TOML timestamp. Replace the example deadline and alias before use.
+
+```toml
+[nodes.studio]
+transport = "ssh"
+host = "mac-studio"
+repositories = [
+  { path = "/work/example/.git", host = "mac-studio", mode = "verify", expires = 2027-01-01T00:00:00Z }
+]
+```
+
+A scoped entry binds the clone and SSH alias to one mode. It excludes
+`--include`. Remove the entry to revoke it. Grants are additive. The original
+string form remains a standing grant for both commands, including explicit
+`--include` paths. Remove any broader grant when limiting access.
+
+Keep the report private. The coordinator and executor can compare `scope_id`
+for the same clone, node, SSH alias, mode and archive rules. Recheck the live
+inventory in each checkout. Reuse a current authorized scope without asking
+again. A digest or chat message alone confers no permission. The controller
+rechecks inventory before each upload. Revocation cannot recall data already
+sent. Orca and operating-system approval prompts remain independent. Grants
+do not authorize network access, devices, signing or repository actions.
+
 ## Discovery and admission
 
 Each list request queries the execution account. No device registry or daemon
@@ -136,7 +198,7 @@ or device. Check task-specific prerequisites
 in the command and keep all work in the foreground. Follow device permission
 rules. The lock coordinates pool callers sharing `~/.unic-pool/host.lock`.
 It cannot block unrelated processes, other accounts or manual device use.
-No task is evicted. Exit 75 with the no-host message means no work started.
+No task is evicted. Exit 75 with node rejection reasons means no work started.
 Check the list before retrying. A launched command retains its own exit code.
 
 The source archive includes current tracked file contents, including unstaged
@@ -144,8 +206,7 @@ edits. Deleted files are absent. Add specific non-ignored untracked files with
 `--include PATH` relative to the repository root. Links and submodules are
 unsupported. Finish edits before dispatch. The worker checks the archive
 SHA-256 before extraction. It creates regular files exclusively inside a
-fresh directory. Older workers use the same restricted extraction path. The copy has no Git metadata, ignored files or
-installed project dependencies. Prepare dependencies inside the command as
+fresh directory. Older workers use the same restricted extraction path. The copy excludes Git metadata and untracked dependencies. Prepare dependencies inside the command as
 needed. Never put secrets in command arguments or output.
 
 Standard input is closed. Output normally streams back to the session.
@@ -220,3 +281,15 @@ nodes. It verifies native compilation and execution, source hashes, output
 recovery, competing task refusal and lock release. It does not start guests.
 Omit WINDOWS_NODE for macOS-only acceptance. The evidence directory includes the private discovery inventory and checksums.
 Keep the directory local.
+
+
+### Offline preflight acceptance
+
+Run `sh e2e/resources-preflight.sh` and inspect the printed directory's
+`receipt.json`. The synthetic SSH and GitHub commands exercise a ready
+Computer Use node without source consent, denied and accepted dispatch,
+busy and missing capabilities, both gates, linked worktrees, another clone,
+expiry, revocation during discovery, mode changes and extra files. The receipt
+includes only synthetic observations and digests. Run `sh e2e/resources.sh`
+for existing inventory, scheduling and receipt compatibility. Live SSH and
+Orca approval behavior require separate operator-selected acceptance.

@@ -19,8 +19,8 @@ import (
 func resourceCLI(args []string) int {
 	home, err := resolveHomeDir("")
 	var plan []byte
-	if err == nil && len(args) > 0 && args[0] == "verify" {
-		args, plan, err = verificationPlan(args[1:])
+	if err == nil && len(args) > 0 && (args[0] == "verify" || args[0] == "preflight") {
+		args, plan, err = verificationPlan(args[0], args[1:])
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
@@ -41,18 +41,30 @@ func resourceCLI(args []string) int {
 
 // Match the trusted base policy against both sides of renames. Commands come
 // from the operator, never from a candidate checkout or its configuration.
-func verificationPlan(args []string) ([]string, []byte, error) {
-	f := flag.NewFlagSet("devloop resource verify", flag.ContinueOnError)
+func verificationPlan(action string, args []string) ([]string, []byte, error) {
+	f := flag.NewFlagSet("devloop resource "+action, flag.ContinueOnError)
 	base := f.String("base", "", "trusted base commit (full SHA)")
-	head := f.String("head", "", "candidate commit (full SHA)")
-	gate := f.String("gate", "gate3", "gate2 or gate3")
-	commands := f.String("commands", "", "private JSON file mapping profile IDs to argv arrays")
-	out := f.String("out", "", "new output directory")
+	var node, mode, head, gate, commands, out string
+	if action == "preflight" {
+		f.StringVar(&node, "node", "", "optional node to check")
+		f.StringVar(&mode, "mode", "verify", "verify (commit) or run (working tree). Supply -- PATH... after flags")
+	} else {
+		f.StringVar(&head, "head", "", "candidate commit (full SHA)")
+		f.StringVar(&gate, "gate", "gate3", "gate2 or gate3")
+		f.StringVar(&commands, "commands", "", "private JSON file mapping profile IDs to argv arrays")
+		f.StringVar(&out, "out", "", "new output directory")
+	}
 	if err := f.Parse(args); err != nil {
 		return nil, nil, err
 	}
 	sha := regexp.MustCompile("^[0-9a-f]{40}$")
-	if f.NArg() != 0 || !sha.MatchString(*base) || !sha.MatchString(*head) || !slices.Contains([]string{"gate2", "gate3"}, *gate) || *commands == "" || *out == "" {
+	if !sha.MatchString(*base) {
+		return nil, nil, errors.New("expected --base SHA")
+	}
+	if action == "preflight" && f.NArg() == 0 {
+		return nil, nil, errors.New("expected -- PATH... for planned changes")
+	}
+	if action == "verify" && (f.NArg() != 0 || !sha.MatchString(head) || !slices.Contains([]string{"gate2", "gate3"}, gate) || commands == "" || out == "") {
 		return nil, nil, errors.New("expected --base SHA --head SHA --gate gate2|gate3 --commands FILE --out NEW_DIRECTORY")
 	}
 	cfg, found, err := policy.LoadFromGitRef("", *base)
@@ -62,15 +74,26 @@ func verificationPlan(args []string) ([]string, []byte, error) {
 	if !found {
 		return nil, nil, errors.New("no policy at the trusted base")
 	}
-	diff, err := exec.Command("git", "diff", "--name-only", "--no-renames", "-z", *base+"..."+*head, "--").Output()
-	if err != nil {
-		return nil, nil, errors.New("cannot compare resource verification commits")
+	files := f.Args()
+	run := []string{"preflight", "--mode", mode}
+	if node != "" {
+		run = append(run, "--node", node)
 	}
-	eval := cfg.Evaluate(policy.EvalInput{Files: strings.Split(string(diff), "\x00")})
-	profiles := slices.DeleteFunc(eval.VerificationProfiles, func(p policy.VerificationProfile) bool { return !slices.Contains(p.AppliesTo, *gate) })
+	if action == "verify" {
+		diff, err := exec.Command("git", "diff", "--name-only", "--no-renames", "-z", *base+"..."+head, "--").Output()
+		if err != nil {
+			return nil, nil, errors.New("cannot compare resource verification commits")
+		}
+		files = strings.Split(string(diff), "\x00")
+		run = []string{"verify", "--base", *base, "--head", head, "--gate", gate, "--commands", commands, "--out", out}
+	}
+	profiles := cfg.Evaluate(policy.EvalInput{Files: files}).VerificationProfiles
+	if action == "verify" {
+		profiles = slices.DeleteFunc(profiles, func(p policy.VerificationProfile) bool { return !slices.Contains(p.AppliesTo, gate) })
+	}
 	if len(profiles) == 0 {
 		return nil, nil, errors.New("no matching verification profiles")
 	}
 	plan, err := json.Marshal(profiles)
-	return []string{"verify", "--base", *base, "--head", *head, "--gate", *gate, "--commands", *commands, "--out", *out}, plan, err
+	return run, plan, err
 }
