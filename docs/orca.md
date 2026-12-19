@@ -211,3 +211,93 @@ Without its own grant, the service reports `capability_unavailable` and
 prints placement details before creating a verifier. The fixture grants
 only that additional source and compares the two archive digests. The
 read-only review checkout remains unauthorized for transfers.
+
+### Restricted local role services
+
+Use this optional transport for managed Orca gates only. The signer runs
+`gates` and connects out to two Unix sockets. It exposes no signing socket.
+Each `orca-role` service admits only the configured signer UID. The signer
+checks the server UID before sending data. Darwin uses LOCAL_PEERCRED and
+Linux uses SO_PEERCRED. Other platforms reject the connection.
+
+A request contains exactly `open` or `read`, a space, the hexadecimal SHA-256
+of the job key, NUL and expected prompt, then LF and EOF. Each role checks
+the numeric repository and name through gh, reads App state independently
+and derives the operation locally. The caller cannot select a command,
+path, prompt, session, environment or signed payload. Each role keeps its
+own SQLite reservation. A read cannot create a missing session. Preserve
+all three databases across restarts. Stop and investigate a lost database
+or uncertain send before allowing another start.
+
+#### Administrator staging and rollback
+
+1. Authenticate locally through the OS. Provision three distinct standard
+   accounts and separate private homes for signer, implementation broker
+   and review broker. Restrict each socket directory to its broker and a
+   group containing the signer. Give the broker write access and the signer
+   search access. Use that group for the socket (0660). Keep databases and
+   credentials outside those directories in private storage.
+2. Install a reviewed, versioned devloop/devloopd pair, approved launchers
+   and profiles under a new root-owned directory. Use absolute canonical
+   paths. The service checks root ownership and rejects symlinks and group
+   or world writes throughout these paths. Also audit ACLs, dependencies,
+   Git configuration, resource plans, PATH and launchd definitions. Use
+   separate trusted control clones and a fixed working directory for each
+   service. Never execute candidate code on the signer.
+3. Give each broker independent repository read access and its own Orca
+   runtime and model login. Disable pairing. Restrict the verifier to a
+   read-only checkout. Isolate agent processes from broker state, sockets
+   and credentials with OS enforcement. A UID identifies every process
+   running under it. A shell with broker privileges can impersonate that
+   broker. Block deployment if agents can acquire those privileges.
+4. Add the following synthetic field to all three managed Orca profiles.
+   Pin the repository ID, name, issue, agents and distinct catalog IDs in
+   the existing profile. Set the exact attempt from gate-status.
+
+```json
+{"Roles":{"Owner":"worker","Generation":1,"Attempt":4,
+ "Implementation":{"Socket":"/var/run/example-impl/job","UID":1201},
+ "Review":{"Socket":"/var/run/example-review/job","UID":1202}}}
+```
+
+5. Add top-level `SignerUID` (for example 1200) and `Role` (`implement`
+   or `review`) only to the respective broker profiles. Omit signing
+   secrets and resource commands from broker profiles. Start each broker
+   under its own service account with the fixed argument vector
+   `devloopd -config /absolute/role.json -state /private/state.db orca-role`.
+   After Gate 2, stop the brokers and pin `PR`, `CheckRevision`, `Head`,
+   `Base` and `Gate2` (receipt SHA-256) inside Roles in all three profiles.
+   Restart with the same databases. Inspect stale sockets before removal.
+6. Rehearse with synthetic trust first. Verify cross-account key and state
+   denial, denied checkout writes, wrong UID rejection and exact evidence.
+   Only after isolation passes, generate a fresh key on the protected
+   signer. Give only that service the key and independent repository
+   credentials for variable reads, evidence publication and dispatch.
+   Verify the public fingerprint and App wiring before enabling trust.
+   Run the existing one-issue gates command under that service account.
+7. To roll back, stop the signer first, then both brokers. Confirm agent
+   status separately. Revoke job grants and temporary credentials. Restore
+   the prior service definitions and binaries. Preserve databases and
+   audit receipts. Remove only sockets and empty directories owned by
+   this deployment. Do not switch a live job to a different transport.
+
+#### Reproduction
+
+Add `--roles` to the two-repository exercise above. It uses an explicit Go
+build overlay replacing the installation check for a same-UID rehearsal.
+Never install this binary. The receipt records `same_uid_overlay`. The
+real chats and Unix requests use synthetic GitHub, SSH and trust. The
+exercise rejects mismatched Gate 2 pins and checks restart without replay.
+
+Run the separate Linux peer check with a stock build. Match GOARCH to
+the local image. Use only the disposable container shown below.
+
+```sh
+out=$(mktemp -d)
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$out/devloopd" ./cmd/devloopd
+docker run --rm --network none -v "$out:/input:ro" -i golang:1.27.4-bookworm sh -s <e2e/role_peer.sh
+```
+
+This check uses real UIDs with equal socket group access. Only the signer
+reaches the stub App lookup, which deliberately fails. It tests neither
+macOS account isolation nor a production signature.

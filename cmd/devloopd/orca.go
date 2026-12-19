@@ -241,6 +241,14 @@ func (r Receipt) resumable() bool {
 }
 
 func (b orcaBackend) completed(ctx context.Context, r *Receipt, expected string, reply *string) (string, string) {
+	if b.Roles != nil {
+		response, err := roleCall(ctx, b.Config, r.Key, expected, false)
+		if err != nil || reply == nil || !sameBinding(response.Receipt, *r) {
+			return "blocked", "role_identity_mismatch"
+		}
+		*reply = response.Reply
+		return response.Result, "role_observation"
+	}
 	if (r.Mode != "gates" && r.Mode != "orca-smoke" && r.Mode != "dispatch" && r.Mode != "dispatch-fixture") || r.SessionID == "" || r.UserTurnID == "" || r.WorktreeID == "" || r.WorktreeIdentity == "" || r.PromptDigest == "" {
 		return "blocked", "missing_identity"
 	}

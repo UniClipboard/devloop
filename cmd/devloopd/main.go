@@ -30,6 +30,7 @@ type Scope struct {
 }
 
 type Config struct {
+	Roles        *rolePolicy          `json:",omitempty"`
 	OrcaVerifier *orcaVerifierProfile `json:",omitempty"`
 	checkoutHead string
 	Backend      string `json:",omitempty"`
@@ -72,6 +73,9 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 		return "unknown execution backend"
 	}
 	liveFixture := mode == "dispatch-fixture" && c.Backend == "orca" && os.Getenv("DEVLOOP_ORCA_CANCEL_SMOKE") == "1" && c.Relay == "" && validEndpoint(c.FixtureAPI, true)
+	if c.Roles != nil && (!gates || c.Backend != "orca" || c.OrcaVerifier == nil || !c.Roles.configured()) {
+		return "invalid role policy"
+	}
 	if c.OrcaVerifier != nil {
 		v := c.OrcaVerifier
 		if !gates || !filepath.IsAbs(v.CLI) || v.Workspace == "" || v.Workspace == c.Workspace || c.Verifier == "" || c.Verifier == c.Agent || c.agentForTier("verifier") != c.Verifier || os.Getenv("DEVLOOP_LEGACY_SESSION") != "" || os.Getenv("DEVLOOP_LEGACY_TURN") != "" {
@@ -195,6 +199,12 @@ func main() {
 	})
 	fail := func(reason string) { fmt.Fprintln(os.Stderr, reason); os.Exit(2) }
 	mode := flag.Arg(0)
+	if mode == "orca-role" {
+		if flag.NArg() != 1 || serveRole(*config, *state) != nil {
+			fail("role unavailable")
+		}
+		return
+	}
 	if mode == "sync" {
 		if flag.NArg() != 1 {
 			fail("invalid sync arguments")
@@ -223,6 +233,9 @@ func main() {
 	var c Config
 	if err != nil || json.Unmarshal(raw, &c) != nil || flag.NArg() != 1 {
 		fail("invalid scope, state, mode or consumer credential")
+	}
+	if c.Roles != nil && !c.Roles.installed(*config, os.Geteuid()) {
+		fail("unprotected role deployment")
 	}
 	if reason := validateConfig(mode, c, *state, *report, *budget, *poll, *parallel, *listen); reason != "" {
 		fail(reason)
@@ -269,7 +282,15 @@ func main() {
 		fail("storage unavailable")
 	}
 	db.SetMaxOpenConns(1)
-	identity, _ := json.Marshal([]any{mode, c})
+	profile := c
+	if c.Roles != nil {
+		// The candidate becomes known only after Gate 2. Bind it separately
+		// once the App confirms the exact review scope.
+		roles := *c.Roles
+		roles.PR, roles.CheckRevision, roles.Head, roles.Base, roles.Gate2 = 0, 0, "", "", ""
+		profile.Roles = &roles
+	}
+	identity, _ := json.Marshal([]any{mode, profile})
 	_, err = db.Exec("CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY, identity TEXT); INSERT OR IGNORE INTO profile VALUES(1,?)", string(identity))
 	var saved string
 	if err != nil || db.QueryRow("SELECT identity FROM profile WHERE id=1").Scan(&saved) != nil {

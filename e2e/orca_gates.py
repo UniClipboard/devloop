@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import socket
+import contextlib
 import subprocess
 import sys
 import tempfile
@@ -20,7 +22,10 @@ for name in ("workspace", "repo", "agent", "cli"):
     parser.add_argument("--" + name, required=True)
 parser.add_argument("--implementation-workspace")
 parser.add_argument("--implementer")
+parser.add_argument("--roles", action="store_true")
 args = parser.parse_args()
+if args.roles and not args.implementation_workspace:
+    parser.error("roles require two workspaces")
 dual = bool(args.implementation_workspace)
 if dual:
     assert (
@@ -37,9 +42,20 @@ out = root / "artifacts/e2e"
 out.mkdir(exist_ok=True, parents=True)
 run = Path(tempfile.mkdtemp(prefix="orca-gates-", dir=out))
 print(run, flush=True)
+opts = []
+if args.roles:
+    stub = run / "_install.go"
+    stub.write_text(
+        "package main\nfunc (rolePolicy) installed(string,int,...string)bool{return true}\n"
+    )
+    overlay = run / "overlay.json"
+    overlay.write_text(
+        json.dumps({"Replace": {str(root / "cmd/devloopd/role_install.go"): str(stub)}})
+    )
+    opts = ["-overlay", str(overlay)]
 for name in ("devloop", "devloopd"):
     subprocess.run(
-        ["go", "build", "-o", run / name, "./cmd/" + name], cwd=root, check=True
+        ["go", "build", *opts, "-o", run / name, "./cmd/" + name], cwd=root, check=True
     )
 env0 = {k: os.environ[k] for k in ("HOME", "PATH")}
 
@@ -58,6 +74,7 @@ main = next(w for w in catalog["worktrees"] if w["isMainWorktree"])
 assert main["projectId"].lower() == "github:" + args.repo.lower()
 old = {w["identity"]["key"] for w in catalog["worktrees"]}
 proof = {
+    "same_uid_overlay": args.roles,
     "binary": hashlib.sha256((run / "devloopd").read_bytes()).hexdigest(),
     "checks": [],
 }
@@ -160,6 +177,14 @@ Run devloop --help. Write and verify sample.txt. Commit only sample.txt with git
 The local controller observes the commit, publishes the fixture PR and Gate 2 evidence, submits check and waits for App confirmation. Wait up to 120 seconds for .confirmation in this directory after commit. Read it and reply with its exact single line only. Do nothing else.
 """)
         git("add", "AGENTS.md")
+    if args.roles:
+        profile["Roles"] = dict(
+            Owner="worker",
+            Generation=1,
+            Attempt=4,
+            Implementation=dict(Socket=str(home / "i"), UID=os.getuid()),
+            Review=dict(Socket=str(home / "v"), UID=os.getuid()),
+        )
     (work / "profile").write_text(json.dumps(profile))
     (work / "resources.toml").write_text(
         '[nodes.here]\ntransport = "local"\nmax_load = 8.0\n'
@@ -290,7 +315,62 @@ exec sh -c "$2"
         )
         return cli("receipts", "1", "receipt")[0]
 
+    @contextlib.contextmanager
+    def broker(role, uid):
+        path = home / ("i" if role == "implement" else "v")
+        f = home / role
+        f.write_text(json.dumps(dict(profile, Role=role, SignerUID=uid)))
+        child = {
+            k: v
+            for k, v in env.items()
+            if k
+            not in ("REPO_BOT_TOKEN", "DEVLOOP_GATE_KEY", "DEVLOOP_GATE_PUBLIC_KEY")
+        }
+        proc = subprocess.Popen(
+            [
+                run / "devloopd",
+                "-config",
+                f,
+                "-state",
+                home / (role + ".db"),
+                "orca-role",
+            ],
+            env=child,
+            cwd=work,
+        )
+        try:
+            for _ in range(100):
+                assert proc.poll() is None
+                if path.exists():
+                    break
+                time.sleep(0.05)
+            assert path.exists()
+            yield path
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+            path.unlink(missing_ok=True)
+
+    def denied(path, data):
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(10)
+            sock.connect(str(path))
+            try:
+                sock.sendall(data)
+                sock.shutdown(socket.SHUT_WR)
+                assert not sock.recv(1)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
     def daemon(code, db="gate.sqlite", **override):
+        with contextlib.ExitStack() as stack:
+            if args.roles:
+                stack.enter_context(broker("implement", os.getuid()))
+                if env["HEAD_SHA"] != env["BASE"]:
+                    stack.enter_context(broker("review", os.getuid()))
+            return execute(code, db, **override)
+
+    def execute(code, db, **override):
         (work / "report.json").unlink(missing_ok=True)
         p = subprocess.run(
             [
@@ -366,7 +446,9 @@ exec sh -c "$2"
         assert cli("gate-status", "1")["state"]["until"].startswith("2025")
         daemon(3)
         assert json.loads((work / "report.json").read_text())["Phase"] == (
-            "renew_lease" if len(history["history"]) == 4 else "inspection_required"
+            "renew_lease"
+            if len(history["history"]) == 4 and not args.roles
+            else "inspection_required"
         )
         state.write_bytes(saved)
         log("expired-" + str(len(history["history"])))
@@ -378,6 +460,28 @@ exec sh -c "$2"
         git("-C", impl, "branch", "-m", "fixture-seed")
         git("-C", impl, "switch", "-qc", "main", env["BASE"])
         expired()
+    if args.roles:
+        packet = b"open " + b"0" * 64 + b"\n"
+        with broker("implement", os.getuid() + 1) as path:
+            denied(path, packet)
+        with broker("implement", os.getuid()) as path:
+            for msg in [
+                packet,
+                b"terminal open",
+                b"/usr/bin/id",
+                b"sign arbitrary",
+                packet + packet,
+            ]:
+                denied(path, msg)
+        assert (
+            len(
+                orca(
+                    "worktree", "list", "--repo", "id:" + args.implementation_workspace
+                )["worktrees"]
+            )
+            == 1
+        )
+        log("role-denials")
     daemon(4)
     if dual:
         origin = record("implement")
@@ -452,6 +556,11 @@ exec sh -c "$2"
             cli("gate-status", "1")["state"]["observations"]["2"]["sha256"]
             == obs["sha256"]
         )
+        if args.roles:
+            profile["Roles"].update(
+                Head=head, Base=env["BASE"], Gate2=obs["sha256"], PR=2, CheckRevision=5
+            )
+            (work / "profile").write_text(json.dumps(profile))
         (ip / ".confirmation").write_text(
             f"{args.repo} issue #1 generation 1 {head} " + obs["sha256"]
         )
@@ -527,6 +636,17 @@ exec sh -c "$2"
             grants(impl, work)
             assert preflight(work, True) != scope
             log("independent-source-grant-required")
+        if args.roles:
+            bad = dict(profile, Roles=dict(profile["Roles"], Gate2="0" * 64))
+            (work / "profile").write_text(json.dumps(bad))
+            daemon(3)
+            assert state.read_bytes() == before and len(tree()) == 1
+            assert (
+                json.loads((work / "report.json").read_text())["Phase"]
+                == "inspection_required"
+            )
+            (work / "profile").write_text(json.dumps(profile))
+            log("reject-wrong-gate2-grant")
         (home / "pattern").write_text("^wrong$\n")
         (work / "receipt.json").write_text(json.dumps(dict(result="passed", head=head)))
         before = state.read_bytes()
