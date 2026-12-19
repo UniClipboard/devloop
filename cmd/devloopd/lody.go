@@ -231,3 +231,32 @@ func resumeImplementation(ctx context.Context, c Config, previous Receipt, r *Re
 	r.SessionID, r.UserTurnID = next.SessionID, next.UserTurnID
 	return true
 }
+
+func idleSession(ctx context.Context, c Config, r Receipt) bool {
+	var children struct {
+		OK          bool
+		WorkspaceID string
+		Sessions    []json.RawMessage
+	}
+	if !cli(ctx, c, &children, "list", "--opened-by", r.SessionID, "--all", "--limit", "1") || !children.OK || children.WorkspaceID != c.Workspace || children.Sessions == nil || len(children.Sessions) > 0 {
+		return false
+	}
+	var s struct {
+		OK, MachineOnline                                                                bool
+		Status                                                                           struct{ Type string }
+		LiveStatus                                                                       struct{ State string }
+		SessionID, MachineID, LatestUserMsgID, LastHandledUserMsgID, LastFailedUserMsgID string
+		Workspace                                                                        struct{ ID string }
+		Agent                                                                            struct{ AgentConfigID string }
+		ActiveTurn                                                                       json.RawMessage
+	}
+	if !cli(ctx, c, &s, "status", r.SessionID) || !s.OK || !s.MachineOnline || s.Status.Type != "idle" {
+		return false
+	}
+	switch s.LiveStatus.State {
+	case "", "idle", "unknown":
+	default:
+		return false
+	}
+	return s.SessionID == r.SessionID && s.Workspace.ID == c.Workspace && s.Agent.AgentConfigID == c.Agent && s.MachineID == c.Machine && s.LatestUserMsgID == r.UserTurnID && s.LastHandledUserMsgID == r.UserTurnID && s.LastFailedUserMsgID != r.UserTurnID && (len(s.ActiveTurn) == 0 || string(s.ActiveTurn) == "null")
+}

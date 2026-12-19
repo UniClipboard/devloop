@@ -24,6 +24,8 @@ if op == "list":
             dict(id="session", title=t, **identity)
             for t in starts.read_text().splitlines()
         ]
+    if mode == "child":
+        sessions.append(dict(id="child"))
     data["sessions"] = sessions
 elif op == "create":
     if mode == "dispatch":
@@ -63,6 +65,16 @@ elif op == "create":
     if mode == "wrong_machine":
         data["machineId"] = "other"
 elif op == "status":
+    if mode == "offline":
+        sys.exit(1)
+    if mode == "race":
+        Path("reading").touch()
+        time.sleep(0.15)
+    data.update(status=dict(type="idle"), machineOnline=True)
+    if mode == "active":
+        data["activeTurn"] = dict(id="turn")
+    if mode == "failed":
+        data["lastFailedUserMsgId"] = "turn"
     if mode == "dispatch":
         data["sessionId"] = args[2]
     else:
@@ -70,7 +82,7 @@ elif op == "status":
     data.update(
         workspace={"id": "workspace"},
         agent={"agentConfigId": "agent"},
-        machineId="machine",
+        machineId="other" if mode == "wrong_machine" else "machine",
         latestUserMsgId="other" if mode == "extra" else "turn",
         lastHandledUserMsgId="" if mode == "waiting" else "turn",
     )

@@ -131,6 +131,13 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 	c.Issue = t.issue
 	state := checkIssue(ctx, c, true)
 	switch state {
+	case "label_removed":
+		if prev == "bound" {
+			if err := stopIssue(ctx, db, c, path, t.issue, &t.Receipt); err != nil {
+				fmt.Fprintln(os.Stderr, "withdrawal", t.issue, err)
+			}
+		}
+		return nil
 	case "closed":
 		t.Phase, t.Reason = "closed", "closure_observed_integration_unverified"
 	case "waiting":

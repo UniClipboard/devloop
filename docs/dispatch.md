@@ -251,3 +251,28 @@ the active Cloudflare version. Require 100% traffic and the expected
 commit SHA in the version message. Compare the serialized SCOPE with the
 previous version privately. An unsigned POST to `/github/webhook` must
 return 401. This check does not claim a delivery or start an agent.
+
+### Withdraw an idle enrollment
+
+Remove the dispatch label. On refresh the dispatcher checks the repository,
+open issue, session, workspace, machine, agent and original handled turn.
+It requires an online machine, idle status, no active turn, no linked sessions
+and no confirmed App events. Any confirmed history, including a lease, requires
+manual follow-up. Missing evidence, failed turns and uncertain starts retain
+capacity. SQLite resolution rejects synthetic rebinding.
+
+To check one task without running discovery or admission, use the same profile,
+state and report paths as the dispatcher with matching sibling binaries.
+
+```sh
+devloopd -config worker.json -state intake.sqlite -report status.json -stop-issue 42 dispatch
+```
+
+The SQLite UI stop action uses the same checks. Success records a local
+`stopped` / `cancelled` receipt and retains the deduplication key. It sends
+no interrupt and makes no GitHub changes. Concurrent updates must match the
+original receipt. Remote observations and the local commit are separate.
+Repeat the command to regenerate the issue report after a report write failure.
+
+Run `python3 e2e/cancel.py` and inspect `artifacts/e2e/cancel-*/receipt.json`
+for restart, duplicate requests, contention and rejected withdrawals.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -168,6 +169,7 @@ type WorkspaceStore interface {
 // ============================================================
 
 type SQLiteWorkspaceStore struct {
+	profile           Config
 	mu                sync.Mutex
 	db                *sql.DB
 	reportPath        string
@@ -570,34 +572,12 @@ func (s *SQLiteWorkspaceStore) SetPaused(paused bool) error {
 }
 
 func (s *SQLiteWorkspaceStore) ResolveUncertain(taskID int, action string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var raw string
-	err := s.db.QueryRow(`SELECT receipt FROM intake WHERE issue=? AND phase='starting'`, taskID).Scan(&raw)
-	if err != nil {
-		return errors.New("task not in starting phase")
+	if action != "stop" {
+		return errors.New("rebind requires verified execution identity")
 	}
-	var r Receipt
-	if json.Unmarshal([]byte(raw), &r) != nil {
-		return errors.New("corrupt receipt")
-	}
-	if action == "rebind" {
-		r.Phase = "bound"
-		r.Reason = "operator_rebound_session"
-		if r.SessionID == "" {
-			r.SessionID = fmt.Sprintf("lody-rebound-%d", taskID)
-		}
-	} else if action == "stop" {
-		r.Phase = "stopped"
-		r.Reason = "operator_resolved_stopped"
-		r.Result = "cancelled"
-	} else {
-		return errors.New("invalid resolve action")
-	}
-	r.Updated = time.Now().UTC()
-	b, _ := json.Marshal(r)
-	_, err = s.db.Exec(`UPDATE intake SET phase=?, receipt=? WHERE issue=? AND phase='starting'`, r.Phase, string(b), taskID)
-	return err
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	return stopIssue(ctx, s.db, s.profile, s.reportPath, taskID, nil)
 }
 
 func (s *SQLiteWorkspaceStore) DispatchTask(projectID, repoID, title, level string) (UITask, error) {
@@ -1274,9 +1254,10 @@ func runUIServer(addr, statePath, reportPath, configPath, source, fixtureFile, s
 		if err != nil {
 			return err
 		}
+		st.profile = profile
 		st.lodyWorkspaceID = profile.Workspace
 		st.lodyWorkspaceSlug = lodyWorkspaceSlug(profile)
-		if profile.Name != "" {
+		if profile.Name != "" && profile.FixtureAPI == "" {
 			if enr, err := newIssueEnricher(db, profile.Name, nil); err == nil {
 				enricher = enr
 			}

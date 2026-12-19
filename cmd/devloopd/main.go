@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
@@ -158,7 +159,14 @@ func main() {
 	allowTestOverride := flag.Bool("allow-test-override", false, "enable loopback /api/v1/__test__/datasource override")
 	deviceFile := flag.String("device", "", "device credentials JSON file for sync mode")
 	syncOnce := flag.Bool("once", false, "run one sync push cycle and exit (sync mode)")
+	stop := flag.Int("stop-issue", 0, "release one withdrawn idle dispatch and exit")
 	flag.Parse()
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "stop-issue" && (*stop <= 0 || (flag.Arg(0) != "dispatch" && flag.Arg(0) != "dispatch-fixture")) {
+			fmt.Fprintln(os.Stderr, "invalid stop target")
+			os.Exit(2)
+		}
+	})
 	fail := func(reason string) { fmt.Fprintln(os.Stderr, reason); os.Exit(2) }
 	mode := flag.Arg(0)
 	if mode == "sync" {
@@ -209,6 +217,20 @@ func main() {
 		if reportErr != nil || configErr != nil || reportPath == path || reportPath == configPath || filepath.Ext(reportPath) != ".json" {
 			fail("use a distinct JSON report path")
 		}
+	}
+	if *stop > 0 {
+		uri := url.URL{Scheme: "file", Path: path}
+		db, err := sql.Open("sqlite", uri.String()+"?mode=rw&_pragma=busy_timeout(5000)")
+		if err != nil {
+			fail("storage unavailable")
+		}
+		defer db.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), min(*budget, 90*time.Second))
+		defer cancel()
+		if err := stopIssue(ctx, db, c, *report, *stop, nil); err != nil {
+			fail(err.Error())
+		}
+		return
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {

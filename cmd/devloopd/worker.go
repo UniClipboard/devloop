@@ -100,6 +100,12 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 		if issue.State != "open" {
 			return "github_unavailable"
 		}
+		if c.Operator != 0 && !hasLabel(issue.Labels, c.Label) {
+			if issue.Labels == nil {
+				return "github_unavailable"
+			}
+			return "label_removed"
+		}
 		planning := false
 		for _, label := range issue.Labels {
 			switch label.Name {
