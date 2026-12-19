@@ -128,3 +128,19 @@ Inspect `session chat` for resuming a confirmed session. Never send a new
 prompt just to check progress. `session cancel --turn-id` targets an assistant
 turn. Do not pass a user turn ID in its place. Test these operations before
 enabling automatic repair or cancellation.
+
+## Local execution contract
+
+The daemon constructs an execution backend from the selected agent profile.
+Lody remains the only implementation. No backend field enters the JSON profile,
+SQLite fingerprint or receipt. Catalog matching, launch, repair chat, completion,
+planning observation and idle checks use the backend. GitHub eligibility, slot
+reservation, cancellation and delivery decisions stay in the scheduler.
+UI summaries are display data and cannot authorize release.
+
+Run `python3 e2e/run.py`, `python3 e2e/cancel.py` and `python3 e2e/gates.py`.
+Check their JSON receipts for restart without duplicate creation, idle withdrawal,
+rejected identity changes, implementation reuse and independent verification.
+For an upgrade check, copy a prior fixture database and profile. Run the new
+binary with the same paths and `-stop-issue 42 dispatch-fixture` on the already
+cancelled example. Compare the stored profile and receipt byte for byte.

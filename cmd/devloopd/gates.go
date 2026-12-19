@@ -108,10 +108,10 @@ func gateSession(ctx context.Context, db *sql.DB, c Config, key, subject, msg st
 			}
 		}
 		if previous.SessionID != "" {
-			if !resumeImplementation(ctx, c, previous, &r, msg) {
+			if !c.executor().resumeImplementation(ctx, previous, &r, msg) {
 				return r, errors.New("inspect implementation turn")
 			}
-		} else if !launch(ctx, c, &r, msg, true) {
+		} else if !c.executor().launch(ctx, &r, msg, true) {
 			return r, errors.New("uncertain session creation")
 		}
 		_, err = db.Exec("UPDATE gate_sessions SET session=?,turn=? WHERE job=?", r.SessionID, r.UserTurnID, key)
@@ -169,7 +169,7 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 		return "", err
 	}
 	var reply string
-	result, reason := completed(ctx, implCfg, &impl, msg, &reply)
+	result, reason := implCfg.executor().completed(ctx, &impl, msg, &reply)
 	if result == "unknown" {
 		return "verifying", nil
 	}
@@ -231,7 +231,7 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 	if impl.SessionID == verifier.SessionID {
 		return "", errors.New("same verifier session")
 	}
-	result, reason = completed(ctx, c, &verifier, msg, &reply)
+	result, reason = c.executor().completed(ctx, &verifier, msg, &reply)
 	if result == "unknown" {
 		return "verifying", nil
 	}

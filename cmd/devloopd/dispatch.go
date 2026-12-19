@@ -143,17 +143,11 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 	case "waiting":
 		t.Phase, t.Reason = "waiting", "human_decision"
 	case "planning":
-		var s struct {
-			OK                                                                               bool
-			Workspace                                                                        struct{ ID string }
-			Agent                                                                            struct{ AgentConfigID string }
-			MachineID, SessionID, LatestUserMsgID, LastHandledUserMsgID, LastFailedUserMsgID string
-			ActiveTurn                                                                       json.RawMessage
-		}
-		if !cli(ctx, c, &s, "status", t.SessionID) || !s.OK || s.SessionID != t.SessionID || s.Workspace.ID != c.Workspace || s.Agent.AgentConfigID != c.Agent || s.MachineID != c.Machine {
+		finished, known := c.executor().planningFinished(ctx, t.Receipt)
+		if !known {
 			return nil
 		}
-		if s.LatestUserMsgID != "" && s.LatestUserMsgID == s.LastHandledUserMsgID && s.LastFailedUserMsgID != s.LatestUserMsgID && (len(s.ActiveTurn) == 0 || string(s.ActiveTurn) == "null") {
+		if finished {
 			t.Phase, t.Reason = "waiting", "planning_turn_finished"
 		} else {
 			t.Phase, t.Reason = "bound", "planning"
@@ -217,10 +211,10 @@ func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, li
 	}
 	// Check the old execution-key title as well as the new display title.
 	// A catalog collision pauses creation, never binds an unverified session.
-	n, ok := matches(ctx, c, t.Receipt)
+	n, ok := c.executor().matches(ctx, t.Receipt)
 	t.sessionTitle = issueSessionTitle(c.Issue, offer.Title)
 	if ok && n == 0 {
-		n, ok = matches(ctx, c, t.Receipt)
+		n, ok = c.executor().matches(ctx, t.Receipt)
 	}
 	if !ok {
 		t.Reason = "catalog_unavailable"
@@ -234,7 +228,7 @@ func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, li
 			return err
 		}
 		msg := intakePrompt(c.Name, c.Issue, offer.Dependencies, c.Verifier != "")
-		if !launch(ctx, c, &t.Receipt, msg, true) {
+		if !c.executor().launch(ctx, &t.Receipt, msg, true) {
 			return nil
 		}
 		t.Phase, t.Reason = "bound", "awaiting_repository_closure"

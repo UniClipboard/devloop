@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+type lodyBackend struct{ Config }
+
 const prompt = "Visibility test only. Reply with DEVLOOP_OK. Do not use tools or change files."
 
 func title(r Receipt) string {
@@ -95,19 +97,19 @@ func runLodyJSON(ctx context.Context, c Config, out any, command ...string) bool
 	return json.Unmarshal(buf.data.Bytes(), out) == nil
 }
 
-func matches(ctx context.Context, c Config, r Receipt) (int, bool) {
+func (b lodyBackend) matches(ctx context.Context, r Receipt) (int, bool) {
 	var x struct {
 		OK          bool
 		WorkspaceID string
 		Sessions    []struct{ ID, Title, MachineID, AgentConfigID string }
 	}
-	if !cli(ctx, c, &x, "list", "--query", title(r), "--all", "--limit", "100") || !x.OK || x.WorkspaceID != c.Workspace || x.Sessions == nil || len(x.Sessions) >= 100 {
+	if !cli(ctx, b.Config, &x, "list", "--query", title(r), "--all", "--limit", "100") || !x.OK || x.WorkspaceID != b.Workspace || x.Sessions == nil || len(x.Sessions) >= 100 {
 		return 0, false
 	}
 	n := 0
 	for _, s := range x.Sessions {
 		if s.Title == title(r) {
-			if r.SessionID != "" && (s.ID != r.SessionID || s.MachineID != c.Machine || s.AgentConfigID != c.Agent) {
+			if r.SessionID != "" && (s.ID != r.SessionID || s.MachineID != b.Machine || s.AgentConfigID != b.Agent) {
 				return -1, true
 			}
 			n++
@@ -116,41 +118,32 @@ func matches(ctx context.Context, c Config, r Receipt) (int, bool) {
 	return n, true
 }
 
-func launch(ctx context.Context, c Config, r *Receipt, msg string, repo bool) bool {
+func (b lodyBackend) launch(ctx context.Context, r *Receipt, msg string, repo bool) bool {
 	var x struct {
 		OK                                                           bool
 		SessionID, UserTurnID, WorkspaceID, MachineID, AgentConfigID string
 	}
-	args := []string{"--title", title(*r), "--machine", c.Machine, "--agent-config", c.Agent}
+	args := []string{"--title", title(*r), "--machine", b.Machine, "--agent-config", b.Agent}
 	if repo {
-		args = append(args, "--repo", c.Name)
+		args = append(args, "--repo", b.Name)
 	}
-	if c.Agent == c.Verifier {
+	if b.Agent == b.Verifier {
 		args = append(args, "--mcp-server-ids", "[]")
 	}
 	args = append(args, "--prompt", msg)
-	if !cli(ctx, c, &x, "create", args...) || !x.OK || x.SessionID == "" || x.UserTurnID == "" || x.WorkspaceID != c.Workspace || x.MachineID != c.Machine || x.AgentConfigID != c.Agent {
+	if !cli(ctx, b.Config, &x, "create", args...) || !x.OK || x.SessionID == "" || x.UserTurnID == "" || x.WorkspaceID != b.Workspace || x.MachineID != b.Machine || x.AgentConfigID != b.Agent {
 		return false
 	}
 	r.SessionID, r.UserTurnID = x.SessionID, x.UserTurnID
 	return true
 }
 
-func observe(ctx context.Context, c Config, r *Receipt) (string, string) {
-	return completed(ctx, c, r, prompt, nil)
-}
-func completed(ctx context.Context, c Config, r *Receipt, expected string, reply *string) (string, string) {
-	var s struct {
-		ActiveTurn                                                                       json.RawMessage
-		OK                                                                               bool
-		SessionID, MachineID, LatestUserMsgID, LastHandledUserMsgID, LastFailedUserMsgID string
-		Workspace                                                                        struct{ ID string }
-		Agent                                                                            struct{ AgentConfigID string }
-	}
-	if !cli(ctx, c, &s, "status", r.SessionID) || !s.OK {
+func (b lodyBackend) completed(ctx context.Context, r *Receipt, expected string, reply *string) (string, string) {
+	s, valid := b.status(ctx, *r)
+	if !s.OK {
 		return "unknown", "status_unavailable"
 	}
-	if s.SessionID != r.SessionID || s.Workspace.ID != c.Workspace || s.Agent.AgentConfigID != c.Agent || s.MachineID != c.Machine {
+	if !valid {
 		return "blocked", "identity_mismatch"
 	}
 	if s.LastFailedUserMsgID == r.UserTurnID {
@@ -168,11 +161,11 @@ func completed(ctx context.Context, c Config, r *Receipt, expected string, reply
 		Total                  int
 		Entries                []struct{ ID, Role, Text, CompletedAt string }
 	}
-	if !cli(ctx, c, &h, "history", r.SessionID, "--limit", "3") || !h.OK || h.SessionID != r.SessionID || h.WorkspaceID != c.Workspace {
+	if !cli(ctx, b.Config, &h, "history", r.SessionID, "--limit", "3") || !h.OK || h.SessionID != r.SessionID || h.WorkspaceID != b.Workspace {
 		return "unknown", "history_unavailable"
 	}
 	// A repair or an operator-selected prior implementation can have earlier turns.
-	if reply != nil && c.Agent != c.Verifier && len(h.Entries) >= 2 && h.Total >= len(h.Entries) {
+	if reply != nil && b.Agent != b.Verifier && len(h.Entries) >= 2 && h.Total >= len(h.Entries) {
 		h.Entries = h.Entries[len(h.Entries)-2:]
 		h.HasMore = false
 		h.Total = 2
@@ -199,7 +192,7 @@ func completed(ctx context.Context, c Config, r *Receipt, expected string, reply
 		return "failed", "wrong_reply"
 	}
 	r.Reply = true
-	n, ok := matches(ctx, c, *r)
+	n, ok := b.matches(ctx, *r)
 	if !ok {
 		return "unknown", "catalog_unconfirmed"
 	}
@@ -216,41 +209,33 @@ func completed(ctx context.Context, c Config, r *Receipt, expected string, reply
 	return "passed", ""
 }
 
-func resumeImplementation(ctx context.Context, c Config, previous Receipt, r *Receipt, msg string) bool {
+func (b lodyBackend) resumeImplementation(ctx context.Context, previous Receipt, r *Receipt, msg string) bool {
 	var reply string
-	if status, _ := completed(ctx, c, &previous, "", &reply); status != "passed" {
+	if status, _ := b.completed(ctx, &previous, "", &reply); status != "passed" {
 		return false
 	}
 	var next struct {
 		OK                    bool
 		SessionID, UserTurnID string
 	}
-	if !cli(ctx, c, &next, "chat", previous.SessionID, "--prompt", msg) || !next.OK || next.SessionID != previous.SessionID || next.UserTurnID == "" || next.UserTurnID == previous.UserTurnID {
+	if !cli(ctx, b.Config, &next, "chat", previous.SessionID, "--prompt", msg) || !next.OK || next.SessionID != previous.SessionID || next.UserTurnID == "" || next.UserTurnID == previous.UserTurnID {
 		return false
 	}
 	r.SessionID, r.UserTurnID = next.SessionID, next.UserTurnID
 	return true
 }
 
-func idleSession(ctx context.Context, c Config, r Receipt) bool {
+func (b lodyBackend) idleSession(ctx context.Context, r Receipt) bool {
 	var children struct {
 		OK          bool
 		WorkspaceID string
 		Sessions    []json.RawMessage
 	}
-	if !cli(ctx, c, &children, "list", "--opened-by", r.SessionID, "--all", "--limit", "1") || !children.OK || children.WorkspaceID != c.Workspace || children.Sessions == nil || len(children.Sessions) > 0 {
+	if !cli(ctx, b.Config, &children, "list", "--opened-by", r.SessionID, "--all", "--limit", "1") || !children.OK || children.WorkspaceID != b.Workspace || children.Sessions == nil || len(children.Sessions) > 0 {
 		return false
 	}
-	var s struct {
-		OK, MachineOnline                                                                bool
-		Status                                                                           struct{ Type string }
-		LiveStatus                                                                       struct{ State string }
-		SessionID, MachineID, LatestUserMsgID, LastHandledUserMsgID, LastFailedUserMsgID string
-		Workspace                                                                        struct{ ID string }
-		Agent                                                                            struct{ AgentConfigID string }
-		ActiveTurn                                                                       json.RawMessage
-	}
-	if !cli(ctx, c, &s, "status", r.SessionID) || !s.OK || !s.MachineOnline || s.Status.Type != "idle" {
+	s, ok := b.status(ctx, r)
+	if !ok || !s.MachineOnline || s.Status.Type != "idle" {
 		return false
 	}
 	switch s.LiveStatus.State {
@@ -258,5 +243,32 @@ func idleSession(ctx context.Context, c Config, r Receipt) bool {
 	default:
 		return false
 	}
-	return s.SessionID == r.SessionID && s.Workspace.ID == c.Workspace && s.Agent.AgentConfigID == c.Agent && s.MachineID == c.Machine && s.LatestUserMsgID == r.UserTurnID && s.LastHandledUserMsgID == r.UserTurnID && s.LastFailedUserMsgID != r.UserTurnID && (len(s.ActiveTurn) == 0 || string(s.ActiveTurn) == "null")
+	return s.LatestUserMsgID == r.UserTurnID && s.finished()
+}
+
+type lodyStatus struct {
+	OK, MachineOnline                                                                bool
+	Status                                                                           struct{ Type string }
+	LiveStatus                                                                       struct{ State string }
+	SessionID, MachineID, LatestUserMsgID, LastHandledUserMsgID, LastFailedUserMsgID string
+	Workspace                                                                        struct{ ID string }
+	Agent                                                                            struct{ AgentConfigID string }
+	ActiveTurn                                                                       json.RawMessage
+}
+
+func (s lodyStatus) finished() bool {
+	return s.LatestUserMsgID != "" && s.LatestUserMsgID == s.LastHandledUserMsgID && s.LastFailedUserMsgID != s.LatestUserMsgID && (len(s.ActiveTurn) == 0 || string(s.ActiveTurn) == "null")
+}
+
+func (b lodyBackend) status(ctx context.Context, r Receipt) (lodyStatus, bool) {
+	var s lodyStatus
+	if !cli(ctx, b.Config, &s, "status", r.SessionID) || !s.OK {
+		return lodyStatus{}, false
+	}
+	return s, s.SessionID == r.SessionID && s.Workspace.ID == b.Workspace && s.Agent.AgentConfigID == b.Agent && s.MachineID == b.Machine
+}
+
+func (b lodyBackend) planningFinished(ctx context.Context, r Receipt) (bool, bool) {
+	s, ok := b.status(ctx, r)
+	return s.finished(), ok
 }

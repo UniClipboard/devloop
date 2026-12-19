@@ -250,7 +250,7 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 				r.Reason = "relay_unavailable"
 			}
 		case "pending":
-			count, ok := matches(ctx, c, r)
+			count, ok := c.executor().matches(ctx, r)
 			if !ok {
 				r.Reason = "catalog_unavailable"
 				break
@@ -279,7 +279,7 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 			if !save("starting", "create_uncertain", "unknown") {
 				return 2
 			}
-			if !launch(ctx, c, &r, prompt, false) {
+			if !c.executor().launch(ctx, &r, prompt, false) {
 				return 3
 			}
 			if !save("bound", "", "unknown") {
@@ -291,7 +291,7 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 		case "passed":
 			return 0
 		case "bound":
-			result, reason := observe(ctx, c, &r)
+			result, reason := c.executor().completed(ctx, &r, prompt, nil)
 			if result == "passed" {
 				if !save("passed", "", "passed") {
 					return 2

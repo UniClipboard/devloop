@@ -38,7 +38,7 @@ func stopIssue(ctx context.Context, db *sql.DB, c Config, path string, issue int
 	if checkIssue(ctx, c, false) != "label_removed" {
 		return errors.New("withdrawal not confirmed")
 	}
-	if !idleSession(ctx, c, t.Receipt) {
+	if !c.executor().idleSession(ctx, t.Receipt) {
 		return errors.New("idle execution not confirmed")
 	}
 	var view struct {
