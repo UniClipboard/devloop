@@ -1255,7 +1255,9 @@ func runUIServer(addr, statePath, reportPath, configPath, source, fixtureFile, s
 			return err
 		}
 		st.profile = profile
-		st.lodyWorkspaceID = profile.Workspace
+		if profile.Backend == "" {
+			st.lodyWorkspaceID = profile.Workspace
+		}
 		st.lodyWorkspaceSlug = lodyWorkspaceSlug(profile)
 		if profile.Name != "" && profile.FixtureAPI == "" {
 			if enr, err := newIssueEnricher(db, profile.Name, nil); err == nil {

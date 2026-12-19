@@ -153,6 +153,17 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 			t.Phase, t.Reason = "bound", "planning"
 		}
 	case "open":
+		if c.Backend == "orca" && !t.Reply && prev == "bound" {
+			result, reason := c.executor().completed(ctx, &t.Receipt, "", nil)
+			if result == "passed" {
+				reason = "awaiting_repository_closure"
+			}
+			if t.Reason == reason && !t.Reply {
+				return nil
+			}
+			t.Reason = reason
+			return t.save(db, path, prev, 0)
+		}
 		if c.Verifier != "" {
 			reason, err := gateStep(ctx, db, c)
 			if err != nil {
@@ -213,7 +224,7 @@ func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, li
 	// A catalog collision pauses creation, never binds an unverified session.
 	n, ok := c.executor().matches(ctx, t.Receipt)
 	t.sessionTitle = issueSessionTitle(c.Issue, offer.Title)
-	if ok && n == 0 {
+	if c.Backend == "" && ok && n == 0 {
 		n, ok = c.executor().matches(ctx, t.Receipt)
 	}
 	if !ok {
@@ -228,6 +239,10 @@ func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, li
 			return err
 		}
 		msg := intakePrompt(c.Name, c.Issue, offer.Dependencies, c.Verifier != "")
+		c.checkpoint = func(reason string) bool {
+			t.Reason = reason
+			return t.save(db, path, "starting", limit) == nil
+		}
 		if !c.executor().launch(ctx, &t.Receipt, msg, true) {
 			return nil
 		}

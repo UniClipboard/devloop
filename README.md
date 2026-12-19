@@ -1,6 +1,6 @@
 # DevLoop
 
-A GitHub-bus workflow orchestrator for development tasks. Its first executor is Lody.
+A GitHub-bus workflow orchestrator for development tasks. Lody is the default executor. Direct local dispatch also supports [Orca](docs/orca.md).
 
 **Core principle — GitHub is the workflow bus; Cloudflare is optional.** GitHub
 holds the authoritative state (issues, pull requests, labels, checks, evidence
@@ -15,7 +15,7 @@ covers both **direct GitHub-bus polling** (no webhook relay, no Cloudflare) and
 (`devloopd relay`) or the optional Cloudflare Worker inbox (`cloudflare/relay.js`).
 The selected maintainer adds `devloop` to each selected issue.
 The local dispatcher fills free slots concurrently, up to four active issues
-by default. It rechecks each selected issue before creating a Lody session.
+by default. It rechecks each selected issue before creating an executor session.
 Each eligible issue gets its own repository coordinator. Repository instructions and the App govern
 ownership, human decisions, coding workers and delivery. A bound session
 does not establish that an issue has shipped.

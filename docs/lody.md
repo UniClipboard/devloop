@@ -132,8 +132,8 @@ enabling automatic repair or cancellation.
 ## Local execution contract
 
 The daemon constructs an execution backend from the selected agent profile.
-Lody remains the only implementation. No backend field enters the JSON profile,
-SQLite fingerprint or receipt. Catalog matching, launch, repair chat, completion,
+Omit `Backend` for Lody. The default profile, SQLite fingerprint and receipts
+retain their original encoding. See [Orca](orca.md) for explicit opt-in. Catalog matching, launch, repair chat, completion,
 planning observation and idle checks use the backend. GitHub eligibility, slot
 reservation, cancellation and delivery decisions stay in the scheduler.
 UI summaries are display data and cannot authorize release.

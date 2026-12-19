@@ -32,7 +32,7 @@ type lodySessionEnricher struct {
 
 func newLodySessionEnricher(cfg Config, fetcher lodySessionFetcher) *lodySessionEnricher {
 	if fetcher == nil {
-		if cfg.Workspace == "" || len(cfg.CLI) == 0 || !filepath.IsAbs(cfg.CLI[0]) {
+		if cfg.Backend != "" || cfg.Workspace == "" || len(cfg.CLI) == 0 || !filepath.IsAbs(cfg.CLI[0]) {
 			return nil
 		}
 		fetcher = defaultFetchLodyObservation
@@ -112,9 +112,9 @@ func defaultFetchLodyObservation(ctx context.Context, cfg Config, sessionID stri
 
 	// 1. Query coordinator session status via argument-vector CLI.
 	var st struct {
-		OK                   bool `json:"ok"`
+		OK                   bool   `json:"ok"`
 		SessionID            string `json:"sessionId"`
-		MachineOnline        *bool `json:"machineOnline"`
+		MachineOnline        *bool  `json:"machineOnline"`
 		LatestUserMsgID      string `json:"latestUserMsgId"`
 		LastHandledUserMsgID string `json:"lastHandledUserMsgId"`
 		Status               struct {

@@ -30,6 +30,8 @@ type Scope struct {
 }
 
 type Config struct {
+	Backend      string `json:",omitempty"`
+	checkpoint   func(string) bool
 	resourceHome string
 	gateKey      ed25519.PrivateKey
 	Verifier     string                 `json:",omitempty"`
@@ -63,6 +65,20 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 	}
 	if !dispatch && !dispatchRelay && (c.Issue <= 0 || c.Operator != 0) {
 		return "invalid scope, state, mode or consumer credential"
+	}
+	if c.Backend != "" && c.Backend != "orca" {
+		return "unknown execution backend"
+	}
+	if c.Backend == "orca" {
+		if (mode != "dispatch" && mode != "orca-smoke") || c.Verifier != "" || c.Relay != "" || c.FixtureAPI != "" || c.Machine != "local" || c.Workspace == "" || c.Agent == "" || len(c.CLI) != 1 || !filepath.IsAbs(c.CLI[0]) || report == "" || budget <= 0 || poll <= 0 {
+			return "invalid local Orca profile"
+		}
+	}
+	if mode == "orca-smoke" {
+		if c.Backend != "orca" || c.EventID != 0 || c.Installation != 0 || c.HookID != 0 {
+			return "invalid Orca smoke profile"
+		}
+		return ""
 	}
 	if dispatch {
 		if c.Operator <= 0 || c.Issue != 0 || c.Label != "devloop" || c.Installation != 0 || c.EventID != 0 {

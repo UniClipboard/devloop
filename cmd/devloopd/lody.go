@@ -51,7 +51,7 @@ func cli(ctx context.Context, c Config, out any, op string, opts ...string) bool
 
 // Resolve only the configured workspace. The CLI default may belong to another team.
 func lodyWorkspaceSlug(c Config) string {
-	if c.Workspace == "" || len(c.CLI) == 0 || !filepath.IsAbs(c.CLI[0]) {
+	if c.Backend != "" || c.Workspace == "" || len(c.CLI) == 0 || !filepath.IsAbs(c.CLI[0]) {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

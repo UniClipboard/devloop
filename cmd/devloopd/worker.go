@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -135,6 +136,10 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 }
 
 type Receipt struct {
+	WorktreeID                                 string `json:",omitempty"`
+	WorktreeIdentity                           string `json:",omitempty"`
+	PromptDigest                               string `json:",omitempty"`
+	Marker                                     string `json:",omitempty"`
 	sessionTitle                               string // Display only. Keep issue text out of persisted receipts.
 	Mode, Key, Delivery, Phase, Reason, Result string
 	Received                                   int64
@@ -209,6 +214,14 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 	for ctx.Err() == nil {
 		switch r.Phase {
 		case "idle":
+			if mode == "orca-smoke" {
+				r.Marker = "DEVLOOP_" + rand.Text()
+				r.Key += ":" + r.Marker
+				if !save("pending", "", "unknown") {
+					return 2
+				}
+				continue
+			}
 			if mode == "replay" {
 				reason := readLabelEvent(ctx, c)
 				if reason == "event_unavailable" {
@@ -262,7 +275,10 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 				}
 				return 3
 			}
-			reason := eligible(ctx, c)
+			reason := ""
+			if mode != "orca-smoke" {
+				reason = eligible(ctx, c)
+			}
 			if reason == "github_unavailable" {
 				r.Reason = reason
 				break
@@ -279,7 +295,12 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 			if !save("starting", "create_uncertain", "unknown") {
 				return 2
 			}
-			if !c.executor().launch(ctx, &r, prompt, false) {
+			msg := prompt
+			if mode == "orca-smoke" {
+				msg = smokePrompt(r.Marker)
+			}
+			c.checkpoint = func(reason string) bool { return save("starting", reason, "unknown") }
+			if !c.executor().launch(ctx, &r, msg, false) {
 				return 3
 			}
 			if !save("bound", "", "unknown") {

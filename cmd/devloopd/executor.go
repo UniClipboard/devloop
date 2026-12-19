@@ -13,4 +13,9 @@ type executionBackend interface {
 	idleSession(context.Context, Receipt) bool
 }
 
-func (c Config) executor() executionBackend { return lodyBackend{c} }
+func (c Config) executor() executionBackend {
+	if c.Backend == "orca" {
+		return orcaBackend{c}
+	}
+	return lodyBackend{c}
+}
