@@ -69,7 +69,7 @@ check_node() {
     devloop resource run --node "$node" -- go version >"../$platform-busy.log" 2>&1 || code=$?
     wait "$owner"
     test "$code" = 75
-    grep -q 'No matching idle host' "../$platform-busy.log"
+    grep -Eq ': (busy|declined)' "../$platform-busy.log"
     devloop resource run --node "$node" -- go version > "../$platform-version"
     read -r actual target arch hash < "../$platform/receipt"
     test "$actual" = "$node"

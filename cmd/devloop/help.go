@@ -41,7 +41,7 @@ func requestDetails(args []string) (string, error) {
 	case "ready":
 		description = "Direct readiness is for eligible triage only. Leaving planning requires the accepted plan and Gate 1 evidence. A dispatch label cannot grant approval."
 	case "claim", "takeover", "resume":
-		description = "Declare capabilities. Resume with the checkpoint head. Takeover requires generation, an expired warning grace period and no active PR. Confirm owner, revision and generation before assigning one independent worker. An assigned worker must not scan or claim again."
+		description = "Declare capabilities. With private inventory and verification profiles, include planned repository-relative files in data.paths for local Gate 2 and 3 preflight before acquisition. Resume with the checkpoint head. Takeover requires generation, an expired warning grace period and no active PR. Confirm owner, revision and generation before assigning one independent worker. An assigned worker must not scan or claim again."
 	case "renew", "warn":
 		description = "Supply generation. Only the owner can renew the 30-minute lease. Warn after expiry and verified PR inactivity. A warning starts 15 minutes of grace without changing owner."
 	case "handoff":
