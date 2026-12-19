@@ -15,7 +15,9 @@ func stopIssue(ctx context.Context, db *sql.DB, c Config, path string, issue int
 	if c.FixtureAPI != "" {
 		mode = "dispatch-fixture"
 	}
-	c.Issue = 0
+	if c.Issue != 0 && c.Issue != issue {
+		return errors.New("issue outside dispatch scope")
+	}
 	identity, _ := json.Marshal([]any{mode, c})
 	var raw, phase string
 	if c.Workspace == "" || c.Agent == "" || c.Machine == "" || c.Operator <= 0 || c.Label != "devloop" || len(c.CLI) == 0 || db.QueryRowContext(ctx, `SELECT phase,receipt FROM intake WHERE issue=? AND EXISTS(SELECT 1 FROM profile WHERE id=1 AND identity=?)`, issue, string(identity)).Scan(&phase, &raw) != nil {

@@ -128,3 +128,18 @@ Inspect `artifacts/e2e/orca-cancel-*/receipt.json` for hashed identities,
 confirmation order, interruption, negative replays, slot reuse, control chat
 and cleanup. Keep adjacent files private. On failure inspect the saved
 worktree identities and chats before cleaning up. Never force removal.
+
+## Dispatch one issue
+
+Set a positive numeric `Issue` on the direct Orca dispatch profile and use
+a dedicated database. Leave it zero for repository-wide polling. The issue
+is part of the persisted profile. Discovery filters unrelated labels before
+insertion and the scanner preflights only that issue. Operator provenance,
+repository identity, App enrollment and approval checks still apply. Use
+one intake owner per issue. Pause competing discovery before adding the label
+and verify App enrollment before restoring it. An Orca session must report
+any required separate role instead of starting another backend.
+
+To check isolation, run dispatch against an unlabeled test issue while other
+issues carry the label. Verify that the fresh intake table stays empty and
+that changing the issue with the same database fails profile validation.

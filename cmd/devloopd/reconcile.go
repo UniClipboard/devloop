@@ -212,6 +212,9 @@ func reconcileMissed(ctx context.Context, db *sql.DB, c Config, path string, eta
 			firstETag = respETag
 		}
 		for _, issue := range pageIssues {
+			if c.Issue != 0 && c.Issue != issue.Number {
+				continue
+			}
 			if issue.Number <= 0 || seen[issue.Number] || issue.RepositoryURL != repo || issue.State != "open" || issue.PR != nil || issue.Locked || len(issue.Assignees) > 0 || !hasLabel(issue.Labels, c.Label) || hasBlockingOrActiveStatus(issue.Labels) {
 				continue
 			}

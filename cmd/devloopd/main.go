@@ -82,7 +82,7 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 		return ""
 	}
 	if dispatch {
-		if c.Operator <= 0 || c.Issue != 0 || c.Label != "devloop" || c.Installation != 0 || c.EventID != 0 {
+		if c.Operator <= 0 || c.Issue < 0 || (c.Issue > 0 && c.Backend != "orca") || c.Label != "devloop" || c.Installation != 0 || c.EventID != 0 {
 			return "invalid dispatch scope"
 		}
 		hasRelay := c.Relay != ""
