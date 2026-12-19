@@ -301,3 +301,74 @@ docker run --rm --network none -v "$out:/input:ro" -i golang:1.27.4-bookworm sh 
 This check uses real UIDs with equal socket group access. Only the signer
 reaches the stub App lookup, which deliberately fails. It tests neither
 macOS account isolation nor a production signature.
+
+### Run providers under separate local identities
+
+The optional `cmd/devloop-provider` executable separates the Orca provider
+process from its broker. Use five different non-administrator accounts with
+private homes under `/Users`. These names are fixed.
+
+| Account | Purpose |
+| --- | --- |
+| devloopsigner | Gate service, protected key, evidence and dispatch |
+| devloopimpl | Implementation broker and its private Orca runtime |
+| devloopreview | Review broker and its private Orca runtime |
+| devloopcode | Codex provider and its own model login |
+| devloopcheck | OpenCode provider and its own model login |
+
+Install the same compiled binary as `runner`, `bin/codex` and `bin/opencode`
+beneath `/Library/DevLoopProviders`. Install reviewed native provider binaries
+under `providers/codex` and `providers/opencode` in that directory. Use
+root ownership and mode 0755 throughout. Check signatures, hashes, ACLs,
+parent directories and group memberships. Keep the homes private. Confirm
+that neither provider can use any broker group, SSH agent, Docker daemon,
+privileged helper or shared credential store.
+
+Run `visudo -cf examples/devloop-providers.sudoers`. Install the reviewed
+fragment as root, mode 0440, under the system sudoers include directory as
+`devloop-providers`. Refuse an existing file. Validate the combined policy
+with `visudo -c` and inspect effective grants for all five accounts. The
+only transitions are from each broker to its corresponding provider, for
+a version probe or the fixed protocol. No rule targets root.
+
+Restrict each Orca runtime to the protected bin directory and system PATH.
+Disable pairing, custom commands, terminal fallback, automatic setup,
+project hooks and any alternative provider installation. Inspect actual
+process identities after a synthetic launch. Block trust if Orca bypasses
+the launcher or starts tools under the broker UID. Keep the runtime and
+control clone private. Give the provider only the task checkout and its
+own model credentials. Require OS-enforced read-only review access.
+Keep untrusted Git configuration out of broker processes. Use isolated
+job-scoped credentials for any required implementation publication.
+
+The launcher recognizes Codex app-server and OpenCode ACP. It discards
+the host hook configuration emitted by Orca 1.4.314. It rebuilds argv and
+environment, changes to the target home and relays only stdin and stdout.
+Provider output remains untrusted. This boundary does not inspect protocol
+messages or enforce isolation of commands launched by Orca itself. Check
+for forwarded secrets, tools, MCP servers and control access separately
+before enabling any real job. No other provider mode has been verified.
+
+Stop both runtimes and the signer before rollback. Remove the exact
+hash-matched sudoers fragment first and validate the remaining policy.
+Check for live provider processes. Remove only the five verified files
+and empty directories. Preserve unrelated policies and service state.
+
+#### Reproduce the identity test
+
+Build the image in an empty directory before the offline run.
+
+```sh
+d=$(mktemp -d)
+printf '%s\n' 'FROM golang:1.27.4-bookworm' \
+ 'RUN apt-get update && apt-get install -y --no-install-recommends sudo' >"$d/Dockerfile"
+docker build -t devloop-runner-fixture:local "$d"
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$d/runner" ./cmd/devloop-provider
+cp examples/devloop-providers.sudoers "$d/policy"
+docker run --rm --network none -v "$d:/input:ro" -i devloop-runner-fixture:local sh -s <e2e/provider.sh
+```
+
+Match GOARCH to the image. The test runs real sudo with five Linux UIDs.
+Fixture providers check state access, socket denial, environment, inherited
+descriptors and checkout permissions. The last JSON line records the
+result. This does not prove macOS service isolation or provider login.

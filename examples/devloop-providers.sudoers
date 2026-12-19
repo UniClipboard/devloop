@@ -1,0 +1,2 @@
+devloopimpl ALL=(devloopcode) NOPASSWD: NOSETENV: /Library/DevLoopProviders/runner codex app-server, /Library/DevLoopProviders/runner codex --version
+devloopreview ALL=(devloopcheck) NOPASSWD: NOSETENV: /Library/DevLoopProviders/runner opencode acp, /Library/DevLoopProviders/runner opencode --version
