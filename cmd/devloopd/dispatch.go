@@ -33,7 +33,8 @@ func intakePrompt(repo string, number int, deps []int, managed bool) string {
 }
 
 type intake struct {
-	issue int
+	persisted string
+	issue     int
 	Receipt
 }
 
@@ -46,11 +47,10 @@ func entries(db *sql.DB) ([]intake, error) {
 	var list []intake
 	for rows.Next() {
 		var t intake
-		var raw string
-		if err = rows.Scan(&t.issue, &raw); err != nil {
+		if err = rows.Scan(&t.issue, &t.persisted); err != nil {
 			return nil, err
 		}
-		if err = json.Unmarshal([]byte(raw), &t.Receipt); err != nil {
+		if err = json.Unmarshal([]byte(t.persisted), &t.Receipt); err != nil {
 			return nil, err
 		}
 		list = append(list, t)
@@ -62,7 +62,7 @@ func (t intake) report(path string) error {
 	return writeReport(fmt.Sprintf("%s-%d.json", strings.TrimSuffix(path, ".json"), t.issue), t.Receipt)
 }
 
-func (t intake) save(db *sql.DB, path, prev string, limit int) error {
+func (t *intake) save(db *sql.DB, path, prev string, limit int) error {
 	t.Updated = time.Now().UTC()
 	b, err := json.Marshal(t.Receipt)
 	if err != nil {
@@ -70,6 +70,10 @@ func (t intake) save(db *sql.DB, path, prev string, limit int) error {
 	}
 	query := "UPDATE intake SET phase=?,receipt=? WHERE issue=? AND phase=?"
 	args := []any{t.Phase, string(b), t.issue, prev}
+	if prev == "starting" && t.persisted != "" {
+		query += " AND receipt=?"
+		args = append(args, t.persisted)
+	}
 	if prev == "pending" && t.Phase == "starting" {
 		query += " AND (SELECT count(*) FROM intake WHERE phase IN ('starting','bound')) < (SELECT coalesce(desired, ?) FROM dispatch_limit WHERE id=1)"
 		args = append(args, limit)
@@ -84,6 +88,7 @@ func (t intake) save(db *sql.DB, path, prev string, limit int) error {
 		}
 		return fmt.Errorf("reservation changed for issue %d", t.issue)
 	}
+	t.persisted = string(b)
 	if err = t.report(path); err != nil {
 		return err
 	}
@@ -110,7 +115,7 @@ func receive(ctx context.Context, db *sql.DB, c Config, path string) (bool, bool
 	if e.Version != 1 || e.Issue <= 0 || e.Scope != c.Scope || e.Delivery == "" || e.Received <= 0 || l.ID == "" {
 		return false, true, fmt.Errorf("invalid lease")
 	}
-	t := intake{e.Issue, Receipt{Mode: "dispatch", Key: fmt.Sprintf("%d:%d:intake", c.Repository, c.Issue), Delivery: e.Delivery, Received: e.Received, Phase: "pending", Result: "unknown"}}
+	t := intake{issue: e.Issue, Receipt: Receipt{Mode: "dispatch", Key: fmt.Sprintf("%d:%d:intake", c.Repository, c.Issue), Delivery: e.Delivery, Received: e.Received, Phase: "pending", Result: "unknown"}}
 	if c.FixtureAPI != "" {
 		t.Mode = "dispatch-fixture"
 	}
@@ -234,20 +239,13 @@ func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, li
 	} else if reason := eligible(ctx, c); reason != "" {
 		t.Reason = reason
 	} else if ctx.Err() == nil {
-		t.Phase, t.Reason = "starting", "create_uncertain"
+		msg := intakePrompt(c.Name, c.Issue, offer.Dependencies, c.Verifier != "")
+		t.Phase = "starting"
+		t.prepareStart(c, msg)
 		if err := t.save(db, path, "pending", limit); err != nil {
 			return err
 		}
-		msg := intakePrompt(c.Name, c.Issue, offer.Dependencies, c.Verifier != "")
-		c.checkpoint = func(reason string) bool {
-			t.Reason = reason
-			return t.save(db, path, "starting", limit) == nil
-		}
-		if !c.executor().launch(ctx, &t.Receipt, msg, true) {
-			return nil
-		}
-		t.Phase, t.Reason = "bound", "awaiting_repository_closure"
-		return t.save(db, path, "starting", limit)
+		return startIntake(ctx, db, c, path, t, msg, limit)
 	}
 	return t.save(db, path, "pending", limit)
 }
@@ -380,6 +378,11 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 			observed := 0
 			activeManaged := false
 			for _, t := range list {
+				if c.Backend == "orca" && t.Phase == "starting" {
+					if err = recoverIntake(ctx, db, c, path, &t); err != nil {
+						return 2
+					}
+				}
 				if t.Phase == "bound" || t.Phase == "waiting" {
 					observed++
 					if err = reconcile(ctx, db, c, path, t); err != nil {
@@ -434,4 +437,51 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 		}
 	}
 	return 4
+}
+
+func startIntake(ctx context.Context, db *sql.DB, c Config, path string, t *intake, msg string, limit int) error {
+	c.checkpoint = func(reason string) bool {
+		t.RecoveryIssue = ""
+		t.Reason = reason
+		return t.save(db, path, "starting", limit) == nil
+	}
+	if !c.executor().launch(ctx, &t.Receipt, msg, true) {
+		if t.resumable() {
+			return freezeStart(db, path, t, "execution_unconfirmed")
+		}
+		return nil
+	}
+	t.RecoveryIssue = ""
+	t.Phase, t.Reason = "bound", "awaiting_repository_closure"
+	return t.save(db, path, "starting", limit)
+}
+
+func freezeStart(db *sql.DB, path string, t *intake, reason string) error {
+	if t.RecoveryIssue == reason {
+		return nil
+	}
+	t.RecoveryIssue = reason
+	return t.save(db, path, "starting", 0)
+}
+
+func recoverIntake(ctx context.Context, db *sql.DB, c Config, path string, t *intake) error {
+	if !t.resumable() {
+		return nil
+	}
+	if t.Mode != "dispatch" || t.Key != fmt.Sprintf("%d:%d:intake", c.Repository, t.issue) || t.Delivery == "" {
+		return freezeStart(db, path, t, "invalid_intake")
+	}
+	c.Issue = t.issue
+	msg := ""
+	if t.Reason != "request_accepted" {
+		offer, reason := preflight(ctx, c)
+		if reason == "" {
+			reason = eligible(ctx, c)
+		}
+		if reason != "" {
+			return freezeStart(db, path, t, reason)
+		}
+		msg = intakePrompt(c.Name, c.Issue, offer.Dependencies, false)
+	}
+	return startIntake(ctx, db, c, path, t, msg, 0)
 }

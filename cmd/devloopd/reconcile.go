@@ -262,7 +262,7 @@ func reconcileMissed(ctx context.Context, db *sql.DB, c Config, path string, eta
 			if !ok {
 				continue
 			}
-			t := intake{num, Receipt{
+			t := intake{issue: num, Receipt: Receipt{
 				Mode:         mode,
 				Key:          fmt.Sprintf("%d:%d:intake", c.Repository, num),
 				Delivery:     fmt.Sprintf("github-event-%d", eventID),

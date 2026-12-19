@@ -42,7 +42,7 @@ a blank chat. A blank chat may be absent from the agent catalog. The launch
 receipt must bind the chat to the new worktree, the catalog must contain no
 conflicting agents and the addressed chat must have empty history. The daemon
 records the session and prompt digest before sending. It stores the accepted
-request ID in `UserTurnID`. An interrupted start stays reserved for inspection.
+request ID in `UserTurnID`. An interrupted start retains its reservation during recovery.
 
 A successful observation requires the original request, an exclusive successful
 turn, a unique matching local chat and complete history with the original prompt
@@ -50,3 +50,32 @@ and a final reply. Ambiguous, truncated or unavailable evidence cannot establish
 completion. Resume a bound wait using the same profile and database. The
 daemon never resends on a timeout. A reply alone grants no lease and cannot
 prove delivery. The repository workflow still controls closure and release.
+
+## Recover interrupted starts
+
+Restart with the same profile and SQLite file. The daemon checks the saved
+receipt before changing a checkpoint. Only one process can consume the same
+ready checkpoint. For direct dispatch, recovery repeats admission and verifies
+the original prompt digest before continuing an unsent request.
+
+| Saved reason | Recovery |
+| --- | --- |
+| `worktree_pending` | Verify the catalog again before creation. |
+| `worktree_ready` | Confirm the exact worktree instance and absence of agents before launching a chat. |
+| `chat_ready` | Check the persisted launch binding, catalog and blank history before sending. |
+| `request_accepted` | Resume observation using the saved request and session. |
+| `create_uncertain`, `chat_uncertain`, `send_uncertain` | Preserve the reservation. Inspect the original operation manually. |
+
+A lost mutation response can leave a worktree or a running task. The daemon
+never repeats that mutation. Older uncertain receipts retain this behavior.
+A failed check on a ready step sets `RecoveryIssue`. Retry with the original
+state after restoring access. An unavailable wait leaves the original request
+bound. A failed turn cannot establish a successful result.
+
+Run the live command above with `--interrupt` on a POSIX host. The harness
+pauses read-only CLI calls and kills only its own daemon process after worktree
+creation, after chat launch and twice during request observation. It checks
+that all restarts together created one worktree, launched one chat and sent
+one marker. The harness injects an unavailable CLI and a failed turn response
+separately. It replays uncertain checkpoints against isolated database copies.
+Read `state_at_interrupt`, `mutations` and `checks` in the sanitized receipt.

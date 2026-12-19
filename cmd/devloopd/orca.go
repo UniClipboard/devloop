@@ -93,41 +93,69 @@ func (b orcaBackend) unique(ctx context.Context, r Receipt, blank bool) bool {
 	if blank && len(list.Agents) == 0 {
 		return true
 	}
-	if len(list.Agents) != 1 {
+	if r.SessionID == "" || len(list.Agents) != 1 {
 		return false
 	}
 	a := list.Agents[0]
 	return a.OrcaSessionID == r.SessionID && a.Agent == b.Agent && a.Kind == "chat" && a.WorktreeID == r.WorktreeID && a.HostID == "local" && (blank || a.State == "done")
 }
 
+// A ready checkpoint proves that the next mutation has not started. Consume
+// it with a conditional write before the call. Never replay an uncertain step.
 func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bool) bool {
-	if repo != (r.Mode == "dispatch") || (!repo && r.Mode != "orca-smoke") || b.checkpoint == nil || r.Phase != "starting" || r.WorktreeID != "" || r.SessionID != "" || r.UserTurnID != "" {
+	if repo != (r.Mode == "dispatch") || (!repo && r.Mode != "orca-smoke") || b.checkpoint == nil || r.Phase != "starting" || r.Result != "unknown" || r.Reply {
 		return false
 	}
-	var created struct {
-		Worktree                  orcaTree
-		Lineage, WorkspaceLineage json.RawMessage
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(msg)))
+	if r.Reason == "worktree_pending" {
+		if n, ok := b.matches(ctx, *r); !ok || n != 0 {
+			return false
+		}
+		if r.WorktreeID != "" || r.WorktreeIdentity != "" || r.SessionID != "" || r.UserTurnID != "" || r.PromptDigest != digest || !b.checkpoint("create_uncertain") {
+			return false
+		}
+		var created struct {
+			Worktree                  orcaTree
+			Lineage, WorkspaceLineage json.RawMessage
+		}
+		if !b.call(ctx, &created, "worktree", "create", "--repo", "id:"+b.Workspace, "--name", treeName(*r), "--no-parent", "--setup", "skip") || !b.validTree(created.Worktree, *r) || string(created.Lineage) != "null" || string(created.WorkspaceLineage) != "null" {
+			return false
+		}
+		r.WorktreeID, r.WorktreeIdentity = created.Worktree.ID, created.Worktree.Identity.Key
+		if !b.checkpoint("worktree_ready") {
+			return false
+		}
 	}
-	if !b.call(ctx, &created, "worktree", "create", "--repo", "id:"+b.Workspace, "--name", treeName(*r), "--no-parent", "--setup", "skip") || !b.validTree(created.Worktree, *r) || string(created.Lineage) != "null" || string(created.WorkspaceLineage) != "null" {
+	if r.WorktreeID == "" || r.WorktreeIdentity == "" || r.PromptDigest == "" {
 		return false
 	}
-	r.WorktreeID, r.WorktreeIdentity = created.Worktree.ID, created.Worktree.Identity.Key
-	if !b.checkpoint("chat_uncertain") {
+	if r.Reason == "request_accepted" {
+		return r.SessionID != "" && r.UserTurnID != ""
+	}
+	if r.PromptDigest != digest || r.UserTurnID != "" {
 		return false
 	}
-	var chat struct {
-		WorktreeID string
-		Outcome    struct{ Kind, SessionID string }
+	if r.Reason == "worktree_ready" {
+		if r.SessionID != "" || !b.unique(ctx, *r, true) || !b.checkpoint("chat_uncertain") {
+			return false
+		}
+		var chat struct {
+			WorktreeID string
+			Outcome    struct{ Kind, SessionID string }
+		}
+		if !b.call(ctx, &chat, "agent", "launch", "--agent", b.Agent, "--surface", "chat", "--worktree", "identity:"+r.WorktreeIdentity) || chat.WorktreeID != r.WorktreeID || chat.Outcome.Kind != "structured" || chat.Outcome.SessionID == "" {
+			return false
+		}
+		r.SessionID = chat.Outcome.SessionID
+		r.StartBinding = r.chatBinding()
+		if !b.checkpoint("chat_ready") {
+			return false
+		}
 	}
-	if !b.call(ctx, &chat, "agent", "launch", "--agent", b.Agent, "--surface", "chat", "--worktree", "identity:"+r.WorktreeIdentity) || chat.WorktreeID != r.WorktreeID || chat.Outcome.Kind != "structured" || chat.Outcome.SessionID == "" {
+	if r.Reason != "chat_ready" || r.SessionID == "" || r.StartBinding != r.chatBinding() || !b.unique(ctx, *r, true) {
 		return false
 	}
-	r.SessionID = chat.Outcome.SessionID
-	r.PromptDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(msg)))
-	if !b.checkpoint("send_uncertain") || !b.unique(ctx, *r, true) {
-		return false
-	}
-	if h, ok := b.history(ctx, *r); !ok || len(h.Entries) != 0 || h.State != "" {
+	if h, ok := b.history(ctx, *r); !ok || len(h.Entries) != 0 || h.State != "" || !b.checkpoint("send_uncertain") {
 		return false
 	}
 	var sent struct {
@@ -146,7 +174,30 @@ func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bo
 		return false
 	}
 	r.UserTurnID = s.RequestID
-	return true
+	return b.checkpoint("request_accepted")
+}
+
+// Bind the persisted launch evidence to this exact blank session. Orca does
+// not list a blank chat, so a substituted session ID cannot be checked there.
+func (r Receipt) chatBinding() string {
+	data, _ := json.Marshal([]string{r.Key, r.WorktreeID, r.WorktreeIdentity, r.SessionID, r.PromptDigest})
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+func (r *Receipt) prepareStart(c Config, msg string) {
+	r.Reason = "create_uncertain"
+	if c.Backend == "orca" {
+		r.Reason = "worktree_pending"
+		r.PromptDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(msg)))
+	}
+}
+
+func (r Receipt) resumable() bool {
+	switch r.Reason {
+	case "worktree_pending", "worktree_ready", "chat_ready", "request_accepted":
+		return true
+	}
+	return false
 }
 
 func (b orcaBackend) completed(ctx context.Context, r *Receipt, expected string, reply *string) (string, string) {

@@ -136,6 +136,8 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 }
 
 type Receipt struct {
+	StartBinding                               string `json:",omitempty"`
+	RecoveryIssue                              string `json:",omitempty"`
 	WorktreeID                                 string `json:",omitempty"`
 	WorktreeIdentity                           string `json:",omitempty"`
 	PromptDigest                               string `json:",omitempty"`
@@ -199,13 +201,17 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 		if prev == "idle" {
 			res, e = db.Exec("INSERT OR IGNORE INTO execution VALUES(1,?,?)", next, string(b))
 		} else {
-			res, e = db.Exec("UPDATE execution SET phase=?,receipt=? WHERE id=1 AND phase=?", next, string(b), prev)
+			res, e = db.Exec("UPDATE execution SET phase=?,receipt=? WHERE id=1 AND phase=? AND receipt=?", next, string(b), prev, raw)
 		}
 		if e != nil {
 			return false
 		}
 		n, _ := res.RowsAffected()
-		return n == 1 && writeReport(path, r) == nil
+		if n != 1 {
+			return false
+		}
+		raw = string(b)
+		return writeReport(path, r) == nil
 	}
 	token := os.Getenv("DEVLOOP_CONSUMER")
 	if writeReport(path, r) != nil {
@@ -292,14 +298,17 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 			if ctx.Err() != nil {
 				break
 			}
-			if !save("starting", "create_uncertain", "unknown") {
-				return 2
-			}
 			msg := prompt
 			if mode == "orca-smoke" {
 				msg = smokePrompt(r.Marker)
 			}
-			c.checkpoint = func(reason string) bool { return save("starting", reason, "unknown") }
+			r.prepareStart(c, msg)
+			if !save("starting", r.Reason, "unknown") {
+				return 2
+			}
+			if mode == "orca-smoke" {
+				continue
+			}
 			if !c.executor().launch(ctx, &r, msg, false) {
 				return 3
 			}
@@ -307,7 +316,29 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 				return 2
 			}
 			continue
-		case "starting", "stopped":
+		case "starting":
+			if mode != "orca-smoke" || !r.resumable() {
+				return 3
+			}
+			if r.Mode != mode || r.Marker == "" || r.Key != fmt.Sprintf("%d:%d:1:smoke:initial:%s", c.Repository, c.Issue, r.Marker) {
+				r.RecoveryIssue = "invalid_smoke_identity"
+				save("starting", r.Reason, "unknown")
+				return 3
+			}
+			c.checkpoint = func(reason string) bool { r.RecoveryIssue = ""; return save("starting", reason, "unknown") }
+			if !c.executor().launch(ctx, &r, smokePrompt(r.Marker), false) {
+				if r.resumable() {
+					r.RecoveryIssue = "execution_unconfirmed"
+					save("starting", r.Reason, "unknown")
+				}
+				return 3
+			}
+			r.RecoveryIssue = ""
+			if !save("bound", "", "unknown") {
+				return 2
+			}
+			continue
+		case "stopped":
 			return 3
 		case "passed":
 			return 0
@@ -324,6 +355,9 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 					return 2
 				}
 				return 3
+			}
+			if mode == "orca-smoke" && reason != r.Reason && !save("bound", reason, "unknown") {
+				return 2
 			}
 			r.Reason = reason
 		default:
