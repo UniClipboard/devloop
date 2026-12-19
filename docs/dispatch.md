@@ -252,11 +252,11 @@ commit SHA in the version message. Compare the serialized SCOPE with the
 previous version privately. An unsigned POST to `/github/webhook` must
 return 401. This check does not claim a delivery or start an agent.
 
-### Withdraw an idle enrollment
+### Withdraw an enrollment
 
 Remove the dispatch label. On refresh the dispatcher checks the repository,
 open issue, session, workspace, machine, agent and original handled turn.
-It requires an online machine, idle status, no active turn, no linked sessions
+Lody requires an online machine, idle status, no active turn, no linked sessions
 and no confirmed App events. Any confirmed history, including a lease, requires
 manual follow-up. Missing evidence, failed turns and uncertain starts retain
 capacity. SQLite resolution rejects synthetic rebinding.
@@ -269,8 +269,10 @@ devloopd -config worker.json -state intake.sqlite -report status.json -stop-issu
 ```
 
 The SQLite UI stop action uses the same checks. Success records a local
-`stopped` / `cancelled` receipt and retains the deduplication key. It sends
-no interrupt and makes no GitHub changes. Concurrent updates must match the
+`stopped` / `cancelled` receipt and retains the deduplication key. Lody sends
+no interrupt. [Orca cancellation](orca.md#cancel-a-withdrawn-enrollment)
+can steer a verified running chat and waits for completion evidence.
+Neither backend writes to GitHub during withdrawal. Concurrent updates must match the
 original receipt. Remote observations and the local commit are separate.
 Repeat the command to regenerate the issue report after a report write failure.
 

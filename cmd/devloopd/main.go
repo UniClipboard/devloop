@@ -69,8 +69,9 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 	if c.Backend != "" && c.Backend != "orca" {
 		return "unknown execution backend"
 	}
+	liveFixture := mode == "dispatch-fixture" && c.Backend == "orca" && os.Getenv("DEVLOOP_ORCA_CANCEL_SMOKE") == "1" && c.Relay == "" && validEndpoint(c.FixtureAPI, true)
 	if c.Backend == "orca" {
-		if (mode != "dispatch" && mode != "orca-smoke") || c.Verifier != "" || c.Relay != "" || c.FixtureAPI != "" || c.Machine != "local" || c.Workspace == "" || c.Agent == "" || len(c.CLI) != 1 || !filepath.IsAbs(c.CLI[0]) || report == "" || budget <= 0 || poll <= 0 {
+		if (!liveFixture && mode != "dispatch" && mode != "orca-smoke") || c.Verifier != "" || c.Relay != "" || (!liveFixture && c.FixtureAPI != "") || c.Machine != "local" || c.Workspace == "" || c.Agent == "" || len(c.CLI) != 1 || !filepath.IsAbs(c.CLI[0]) || report == "" || budget <= 0 || poll <= 0 {
 			return "invalid local Orca profile"
 		}
 	}
@@ -148,7 +149,7 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 		return "invalid worker profile"
 	}
 	if fixture {
-		if !validEndpoint(c.FixtureAPI, true) || os.Getenv("DEVLOOP_GITHUB") != "" || filepath.Base(c.CLI[0]) != "fake-lody" {
+		if !validEndpoint(c.FixtureAPI, true) || os.Getenv("DEVLOOP_GITHUB") != "" || (!liveFixture && filepath.Base(c.CLI[0]) != "fake-lody") {
 			return "fixture requires isolated loopback services and fake-lody"
 		}
 	} else if c.FixtureAPI != "" || (c.Installation > 0 && os.Getenv("DEVLOOP_GITHUB") == "") || os.Getenv("LODY_SESSION_ID") != "" {
@@ -175,7 +176,7 @@ func main() {
 	allowTestOverride := flag.Bool("allow-test-override", false, "enable loopback /api/v1/__test__/datasource override")
 	deviceFile := flag.String("device", "", "device credentials JSON file for sync mode")
 	syncOnce := flag.Bool("once", false, "run one sync push cycle and exit (sync mode)")
-	stop := flag.Int("stop-issue", 0, "release one withdrawn idle dispatch and exit")
+	stop := flag.Int("stop-issue", 0, "stop one withdrawn dispatch and exit")
 	flag.Parse()
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "stop-issue" && (*stop <= 0 || (flag.Arg(0) != "dispatch" && flag.Arg(0) != "dispatch-fixture")) {

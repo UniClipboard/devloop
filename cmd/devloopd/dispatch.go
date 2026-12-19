@@ -70,7 +70,7 @@ func (t *intake) save(db *sql.DB, path, prev string, limit int) error {
 	}
 	query := "UPDATE intake SET phase=?,receipt=? WHERE issue=? AND phase=?"
 	args := []any{t.Phase, string(b), t.issue, prev}
-	if prev == "starting" && t.persisted != "" {
+	if (prev == "starting" || prev == "bound") && t.persisted != "" {
 		query += " AND receipt=?"
 		args = append(args, t.persisted)
 	}
@@ -86,7 +86,7 @@ func (t *intake) save(db *sql.DB, path, prev string, limit int) error {
 		if prev == "pending" && t.Phase == "starting" {
 			return errReservationChanged
 		}
-		return fmt.Errorf("reservation changed for issue %d", t.issue)
+		return fmt.Errorf("%w for issue %d", errReservationChanged, t.issue)
 	}
 	t.persisted = string(b)
 	if err = t.report(path); err != nil {
@@ -134,6 +134,12 @@ func receive(ctx context.Context, db *sql.DB, c Config, path string) (bool, bool
 func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake) error {
 	prev := t.Phase
 	c.Issue = t.issue
+	if t.Cancellation != nil {
+		if err := stopIssue(ctx, db, c, path, t.issue, &t.Receipt); err != nil {
+			fmt.Fprintln(os.Stderr, "cancellation", t.issue, err)
+		}
+		return nil
+	}
 	state := checkIssue(ctx, c, true)
 	switch state {
 	case "label_removed":
@@ -218,6 +224,16 @@ func preflight(ctx context.Context, c Config) (intakeOffer, string) {
 	return offer, ""
 }
 
+func (c Config) dispatchPrompt(offer intakeOffer) string {
+	if c.Backend == "orca" && c.FixtureAPI != "" {
+		if c.Issue == 42 {
+			return "Harmless cancellation exercise. Run sleep 3 ten times as separate shell calls, never combine or background. If I request cancellation stop immediately and reply only with my requested token. Otherwise reply FINISHED. Do nothing else."
+		}
+		return prompt
+	}
+	return intakePrompt(c.Name, c.Issue, offer.Dependencies, c.Verifier != "")
+}
+
 func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, limit int) error {
 	c.Issue = t.issue
 	offer, reason := preflight(ctx, c)
@@ -239,7 +255,7 @@ func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, li
 	} else if reason := eligible(ctx, c); reason != "" {
 		t.Reason = reason
 	} else if ctx.Err() == nil {
-		msg := intakePrompt(c.Name, c.Issue, offer.Dependencies, c.Verifier != "")
+		msg := c.dispatchPrompt(offer)
 		t.Phase = "starting"
 		t.prepareStart(c, msg)
 		if err := t.save(db, path, "pending", limit); err != nil {
@@ -379,13 +395,13 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 			activeManaged := false
 			for _, t := range list {
 				if c.Backend == "orca" && t.Phase == "starting" {
-					if err = recoverIntake(ctx, db, c, path, &t); err != nil {
+					if err = recoverIntake(ctx, db, c, path, &t); err != nil && !errors.Is(err, errReservationChanged) {
 						return 2
 					}
 				}
 				if t.Phase == "bound" || t.Phase == "waiting" {
 					observed++
-					if err = reconcile(ctx, db, c, path, t); err != nil {
+					if err = reconcile(ctx, db, c, path, t); err != nil && !errors.Is(err, errReservationChanged) {
 						return 2
 					}
 				}
@@ -465,10 +481,17 @@ func freezeStart(db *sql.DB, path string, t *intake, reason string) error {
 }
 
 func recoverIntake(ctx context.Context, db *sql.DB, c Config, path string, t *intake) error {
+	c.Issue = t.issue
+	if checkIssue(ctx, c, true) == "label_removed" {
+		if err := stopIssue(ctx, db, c, path, t.issue, &t.Receipt); err != nil {
+			fmt.Fprintln(os.Stderr, "withdrawal", t.issue, err)
+		}
+		return nil
+	}
 	if !t.resumable() {
 		return nil
 	}
-	if t.Mode != "dispatch" || t.Key != fmt.Sprintf("%d:%d:intake", c.Repository, t.issue) || t.Delivery == "" {
+	if (t.Mode != "dispatch" && !(c.FixtureAPI != "" && t.Mode == "dispatch-fixture")) || t.Key != fmt.Sprintf("%d:%d:intake", c.Repository, t.issue) || t.Delivery == "" {
 		return freezeStart(db, path, t, "invalid_intake")
 	}
 	c.Issue = t.issue
@@ -481,7 +504,7 @@ func recoverIntake(ctx context.Context, db *sql.DB, c Config, path string, t *in
 		if reason != "" {
 			return freezeStart(db, path, t, reason)
 		}
-		msg = intakePrompt(c.Name, c.Issue, offer.Dependencies, false)
+		msg = c.dispatchPrompt(offer)
 	}
 	return startIntake(ctx, db, c, path, t, msg, 0)
 }

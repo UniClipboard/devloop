@@ -27,7 +27,17 @@ func (b orcaBackend) call(ctx context.Context, out any, args ...string) bool {
 		OK     bool
 		Result json.RawMessage
 	}
-	return cmd.Run() == nil && !buf.overflow && json.Unmarshal(buf.data.Bytes(), &envelope) == nil && envelope.OK && string(envelope.Result) != "null" && json.Unmarshal(envelope.Result, out) == nil
+	err := cmd.Run()
+	// Only an explicit wait timeout has usable nonzero command output.
+	timedOut := len(args) >= 2 && args[0] == "agent" && args[1] == "wait" && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 2
+	if (err != nil && !timedOut) || buf.overflow || json.Unmarshal(buf.data.Bytes(), &envelope) != nil || !envelope.OK || string(envelope.Result) == "null" || json.Unmarshal(envelope.Result, out) != nil {
+		return false
+	}
+	if timedOut {
+		w, ok := out.(*orcaWait)
+		return ok && w.Status == "timed_out"
+	}
+	return true
 }
 
 type orcaTree struct {
@@ -69,7 +79,7 @@ func (b orcaBackend) matches(ctx context.Context, r Receipt) (int, bool) {
 type orcaHistory struct {
 	OrcaSessionID, Agent, Kind, Source, State string
 	Limited                                   *bool
-	Entries                                   []struct{ Kind, Role, Text string }
+	Entries                                   []struct{ Kind, Role, Text, State string }
 }
 
 func (b orcaBackend) history(ctx context.Context, r Receipt) (orcaHistory, bool) {
@@ -79,6 +89,15 @@ func (b orcaBackend) history(ctx context.Context, r Receipt) (orcaHistory, bool)
 }
 
 func (b orcaBackend) unique(ctx context.Context, r Receipt, blank bool) bool {
+	state := "done"
+	if blank {
+		state = ""
+	}
+	return b.inState(ctx, r, state)
+}
+
+func (b orcaBackend) inState(ctx context.Context, r Receipt, state string) bool {
+	blank := state == ""
 	if n, ok := b.matches(ctx, r); !ok || n != 1 {
 		return false
 	}
@@ -97,13 +116,13 @@ func (b orcaBackend) unique(ctx context.Context, r Receipt, blank bool) bool {
 		return false
 	}
 	a := list.Agents[0]
-	return a.OrcaSessionID == r.SessionID && a.Agent == b.Agent && a.Kind == "chat" && a.WorktreeID == r.WorktreeID && a.HostID == "local" && (blank || a.State == "done")
+	return a.OrcaSessionID == r.SessionID && a.Agent == b.Agent && a.Kind == "chat" && a.WorktreeID == r.WorktreeID && a.HostID == "local" && (blank || a.State == state)
 }
 
 // A ready checkpoint proves that the next mutation has not started. Consume
 // it with a conditional write before the call. Never replay an uncertain step.
 func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bool) bool {
-	if repo != (r.Mode == "dispatch") || (!repo && r.Mode != "orca-smoke") || b.checkpoint == nil || r.Phase != "starting" || r.Result != "unknown" || r.Reply {
+	if repo != (r.Mode == "dispatch" || r.Mode == "dispatch-fixture") || (!repo && r.Mode != "orca-smoke") || b.checkpoint == nil || r.Phase != "starting" || r.Result != "unknown" || r.Reply {
 		return false
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(msg)))
@@ -201,7 +220,7 @@ func (r Receipt) resumable() bool {
 }
 
 func (b orcaBackend) completed(ctx context.Context, r *Receipt, expected string, reply *string) (string, string) {
-	if (r.Mode != "orca-smoke" && r.Mode != "dispatch") || r.SessionID == "" || r.UserTurnID == "" || r.WorktreeID == "" || r.WorktreeIdentity == "" || r.PromptDigest == "" {
+	if (r.Mode != "orca-smoke" && r.Mode != "dispatch" && r.Mode != "dispatch-fixture") || r.SessionID == "" || r.UserTurnID == "" || r.WorktreeID == "" || r.WorktreeIdentity == "" || r.PromptDigest == "" {
 		return "blocked", "missing_identity"
 	}
 	var w struct{ RequestID, OrcaSessionID, Status, Turn, Outcome string }

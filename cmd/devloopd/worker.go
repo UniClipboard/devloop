@@ -136,13 +136,14 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 }
 
 type Receipt struct {
-	StartBinding                               string `json:",omitempty"`
-	RecoveryIssue                              string `json:",omitempty"`
-	WorktreeID                                 string `json:",omitempty"`
-	WorktreeIdentity                           string `json:",omitempty"`
-	PromptDigest                               string `json:",omitempty"`
-	Marker                                     string `json:",omitempty"`
-	sessionTitle                               string // Display only. Keep issue text out of persisted receipts.
+	Cancellation                               *cancellation `json:",omitempty"`
+	StartBinding                               string        `json:",omitempty"`
+	RecoveryIssue                              string        `json:",omitempty"`
+	WorktreeID                                 string        `json:",omitempty"`
+	WorktreeIdentity                           string        `json:",omitempty"`
+	PromptDigest                               string        `json:",omitempty"`
+	Marker                                     string        `json:",omitempty"`
+	sessionTitle                               string        // Display only. Keep issue text out of persisted receipts.
 	Mode, Key, Delivery, Phase, Reason, Result string
 	Received                                   int64
 	Acknowledged                               bool

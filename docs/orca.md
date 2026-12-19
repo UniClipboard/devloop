@@ -79,3 +79,52 @@ that all restarts together created one worktree, launched one chat and sent
 one marker. The harness injects an unavailable CLI and a failed turn response
 separately. It replays uncertain checkpoints against isolated database copies.
 Read `state_at_interrupt`, `mutations` and `checks` in the sanitized receipt.
+
+## Cancel a withdrawn enrollment
+
+Use the [single-issue stop command](dispatch.md#withdraw-an-enrollment) or
+leave the label removed for dispatcher refresh. Keep the original profile.
+The dispatcher checks the repository, open issue, missing label and absence
+of App history before steering and again before releasing capacity. A claim
+requires separate App handling. No cancellation changes GitHub state.
+
+The local CLI supports cooperative steering of a standalone chat. DevLoop
+checks the original request for a running turn and checks the worktree
+instance, unique local chat, agent and complete single-user prompt history.
+It records a random acknowledgment token and `cancel_uncertain` before
+sending one stop instruction with `agent send --now`. The CLI addresses
+a session. It cannot atomically target a request or kill a process. Keep
+the chat exclusive to this enrollment. A queued instruction may take time.
+Completion evidence covers the chat turn only. It cannot prove termination
+of detached processes.
+
+| Evidence | Action |
+| --- | --- |
+| Unconsumed ready checkpoint with no request | Record `not_sent` using a conditional update. |
+| Uncertain creation, launch or send | Retain capacity for inspection. |
+| Original successful exclusive turn with matching final history | Record `already_done` without sending anything. |
+| `cancel_uncertain` with no confirmed request ID | Retain capacity. Never resend. |
+| `cancel_pending` | Wait again on the saved pair of request IDs. Never start a new turn. |
+| Both requests succeeded in the same chat and the final response matches the token | Record `cooperative_stop` for a shared turn or `completed_before_stop` for two separate turns. |
+
+Timeouts, failed requests, additional user messages and incomplete evidence
+keep the reservation. The private receipt retains the original identity,
+`Cancellation.RequestID`, token, outcome and UTC request and confirmation
+times. Only a conditional transition to `stopped` frees the slot. Repeating
+the command on a cancelled task regenerates its report.
+
+### Live cancellation acceptance
+
+This exercise uses three real chats and may incur charges. Select a trusted
+local test repository. The harness enables `DEVLOOP_ORCA_CANCEL_SMOKE=1`
+only for isolated loopback fixtures with fixed harmless prompts.
+
+```sh
+python3 e2e/orca_cancel.py --cli "$(command -v orca)" --workspace "$ORCA_REPO_ID" \
+  --repo example-org/demo --agent codex
+```
+
+Inspect `artifacts/e2e/orca-cancel-*/receipt.json` for hashed identities,
+confirmation order, interruption, negative replays, slot reuse, control chat
+and cleanup. Keep adjacent files private. On failure inspect the saved
+worktree identities and chats before cleaning up. Never force removal.
