@@ -166,3 +166,40 @@ the published Git blob, App transition, restart and cleanup. Inspect
 `artifacts/e2e/orca-gates-*/receipt.json` for the binary hash, session and
 turn hashes, resource digest and outcome. This test does not establish
 production account isolation, hosted App authorization or native UI coverage.
+
+### Two real Orca roles on macOS
+
+Use two new disposable Git repositories. Both agents need chat support.
+The implementation agent needs local Git and the installed DevLoop CLI.
+This exercise costs two real turns. Use a synthetic origin and disable pushes.
+
+```sh
+pair=$(mktemp -d /tmp/devloop-dual.XXXXXX)
+repo="devloop-fixture/$(basename "$pair" | tr A-Z a-z)"
+for role in impl review; do
+  git init -qb main "$pair/$role"
+  git -C "$pair/$role" -c user.name=Fixture -c user.email=test@example.invalid commit --allow-empty -qm seed
+  git -C "$pair/$role" remote add origin "https://github.com/$repo.git"
+  git -C "$pair/$role" config remote.origin.pushurl /dev/null
+  orca repo add --path "$pair/$role" --json > "$pair/$role.json"
+done
+python3 e2e/orca_gates.py --repo "$repo" --cli "$ORCA_CLI_COMMAND" \
+  --implementation-workspace "$(jq -r .result.repo.id "$pair/impl.json")" \
+  --workspace "$(jq -r .result.repo.id "$pair/review.json")" \
+  --implementer codex --agent opencode
+```
+
+The implementation commits a sample file. The fixture checks its bytes and
+parent, publishes Gate 2 through the isolated writer and returns confirmation
+to that turn. The service validates its exact response. The verifier runs in
+the other clone at the same commit. A forwarding launcher applies macOS user
+immutable flags before chat launch and tests that append and creation fail.
+The file owner can clear these flags. Production requires separate protected
+accounts and signing infrastructure. Neither rehearsal uses a hosted PR.
+
+The script checks expired leases before both roles, refuses legacy pins and
+an empty service database, then checks both session hashes, the verification
+turn and the Gate 3 blob. After success, verify both repositories have only
+their main worktree, hide both disposable registrations with
+`orca repo hide --repo id:ID` and discard the temporary clones. On interruption
+inspect the exact test identities before clearing any flags or branches.
