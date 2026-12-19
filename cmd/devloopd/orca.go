@@ -41,15 +41,15 @@ func (b orcaBackend) call(ctx context.Context, out any, args ...string) bool {
 }
 
 type orcaTree struct {
-	ID, RepoID, HostID, ProjectID, DisplayName string
-	IsMainWorktree                             bool
-	Identity                                   struct{ Key string }
+	ID, RepoID, HostID, ProjectID, DisplayName, Head, Path string
+	IsMainWorktree                                         bool
+	Identity                                               struct{ Key string }
 }
 
 func treeName(r Receipt) string { return fmt.Sprintf("devloop-%x", sha256.Sum256([]byte(r.Key)))[:28] }
 
 func (b orcaBackend) validTree(t orcaTree, r Receipt) bool {
-	return t.HostID == "local" && t.RepoID == b.Workspace && strings.EqualFold(t.ProjectID, "github:"+b.Name) && !t.IsMainWorktree && strings.HasPrefix(t.ID, b.Workspace+"::") && strings.HasPrefix(t.Identity.Key, "wt2:local:") && t.DisplayName == treeName(r)
+	return (b.checkoutHead == "" || t.Head == b.checkoutHead) && t.HostID == "local" && t.RepoID == b.Workspace && strings.EqualFold(t.ProjectID, "github:"+b.Name) && !t.IsMainWorktree && strings.HasPrefix(t.ID, b.Workspace+"::") && strings.HasPrefix(t.Identity.Key, "wt2:local:") && t.DisplayName == treeName(r)
 }
 
 func (b orcaBackend) matches(ctx context.Context, r Receipt) (int, bool) {
@@ -69,6 +69,23 @@ func (b orcaBackend) matches(ctx context.Context, r Receipt) (int, bool) {
 		if t.DisplayName == treeName(r) {
 			if !b.validTree(t, r) || r.WorktreeID != "" && (t.ID != r.WorktreeID || t.Identity.Key != r.WorktreeIdentity) {
 				return 0, false
+			}
+			if b.checkoutHead != "" {
+				if t.Path == "" {
+					return 0, false
+				}
+				git := func(args ...string) (string, error) {
+					cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", t.Path}, args...)...)
+					cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+					data, err := cmd.Output()
+					return strings.TrimSpace(string(data)), err
+				}
+				if head, err := git("rev-parse", "HEAD"); err != nil || head != b.checkoutHead {
+					return 0, false
+				}
+				if dirty, err := git("status", "--porcelain", "--untracked-files=all", "--ignored"); err != nil || dirty != "" {
+					return 0, false
+				}
 			}
 			n++
 		}
@@ -122,7 +139,7 @@ func (b orcaBackend) inState(ctx context.Context, r Receipt, state string) bool 
 // A ready checkpoint proves that the next mutation has not started. Consume
 // it with a conditional write before the call. Never replay an uncertain step.
 func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bool) bool {
-	if repo != (r.Mode == "dispatch" || r.Mode == "dispatch-fixture") || (!repo && r.Mode != "orca-smoke") || b.checkpoint == nil || r.Phase != "starting" || r.Result != "unknown" || r.Reply {
+	if repo != (r.Mode == "gates" || r.Mode == "dispatch" || r.Mode == "dispatch-fixture") || (!repo && r.Mode != "orca-smoke") || b.checkpoint == nil || r.Phase != "starting" || r.Result != "unknown" || r.Reply {
 		return false
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(msg)))
@@ -137,7 +154,11 @@ func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bo
 			Worktree                  orcaTree
 			Lineage, WorkspaceLineage json.RawMessage
 		}
-		if !b.call(ctx, &created, "worktree", "create", "--repo", "id:"+b.Workspace, "--name", treeName(*r), "--no-parent", "--setup", "skip") || !b.validTree(created.Worktree, *r) || string(created.Lineage) != "null" || string(created.WorkspaceLineage) != "null" {
+		args := []string{"worktree", "create", "--repo", "id:" + b.Workspace, "--name", treeName(*r), "--no-parent", "--setup", "skip"}
+		if b.checkoutHead != "" {
+			args = append(args, "--base-branch", b.checkoutHead)
+		}
+		if !b.call(ctx, &created, args...) || !b.validTree(created.Worktree, *r) || string(created.Lineage) != "null" || string(created.WorkspaceLineage) != "null" {
 			return false
 		}
 		r.WorktreeID, r.WorktreeIdentity = created.Worktree.ID, created.Worktree.Identity.Key
@@ -220,7 +241,7 @@ func (r Receipt) resumable() bool {
 }
 
 func (b orcaBackend) completed(ctx context.Context, r *Receipt, expected string, reply *string) (string, string) {
-	if (r.Mode != "orca-smoke" && r.Mode != "dispatch" && r.Mode != "dispatch-fixture") || r.SessionID == "" || r.UserTurnID == "" || r.WorktreeID == "" || r.WorktreeIdentity == "" || r.PromptDigest == "" {
+	if (r.Mode != "gates" && r.Mode != "orca-smoke" && r.Mode != "dispatch" && r.Mode != "dispatch-fixture") || r.SessionID == "" || r.UserTurnID == "" || r.WorktreeID == "" || r.WorktreeIdentity == "" || r.PromptDigest == "" {
 		return "blocked", "missing_identity"
 	}
 	var w struct{ RequestID, OrcaSessionID, Status, Turn, Outcome string }
@@ -251,6 +272,12 @@ func (b orcaBackend) completed(ctx context.Context, r *Receipt, expected string,
 	}
 	if r.Mode == "orca-smoke" && (len(h.Entries) != 2 || r.Marker == "" || first.Text != smokePrompt(r.Marker) || strings.TrimSpace(last.Text) != r.Marker) {
 		return "failed", "wrong_reply"
+	}
+	if r.Mode == "gates" {
+		if reply == nil || expected == "" || first.Text != expected || r.StartBinding != r.chatBinding() || (b.checkoutHead != "" && len(h.Entries) != 2) {
+			return "blocked", "gate_history_mismatch"
+		}
+		*reply = strings.TrimSpace(last.Text)
 	}
 	r.Reply = true
 	return "passed", ""

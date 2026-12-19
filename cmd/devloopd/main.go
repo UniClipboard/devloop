@@ -30,6 +30,8 @@ type Scope struct {
 }
 
 type Config struct {
+	OrcaVerifier *orcaVerifierProfile `json:",omitempty"`
+	checkoutHead string
 	Backend      string `json:",omitempty"`
 	checkpoint   func(string) bool
 	resourceHome string
@@ -70,8 +72,15 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 		return "unknown execution backend"
 	}
 	liveFixture := mode == "dispatch-fixture" && c.Backend == "orca" && os.Getenv("DEVLOOP_ORCA_CANCEL_SMOKE") == "1" && c.Relay == "" && validEndpoint(c.FixtureAPI, true)
+	if c.OrcaVerifier != nil {
+		v := c.OrcaVerifier
+		if !gates || !filepath.IsAbs(v.CLI) || v.Workspace == "" || v.Workspace == c.Workspace || c.Verifier == "" || c.Verifier == c.Agent || c.agentForTier("verifier") != c.Verifier || os.Getenv("DEVLOOP_LEGACY_SESSION") != "" || os.Getenv("DEVLOOP_LEGACY_TURN") != "" {
+			return "invalid isolated Orca verifier"
+		}
+	}
 	if c.Backend == "orca" {
-		if (!liveFixture && mode != "dispatch" && mode != "orca-smoke") || c.Verifier != "" || c.Relay != "" || (!liveFixture && c.FixtureAPI != "") || c.Machine != "local" || c.Workspace == "" || c.Agent == "" || len(c.CLI) != 1 || !filepath.IsAbs(c.CLI[0]) || report == "" || budget <= 0 || poll <= 0 {
+		managed := gates && c.OrcaVerifier != nil
+		if (!managed && !liveFixture && mode != "dispatch" && mode != "orca-smoke") || (!managed && c.Verifier != "") || c.Relay != "" || (!liveFixture && c.FixtureAPI != "") || c.Machine != "local" || c.Workspace == "" || c.Agent == "" || len(c.CLI) != 1 || !filepath.IsAbs(c.CLI[0]) || report == "" || budget <= 0 || poll <= 0 {
 			return "invalid local Orca profile"
 		}
 	}

@@ -22,10 +22,14 @@ func (c *Config) loadKey() error {
 		return errors.New("cannot read signing key")
 	}
 	c.gateKey, err = attestation.Private(b)
+	if err == nil && c.OrcaVerifier != nil && !trustedReviewKey(*c) {
+		return errors.New("untrusted Orca review key")
+	}
 	return err
 }
 
 type snapshot struct {
+	Number              int
 	Title               string
 	MissingCapabilities []string `json:"missing_capabilities"`
 	resourceIDs         []string
@@ -48,12 +52,12 @@ type snapshot struct {
 		RequiredCapabilities []string                  `json:"required_capabilities"`
 	} `json:"policy"`
 	State struct {
-		Phase, Owner, Until  string
-		Generation, Revision int
-		Independent          bool
-		Candidate            struct {
-			PR         int
-			Base, Head string
+		Phase, Owner, Until, Plan string
+		Generation, Revision      int
+		Independent               bool
+		Candidate                 struct {
+			PR                 int
+			Base, Head, Author string
 		}
 		Observations map[string]struct{ SHA256, Result string }
 	}
@@ -94,6 +98,9 @@ func gateLoop(db *sql.DB, c Config, path string, budget, poll time.Duration) int
 
 // Reserve before launch. An uncertain create cannot be retried automatically.
 func gateSession(ctx context.Context, db *sql.DB, c Config, key, subject, msg string, start bool) (Receipt, error) {
+	if c.Backend == "orca" {
+		return managedOrca(ctx, db, c, key, msg, start)
+	}
 	r := Receipt{Key: key, sessionTitle: issueSessionTitle(c.Issue, subject)}
 	err := db.QueryRow("SELECT session,turn FROM gate_sessions WHERE job=?", key).Scan(&r.SessionID, &r.UserTurnID)
 	if err == sql.ErrNoRows && start {
@@ -123,6 +130,9 @@ func gateSession(ctx context.Context, db *sql.DB, c Config, key, subject, msg st
 }
 
 func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
+	if c.OrcaVerifier != nil && !authorizedReview(ctx, c) {
+		return "", errors.New("unconfirmed repository or Actions trust root")
+	}
 	var view snapshot
 	if err := policy(ctx, c, &view, "gate-status", strconv.Itoa(c.Issue)); err != nil {
 		return "", err
@@ -160,6 +170,9 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 	implCfg.Agent = c.agentForTier(view.Policy.AgentTier)
 	impl, err := gateSession(ctx, db, implCfg, key, view.Title, msg, false)
 	if err == sql.ErrNoRows {
+		if c.OrcaVerifier != nil {
+			return "repair_required", nil
+		}
 		impl.SessionID, impl.UserTurnID = os.Getenv("DEVLOOP_LEGACY_SESSION"), os.Getenv("DEVLOOP_LEGACY_TURN")
 		if c.Operator != 0 || impl.SessionID == "" || impl.UserTurnID == "" {
 			return "repair_required", nil
@@ -201,6 +214,9 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 	}
 	if !c.admitVerification(ctx, &view, !started) {
 		return "capability_unavailable", nil
+	}
+	if c.OrcaVerifier != nil {
+		return orcaReview(ctx, db, c, view, impl, key, task, msg)
 	}
 	if view.Policy.Gate3Mode == "ci_only" && !s.Independent {
 		if len(view.resourceIDs) > 0 {

@@ -33,7 +33,7 @@ Start from [the direct profile](../examples/dispatch-direct.json). Set
 repository ID, `Agent` to the chat agent ID and `CLI` to an array containing
 the absolute CLI executable path. Use a separate state file. The GitHub
 repository name, numeric ID, operator, dispatch label, App lease and human
-approval rules remain in effect. Managed verifier profiles, remote relays and
+approval rules remain in effect. In dispatch mode, managed verifier profiles, remote relays and
 terminal fallback are unsupported. Omit `Backend` for existing Lody profiles.
 
 The daemon reserves capacity before creating an independent worktree with
@@ -143,3 +143,26 @@ any required separate role instead of starting another backend.
 To check isolation, run dispatch against an unlabeled test issue while other
 issues carry the label. Verify that the fresh intake table stays empty and
 that changing the issue with the same database fails profile validation.
+
+## Single-issue verification rehearsal
+
+See [managed Orca verification](gate3.md#managed-orca-verification) for the
+separate `gates` profile and deployment restrictions. The rehearsal below
+incurs a real chat turn. Select a disposable local Orca Git repository.
+It imports synthetic Git objects without updating the default branch, creates
+a worktree, then removes the worktree and test branch. Unreferenced objects
+remain until Git garbage collection.
+
+```sh
+python3 e2e/orca_gates.py --workspace "$TEST_REPO_ID" --repo example/project \
+  --cli "$ORCA_CLI_COMMAND" --agent codex
+```
+
+The test uses temporary Ed25519 keys, simulated GitHub and Lody transports,
+the Go transition writer, a real Orca chat and a local static resource check.
+It rejects wrong keys, legacy IDs, wrong generations and stale candidates.
+It forces a resource failure before retrying with the same turn. It checks
+the published Git blob, App transition, restart and cleanup. Inspect
+`artifacts/e2e/orca-gates-*/receipt.json` for the binary hash, session and
+turn hashes, resource digest and outcome. This test does not establish
+production account isolation, hosted App authorization or native UI coverage.

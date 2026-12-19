@@ -82,6 +82,9 @@ func submitVerdict(ctx context.Context, c Config, view snapshot, impl, v Receipt
 	if gate3Digest == "" {
 		return "", errors.New("missing published observation digest")
 	}
+	if c.OrcaVerifier != nil && !sameReview(ctx, c, view) {
+		return "", errors.New("review scope changed before signing")
+	}
 	proof := attestation.Scope{
 		Repository: c.Name, Issue: c.Issue, Revision: s.Revision, Generation: s.Generation,
 		PR: k.PR, Head: k.Head, Base: k.Base, Gate2: s.Observations["2"].SHA256,
