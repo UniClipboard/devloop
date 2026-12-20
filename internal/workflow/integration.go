@@ -32,13 +32,8 @@ func (c *client) ci(k, p object, wait bool) string {
 	require(run > 0, "missing PR checks")
 	id := strconv.Itoa(run)
 	facts := api("repos/" + c.repo + "/actions/runs/" + id)
-	linked := false
-	for _, v := range rows(facts["pull_requests"]) {
-		if num(v["number"]) == num(k["pr"]) && obj(v["head"])["sha"] == k["head"] && obj(v["base"])["sha"] == k["base"] {
-			linked = true
-		}
-	}
-	require(linked && facts["event"] == "pull_request" && facts["head_sha"] == k["head"] && facts["path"] == wfPath, "wrong CI run")
+	validateRun(k, facts)
+	require(facts["path"] == wfPath, "wrong CI run")
 	if wait && facts["status"] != "completed" {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 		defer cancel()
@@ -151,4 +146,14 @@ func action(args []string) any {
 		return c.writer(n, p, actor)
 	}
 	return c.integrate(n, p, actor, token)
+}
+
+func validateRun(k, facts object) {
+	linked := false
+	for _, v := range rows(facts["pull_requests"]) {
+		if num(v["number"]) == num(k["pr"]) && obj(v["head"])["sha"] == k["head"] && obj(v["base"])["sha"] == k["base"] {
+			linked = true
+		}
+	}
+	require(linked && facts["event"] == "pull_request" && facts["head_sha"] == k["head"], "wrong CI run")
 }
