@@ -174,7 +174,7 @@ func (g roleGrant) handle(conn *net.UnixConn, db *sql.DB) {
 	if err != nil || string(data) != roleRequest(start, key, msg) {
 		return
 	}
-	r, err := managedOrca(ctx, db, c, key, msg, start)
+	r, err := managedOrca(ctx, db, c, key, v.Title, msg, start)
 	if err != nil {
 		return
 	}

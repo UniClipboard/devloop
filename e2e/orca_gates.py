@@ -727,7 +727,7 @@ exec sh -c "$2"
             if (
                 identity in old
                 or t["head"] != head
-                or not t["displayName"].startswith("devloop-")
+                or not Path(t["path"]).name.startswith("devloop-")
             ):
                 continue
             if dual and t != it:
@@ -736,7 +736,7 @@ exec sh -c "$2"
             ref = subprocess.check_output(
                 ["git", "-C", t["path"], "symbolic-ref", "HEAD"], text=True
             ).strip()
-            assert ref.startswith("refs/heads/") and t["displayName"] in ref
+            assert ref.startswith("refs/heads/") and Path(t["path"]).name in ref
             result = orca(
                 "worktree",
                 "rm",

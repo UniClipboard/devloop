@@ -99,7 +99,7 @@ func gateLoop(db *sql.DB, c Config, path string, budget, poll time.Duration) int
 // Reserve before launch. An uncertain create cannot be retried automatically.
 func gateSession(ctx context.Context, db *sql.DB, c Config, key, subject, msg, role string) (Receipt, error) {
 	if c.Backend == "orca" {
-		return managedOrca(ctx, db, c, key, msg, role != "")
+		return managedOrca(ctx, db, c, key, subject, msg, role != "")
 	}
 	r := Receipt{Key: key, sessionTitle: issueSessionTitle(c.Issue, subject)}
 	err := db.QueryRow("SELECT session,turn,coalesce(digest,'') FROM gate_sessions LEFT JOIN gate_prompts USING(job) WHERE job=?", key).Scan(&r.SessionID, &r.UserTurnID, &r.gatePromptDigest)
