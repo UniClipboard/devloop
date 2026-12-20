@@ -30,7 +30,7 @@ type Scope struct {
 }
 
 type Config struct {
-	AutoAdvance  bool                 `json:",omitempty"`
+	AutoAdvance  *bool                `json:",omitempty"`
 	Roles        *rolePolicy          `json:",omitempty"`
 	OrcaVerifier *orcaVerifierProfile `json:",omitempty"`
 	checkoutHead string
@@ -70,7 +70,7 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 	if !dispatch && !dispatchRelay && (c.Issue <= 0 || c.Operator != 0) {
 		return "invalid scope, state, mode or consumer credential"
 	}
-	if c.AutoAdvance && (!dispatch || c.Backend != "orca") {
+	if c.AutoAdvance != nil && *c.AutoAdvance && (!dispatch || c.Backend != "orca") {
 		return "AutoAdvance requires direct Orca dispatch"
 	}
 	if c.Backend != "" && c.Backend != "orca" {

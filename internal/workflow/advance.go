@@ -28,17 +28,20 @@ func (c *client) advanceStatus(i, r object) object {
 	if i["state"] != "open" || i["locked"] == true || len(list(r["holds"])) > 0 || !one(c.policy().Repository.DispatchLabel, labels(i)...) {
 		return wait("manual_hold")
 	}
+	for _, e := range c.events(i) {
+		if acquire(str(e["action"])) {
+			out["acquisition"] = e["id"]
+		}
+		if e["action"] == "unblock" && obj(e["data"])["reason"] == "decision" {
+			out["decisionRevision"] = num(e["revision"]) + 1
+		}
+	}
 	if text(s["owner"]) {
 		if !stamp(s["until"]).After(time.Now()) || s["takeover_at"] != nil {
 			return wait("lease_invalid")
 		}
 		if !c.offline && gh(nil, "api", "user", "--jq", ".login") != s["owner"] {
 			return wait("foreign_owner")
-		}
-		for _, e := range c.events(i) {
-			if acquire(str(e["action"])) {
-				out["acquisition"] = e["id"]
-			}
 		}
 	}
 	if len(list(s["blockers"])) > 0 {

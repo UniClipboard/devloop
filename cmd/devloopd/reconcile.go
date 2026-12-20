@@ -274,6 +274,11 @@ func reconcileMissed(ctx context.Context, db *sql.DB, c Config, path string, eta
 				Result:       "unknown",
 				Acknowledged: false,
 			}}
+			// Freeze the dispatch contract at first insertion. Never upgrade an
+			// existing intake row on restart, redelivery or profile migration.
+			if c.Backend == "orca" && (c.AutoAdvance == nil || *c.AutoAdvance) {
+				t.Advance = &continuation{}
+			}
 			b, err := json.Marshal(t.Receipt)
 			if err != nil {
 				allComplete = false

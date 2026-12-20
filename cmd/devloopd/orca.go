@@ -100,8 +100,13 @@ type orcaHistory struct {
 }
 
 func (b orcaBackend) history(ctx context.Context, r Receipt) (orcaHistory, bool) {
+	h, ok := b.historyWindow(ctx, r)
+	return h, ok && !*h.Limited
+}
+
+func (b orcaBackend) historyWindow(ctx context.Context, r Receipt) (orcaHistory, bool) {
 	var h orcaHistory
-	ok := b.call(ctx, &h, "agent", "read", "orca_session_id:"+r.SessionID, "--limit", "100") && h.OrcaSessionID == r.SessionID && h.Agent == b.Agent && h.Kind == "chat" && h.Source == "chat" && h.Limited != nil && !*h.Limited && h.Entries != nil
+	ok := b.call(ctx, &h, "agent", "read", "orca_session_id:"+r.SessionID, "--limit", "100") && h.OrcaSessionID == r.SessionID && h.Agent == b.Agent && h.Kind == "chat" && h.Source == "chat" && h.Limited != nil && h.Entries != nil
 	return h, ok
 }
 
@@ -274,33 +279,42 @@ func (b orcaBackend) completed(ctx context.Context, r *Receipt, expected string,
 	if !b.unique(ctx, *r, false) {
 		return "unknown", "identity_unconfirmed"
 	}
-	h, ok := b.history(ctx, *r)
-	if b.AutoAdvance && h.Limited != nil && *h.Limited {
+	h, ok := b.historyWindow(ctx, *r)
+	if ok && *h.Limited && (!b.continues(*r) || reply == nil || r.Cancellation != nil || len(h.Entries) < 2) {
 		return "blocked", "history_truncated"
 	}
 	if !ok || h.State != "done" || len(h.Entries) < 2 {
 		return "unknown", "history_unconfirmed"
 	}
 	first, last := h.Entries[0], h.Entries[len(h.Entries)-1]
-	if first.Kind != "message" || first.Role != "user" || fmt.Sprintf("%x", sha256.Sum256([]byte(first.Text))) != r.PromptDigest || last.Kind != "message" || last.Role != "assistant" || strings.TrimSpace(last.Text) == "" {
+	if last.Kind != "message" || last.Role != "assistant" || strings.TrimSpace(last.Text) == "" {
 		return "blocked", "history_mismatch"
 	}
-	var prompts []string
-	if r.Advance != nil && b.AutoAdvance {
-		prompts = r.Advance.Prompts
+	// Orca exposes only a newest-entry window. Match every visible user
+	// message backwards against the journal, including the current prompt.
+	prompts := []string{r.PromptDigest}
+	if r.Advance != nil && b.continues(*r) {
+		prompts = append(prompts, r.Advance.Prompts...)
 	}
-	for _, entry := range h.Entries[1:] {
-		if entry.Role == "user" {
-			if len(prompts) == 0 || entry.Kind != "message" || fingerprint(entry.Text) != prompts[0] {
-				return "blocked", "different_turn"
-			}
-			prompts = prompts[1:]
+	remaining := len(prompts)
+	for i := len(h.Entries) - 2; i >= 0; i-- {
+		entry := h.Entries[i]
+		if entry.Role != "user" {
+			continue
 		}
+		if remaining == 0 || entry.Kind != "message" || fingerprint(entry.Text) != prompts[remaining-1] {
+			return "blocked", "different_turn"
+		}
+		remaining--
 	}
-	if len(prompts) != 0 {
-		return "unknown", "history_unconfirmed"
+	if *h.Limited {
+		if remaining == len(prompts) {
+			return "blocked", "history_truncated"
+		}
+	} else if remaining != 0 || first.Role != "user" {
+		return "blocked", "history_mismatch"
 	}
-	if b.AutoAdvance && reply != nil {
+	if b.continues(*r) && reply != nil {
 		*reply = strings.TrimSpace(last.Text)
 	}
 	if r.Mode == "orca-smoke" && (len(h.Entries) != 2 || r.Marker == "" || first.Text != smokePrompt(r.Marker) || strings.TrimSpace(last.Text) != r.Marker) {

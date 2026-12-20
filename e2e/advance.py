@@ -6,6 +6,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,11 @@ def write(name, obj):
 def fake(args):
     op = args[1]
     tree = read("tree")
+    if args[0] == "agent" and Path("live").exists():
+        from advance_orca import chat
+
+        print(json.dumps(dict(ok=True, result=chat(args, tree, read("live")))))
+        return
     entries = read("entries", [])
     chat = dict(
         orcaSessionId="session",
@@ -67,7 +73,10 @@ def fake(args):
         )
     elif op == "read":
         result = dict(
-            **chat, source="chat", limited=Path("limited").exists(), entries=entries
+            **chat,
+            source="chat",
+            limited=Path("limited").exists(),
+            entries=entries[-1:] if Path("limited").exists() else entries,
         )
     elif op == "wait":
         result = dict(
@@ -105,7 +114,7 @@ def fake(args):
     print(json.dumps(dict(ok=True, result=result)))
 
 
-if len(sys.argv) > 1:
+if len(sys.argv) > 1 and sys.argv[1] != "--live-current":
     fake(sys.argv[1:])
     sys.exit()
 
@@ -120,7 +129,35 @@ for name in ("devloop", "devloopd"):
     subprocess.run(
         ["go", "build", "-o", work / name, "./cmd/" + name], cwd=root, check=True
     )
+live = len(sys.argv) > 1
+if live:
+    import shutil
+
+    assert sys.argv[1:] == ["--live-current", "uniclipboard/devloop"]
+    cli = shutil.which("orca")
+    wt = json.loads(
+        subprocess.check_output(
+            [
+                cli,
+                "worktree",
+                "show",
+                "--worktree",
+                "path:" + str(root),
+                "--environment",
+                "local",
+                "--json",
+            ]
+        )
+    )["result"]["worktree"]
+    assert (
+        wt["projectId"].lower() == "github:uniclipboard/devloop"
+        and Path(wt["path"]).resolve() == root
+        and wt["hostId"] == "local"
+    )
+    settings = dict(cli=cli, tree=wt["id"], identity=wt["identity"]["key"])
 os.chdir(work)
+if live:
+    write("live", settings)
 env = dict(PATH=os.environ["PATH"], HOME=str(work), DEVLOOP_ORCA_CANCEL_SMOKE="1")
 proof = dict(
     base=subprocess.check_output(
@@ -132,16 +169,28 @@ proof = dict(
     checks=[],
     passed=False,
 )
+if live:
+    env["HOME"] = os.environ["HOME"]
+    proof.update(
+        live=True,
+        history_limit=2,
+        transport=hashlib.sha256(
+            (script.parent / "advance_orca.py").read_bytes()
+        ).hexdigest(),
+        orca=subprocess.check_output([cli, "--version"], text=True).strip(),
+    )
 history = []
 now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 phase = "triage"
 checks = []
 closed = False
 unavailable = False
+blocked = False
 
 
 def event(action, dest, actor="owner", request_id=None, **data):
-    global phase
+    global phase, blocked
+    blocked = action == "block"
     rev = len(history)
     e = dict(
         v=1,
@@ -170,12 +219,14 @@ class API(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        blockers = [dict(name="blocked:decision")] if blocked else []
         issue = dict(
             number=41,
             state="closed" if closed else "open",
             checks=checks,
             repository_url=url + "/repos/example/demo",
-            labels=[dict(name="devloop"), dict(name="status:" + phase)],
+            labels=[dict(name="devloop"), dict(name="status:" + phase)] + blockers,
+            blocker_events={"blocked:decision": 1},
             history=history,
             prs=[],
             created_at="2026-12-17T00:00:00Z",
@@ -211,9 +262,8 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 config = dict(
     Backend="orca",
     CLI=[str(script)],
-    AutoAdvance=True,
     Workspace="ws",
-    Agent="agent",
+    Agent="codex" if live else "agent",
     Machine="local",
     Repository=202,
     Name="example/demo",
@@ -235,7 +285,7 @@ def start():
             "-state",
             "db",
             "-budget",
-            "90s",
+            "300s",
             "-poll",
             "200ms",
             "dispatch-fixture",
@@ -246,11 +296,13 @@ def start():
 
 
 def count():
+    if live:
+        return int(Path("done").read_text()) if Path("done").exists() else 0
     return len(read("entries", [])) // 2
 
 
 def check(name, condition):
-    until = time.monotonic() + 6
+    until = time.monotonic() + (60 if live else 6)
     while not condition():
         if proc.poll() is not None or time.monotonic() > until:
             proof.update(
@@ -290,7 +342,7 @@ def stop():
     proc.wait()
 
 
-def reset(name, auto=True):
+def reset(name, auto=None):
     global proc, history, phase, closed
     stop()
     os.chdir(work)
@@ -298,12 +350,19 @@ def reset(name, auto=True):
     os.chdir(name)
     for binary in ("devloop", "devloopd"):
         Path(binary).symlink_to(work / binary)
+    if live:
+        write("live", settings)
     history = []
     phase = "triage"
     closed = False
-    write("config", dict(config, AutoAdvance=auto))
+    write("config", config if auto is None else dict(config, AutoAdvance=auto))
     proc = start()
-    check(name + " enrollment", lambda: count() == 1)
+    check(
+        name + " enrollment",
+        lambda: count() == 1
+        and bool(report().get("UserTurnID"))
+        and report().get("Phase") in ("bound", "waiting"),
+    )
 
 
 head = "a" * 40
@@ -332,6 +391,59 @@ def ready():
     event("ready", "ready", plan="Synthetic plan", evidence=evidence)
 
 
+if live:
+
+    def live_step(action, n):
+        if count() != n:
+            return False
+        prompts = Path("sends").read_text().splitlines()
+        assert (
+            len(prompts) == n and ("-" + action + ". Do not use tools") in prompts[-1]
+        )
+        return True
+
+    proc = start()
+    try:
+        check("enrolled", lambda: count() == 1)
+        session = Path("chat").read_text()
+        proof["session_hash"] = hashlib.sha256(session.encode()).hexdigest()
+        plan("L2")
+        check("plan to ready", lambda: live_step("ready", 2))
+        assert Path("truncated").exists()
+        proof["truncated"] = True
+        unavailable = True
+        ready()
+        check("temporary App outage", lambda: reason("app_state_unconfirmed"))
+        stop()
+        proc = start()
+        before = report()["Updated"]
+        check(
+            "restart without resend",
+            lambda: reason("app_state_unconfirmed") and report()["Updated"] != before,
+        )
+        assert len(Path("sends").read_text().splitlines()) == 2
+        unavailable = False
+        check("ready to claim", lambda: live_step("claim", 3))
+        event("claim", "in-progress", request_id=report()["Advance"]["Acquisition"])
+        check("claim to check", lambda: live_step("check", 4))
+        assert Path("chat").read_text() == session
+        proof["original_chat_sends"] = len(Path("sends").read_text().splitlines())
+        reset("human")
+        plan("L3")
+        check("human gate", lambda: reason("gate1_human_plan"))
+        assert count() == 1
+        ready()
+        check("approved gate to claim", lambda: live_step("claim", 2))
+        reset("single", False)
+        plan("L2")
+        check("explicit single step", lambda: reason("planning_turn_finished"))
+        assert len(Path("sends").read_text().splitlines()) == 1
+        proof["passed"] = True
+        (work / "receipt.json").write_text(json.dumps(proof, indent=2))
+        print(work / "receipt.json")
+    finally:
+        stop()
+    sys.exit()
 proc = start()
 try:
     check("enrolled", lambda: count() == 1)
@@ -399,7 +511,9 @@ try:
     time.sleep(0.3)
     assert count() == 2
     check("wake after restart", lambda: sent("claim", 3))
-    assert read("entries")[-2] == read("entries")[-4]
+    assert all(
+        report()["Advance"]["Acquisition"] in e["text"] for e in read("entries")[-4::2]
+    )
     check("pending request held", lambda: reason("request_pending"))
     event("claim", "in-progress", request_id="someone-else")
     check("foreign acquisition", lambda: reason("lease_unconfirmed"))
@@ -423,8 +537,17 @@ try:
     time.sleep(1)
     assert count() == 2 and Path("log").read_text().count("session_decision") == 1
     write("reply", "DEVLOOP_PENDING")
-    Path(report()["Advance"]["WakeFile"]).touch()
-    check("preflight wake", lambda: sent("ready", 3))
+    ready()
+    check("confirmed decision wake", lambda: sent("claim", 3))
+    reset("decision")
+    write("reply", "DEVLOOP_HUMAN")
+    plan("L2")
+    check("decision requested", lambda: reason("session_decision"))
+    event("block", "planning", reason="decision")
+    check("decision recorded", lambda: report()["Advance"]["Revision"] == 3)
+    write("reply", "DEVLOOP_PENDING")
+    event("unblock", "planning", reason="decision")
+    check("decision confirmed", lambda: sent("ready", 3))
     reset("race")
     Path("limited").touch()
     plan("L2")
@@ -443,6 +566,17 @@ try:
     finally:
         other.terminate()
         other.wait()
+    reset("legacy")
+    stop()
+
+    with sqlite3.connect("db") as db:
+        db.execute(
+            "UPDATE intake SET phase='bound',receipt=json_set(json_remove(receipt,'$.Advance'),'$.Phase','bound','$.Reply',json('false'))"
+        )
+    plan("L2")
+    proc = start()
+    check("legacy intake unchanged", lambda: reason("planning_turn_finished"))
+    assert count() == 1
     reset("single", False)
     plan("L2")
     check("single step", lambda: reason("planning_turn_finished"))
