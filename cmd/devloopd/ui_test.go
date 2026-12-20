@@ -68,9 +68,9 @@ func TestSQLiteWorkspaceStore_ReadsRealIntakeAndMutates(t *testing.T) {
 		t.Fatalf("expected #42 running with 64000 tokens, got %+v", snap.Tasks[1])
 	}
 
-	// Resolve uncertain #43 -> stop
-	if err := store.ResolveUncertain(43, "stop"); err != nil {
-		t.Fatal(err)
+	// Missing execution identity cannot prove that creation stopped.
+	if err := store.ResolveUncertain(43, "stop"); err == nil {
+		t.Fatal("released an uncertain creation")
 	}
 
 	// Multi-repo management: add second repo, then remove it, then refuse deleting last repo

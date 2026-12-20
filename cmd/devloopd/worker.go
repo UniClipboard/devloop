@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -100,6 +101,12 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 		if issue.State != "open" {
 			return "github_unavailable"
 		}
+		if c.Operator != 0 && !hasLabel(issue.Labels, c.Label) {
+			if issue.Labels == nil {
+				return "github_unavailable"
+			}
+			return "label_removed"
+		}
 		planning := false
 		for _, label := range issue.Labels {
 			switch label.Name {
@@ -129,7 +136,14 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 }
 
 type Receipt struct {
-	sessionTitle                               string // Display only. Keep issue text out of persisted receipts.
+	Cancellation                               *cancellation `json:",omitempty"`
+	StartBinding                               string        `json:",omitempty"`
+	RecoveryIssue                              string        `json:",omitempty"`
+	WorktreeID                                 string        `json:",omitempty"`
+	WorktreeIdentity                           string        `json:",omitempty"`
+	PromptDigest                               string        `json:",omitempty"`
+	Marker                                     string        `json:",omitempty"`
+	sessionTitle                               string        // Display only. Keep issue text out of persisted receipts.
 	Mode, Key, Delivery, Phase, Reason, Result string
 	Received                                   int64
 	Acknowledged                               bool
@@ -188,13 +202,17 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 		if prev == "idle" {
 			res, e = db.Exec("INSERT OR IGNORE INTO execution VALUES(1,?,?)", next, string(b))
 		} else {
-			res, e = db.Exec("UPDATE execution SET phase=?,receipt=? WHERE id=1 AND phase=?", next, string(b), prev)
+			res, e = db.Exec("UPDATE execution SET phase=?,receipt=? WHERE id=1 AND phase=? AND receipt=?", next, string(b), prev, raw)
 		}
 		if e != nil {
 			return false
 		}
 		n, _ := res.RowsAffected()
-		return n == 1 && writeReport(path, r) == nil
+		if n != 1 {
+			return false
+		}
+		raw = string(b)
+		return writeReport(path, r) == nil
 	}
 	token := os.Getenv("DEVLOOP_CONSUMER")
 	if writeReport(path, r) != nil {
@@ -203,6 +221,14 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 	for ctx.Err() == nil {
 		switch r.Phase {
 		case "idle":
+			if mode == "orca-smoke" {
+				r.Marker = "DEVLOOP_" + rand.Text()
+				r.Key += ":" + r.Marker
+				if !save("pending", "", "unknown") {
+					return 2
+				}
+				continue
+			}
 			if mode == "replay" {
 				reason := readLabelEvent(ctx, c)
 				if reason == "event_unavailable" {
@@ -244,7 +270,7 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 				r.Reason = "relay_unavailable"
 			}
 		case "pending":
-			count, ok := matches(ctx, c, r)
+			count, ok := c.executor().matches(ctx, r)
 			if !ok {
 				r.Reason = "catalog_unavailable"
 				break
@@ -256,7 +282,10 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 				}
 				return 3
 			}
-			reason := eligible(ctx, c)
+			reason := ""
+			if mode != "orca-smoke" {
+				reason = eligible(ctx, c)
+			}
 			if reason == "github_unavailable" {
 				r.Reason = reason
 				break
@@ -270,22 +299,52 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 			if ctx.Err() != nil {
 				break
 			}
-			if !save("starting", "create_uncertain", "unknown") {
+			msg := prompt
+			if mode == "orca-smoke" {
+				msg = smokePrompt(r.Marker)
+			}
+			r.prepareStart(c, msg)
+			if !save("starting", r.Reason, "unknown") {
 				return 2
 			}
-			if !launch(ctx, c, &r, prompt, false) {
+			if mode == "orca-smoke" {
+				continue
+			}
+			if !c.executor().launch(ctx, &r, msg, false) {
 				return 3
 			}
 			if !save("bound", "", "unknown") {
 				return 2
 			}
 			continue
-		case "starting", "stopped":
+		case "starting":
+			if mode != "orca-smoke" || !r.resumable() {
+				return 3
+			}
+			if r.Mode != mode || r.Marker == "" || r.Key != fmt.Sprintf("%d:%d:1:smoke:initial:%s", c.Repository, c.Issue, r.Marker) {
+				r.RecoveryIssue = "invalid_smoke_identity"
+				save("starting", r.Reason, "unknown")
+				return 3
+			}
+			c.checkpoint = func(reason string) bool { r.RecoveryIssue = ""; return save("starting", reason, "unknown") }
+			if !c.executor().launch(ctx, &r, smokePrompt(r.Marker), false) {
+				if r.resumable() {
+					r.RecoveryIssue = "execution_unconfirmed"
+					save("starting", r.Reason, "unknown")
+				}
+				return 3
+			}
+			r.RecoveryIssue = ""
+			if !save("bound", "", "unknown") {
+				return 2
+			}
+			continue
+		case "stopped":
 			return 3
 		case "passed":
 			return 0
 		case "bound":
-			result, reason := observe(ctx, c, &r)
+			result, reason := c.executor().completed(ctx, &r, prompt, nil)
 			if result == "passed" {
 				if !save("passed", "", "passed") {
 					return 2
@@ -297,6 +356,9 @@ func run(db *sql.DB, c Config, mode, path string, budget, poll time.Duration) in
 					return 2
 				}
 				return 3
+			}
+			if mode == "orca-smoke" && reason != r.Reason && !save("bound", reason, "unknown") {
+				return 2
 			}
 			r.Reason = reason
 		default:

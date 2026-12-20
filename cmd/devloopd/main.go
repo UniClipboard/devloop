@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
@@ -29,6 +30,11 @@ type Scope struct {
 }
 
 type Config struct {
+	Roles        *rolePolicy          `json:",omitempty"`
+	OrcaVerifier *orcaVerifierProfile `json:",omitempty"`
+	checkoutHead string
+	Backend      string `json:",omitempty"`
+	checkpoint   func(string) bool
 	resourceHome string
 	gateKey      ed25519.PrivateKey
 	Verifier     string                 `json:",omitempty"`
@@ -63,8 +69,33 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 	if !dispatch && !dispatchRelay && (c.Issue <= 0 || c.Operator != 0) {
 		return "invalid scope, state, mode or consumer credential"
 	}
+	if c.Backend != "" && c.Backend != "orca" {
+		return "unknown execution backend"
+	}
+	liveFixture := mode == "dispatch-fixture" && c.Backend == "orca" && os.Getenv("DEVLOOP_ORCA_CANCEL_SMOKE") == "1" && c.Relay == "" && validEndpoint(c.FixtureAPI, true)
+	if c.Roles != nil && (!gates || c.Backend != "orca" || c.OrcaVerifier == nil || !c.Roles.configured()) {
+		return "invalid role policy"
+	}
+	if c.OrcaVerifier != nil {
+		v := c.OrcaVerifier
+		if !gates || !filepath.IsAbs(v.CLI) || v.Workspace == "" || v.Workspace == c.Workspace || c.Verifier == "" || c.Verifier == c.Agent || c.agentForTier("verifier") != c.Verifier || os.Getenv("DEVLOOP_LEGACY_SESSION") != "" || os.Getenv("DEVLOOP_LEGACY_TURN") != "" {
+			return "invalid isolated Orca verifier"
+		}
+	}
+	if c.Backend == "orca" {
+		managed := gates && c.OrcaVerifier != nil
+		if (!managed && !liveFixture && mode != "dispatch" && mode != "orca-smoke") || (!managed && c.Verifier != "") || c.Relay != "" || (!liveFixture && c.FixtureAPI != "") || c.Machine != "local" || c.Workspace == "" || c.Agent == "" || len(c.CLI) != 1 || !filepath.IsAbs(c.CLI[0]) || report == "" || budget <= 0 || poll <= 0 {
+			return "invalid local Orca profile"
+		}
+	}
+	if mode == "orca-smoke" {
+		if c.Backend != "orca" || c.EventID != 0 || c.Installation != 0 || c.HookID != 0 {
+			return "invalid Orca smoke profile"
+		}
+		return ""
+	}
 	if dispatch {
-		if c.Operator <= 0 || c.Issue != 0 || c.Label != "devloop" || c.Installation != 0 || c.EventID != 0 {
+		if c.Operator <= 0 || c.Issue < 0 || (c.Issue > 0 && c.Backend != "orca") || c.Label != "devloop" || c.Installation != 0 || c.EventID != 0 {
 			return "invalid dispatch scope"
 		}
 		hasRelay := c.Relay != ""
@@ -131,7 +162,7 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 		return "invalid worker profile"
 	}
 	if fixture {
-		if !validEndpoint(c.FixtureAPI, true) || os.Getenv("DEVLOOP_GITHUB") != "" || filepath.Base(c.CLI[0]) != "fake-lody" {
+		if !validEndpoint(c.FixtureAPI, true) || os.Getenv("DEVLOOP_GITHUB") != "" || (!liveFixture && filepath.Base(c.CLI[0]) != "fake-lody") {
 			return "fixture requires isolated loopback services and fake-lody"
 		}
 	} else if c.FixtureAPI != "" || (c.Installation > 0 && os.Getenv("DEVLOOP_GITHUB") == "") || os.Getenv("LODY_SESSION_ID") != "" {
@@ -158,9 +189,22 @@ func main() {
 	allowTestOverride := flag.Bool("allow-test-override", false, "enable loopback /api/v1/__test__/datasource override")
 	deviceFile := flag.String("device", "", "device credentials JSON file for sync mode")
 	syncOnce := flag.Bool("once", false, "run one sync push cycle and exit (sync mode)")
+	stop := flag.Int("stop-issue", 0, "stop one withdrawn dispatch and exit")
 	flag.Parse()
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "stop-issue" && (*stop <= 0 || (flag.Arg(0) != "dispatch" && flag.Arg(0) != "dispatch-fixture")) {
+			fmt.Fprintln(os.Stderr, "invalid stop target")
+			os.Exit(2)
+		}
+	})
 	fail := func(reason string) { fmt.Fprintln(os.Stderr, reason); os.Exit(2) }
 	mode := flag.Arg(0)
+	if mode == "orca-role" {
+		if flag.NArg() != 1 || serveRole(*config, *state) != nil {
+			fail("role unavailable")
+		}
+		return
+	}
 	if mode == "sync" {
 		if flag.NArg() != 1 {
 			fail("invalid sync arguments")
@@ -190,6 +234,9 @@ func main() {
 	if err != nil || json.Unmarshal(raw, &c) != nil || flag.NArg() != 1 {
 		fail("invalid scope, state, mode or consumer credential")
 	}
+	if c.Roles != nil && !c.Roles.installed(*config, os.Geteuid()) {
+		fail("unprotected role deployment")
+	}
 	if reason := validateConfig(mode, c, *state, *report, *budget, *poll, *parallel, *listen); reason != "" {
 		fail(reason)
 	}
@@ -210,6 +257,20 @@ func main() {
 			fail("use a distinct JSON report path")
 		}
 	}
+	if *stop > 0 {
+		uri := url.URL{Scheme: "file", Path: path}
+		db, err := sql.Open("sqlite", uri.String()+"?mode=rw&_pragma=busy_timeout(5000)")
+		if err != nil {
+			fail("storage unavailable")
+		}
+		defer db.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), min(*budget, 90*time.Second))
+		defer cancel()
+		if err := stopIssue(ctx, db, c, *report, *stop, nil); err != nil {
+			fail(err.Error())
+		}
+		return
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		fail("cannot open state")
@@ -221,7 +282,15 @@ func main() {
 		fail("storage unavailable")
 	}
 	db.SetMaxOpenConns(1)
-	identity, _ := json.Marshal([]any{mode, c})
+	profile := c
+	if c.Roles != nil {
+		// The candidate becomes known only after Gate 2. Bind it separately
+		// once the App confirms the exact review scope.
+		roles := *c.Roles
+		roles.PR, roles.CheckRevision, roles.Head, roles.Base, roles.Gate2 = 0, 0, "", "", ""
+		profile.Roles = &roles
+	}
+	identity, _ := json.Marshal([]any{mode, profile})
 	_, err = db.Exec("CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY, identity TEXT); INSERT OR IGNORE INTO profile VALUES(1,?)", string(identity))
 	var saved string
 	if err != nil || db.QueryRow("SELECT identity FROM profile WHERE id=1").Scan(&saved) != nil {

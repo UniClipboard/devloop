@@ -22,24 +22,7 @@ type intakeOffer struct {
 func scan(ctx context.Context, c Config) (map[int]intakeOffer, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	args := []string{}
-	if c.FixtureAPI != "" {
-		var snapshot json.RawMessage
-		if request(ctx, "GET", c.FixtureAPI+"/scan", "", &snapshot) != 200 {
-			return nil, fmt.Errorf("fixture scan")
-		}
-		file, err := os.CreateTemp("", "devloop-scan-*.json")
-		if err != nil {
-			return nil, err
-		}
-		defer os.Remove(file.Name())
-		_, err = file.Write(snapshot)
-		if closeErr := file.Close(); err != nil || closeErr != nil {
-			return nil, fmt.Errorf("cannot stage offline snapshot")
-		}
-		args = append(args, "--fixture", file.Name())
-	}
-	args = append(args, "scan")
+	args := []string{"scan"}
 	if c.Issue > 0 {
 		args = append(args, "--intake", strconv.Itoa(c.Issue))
 	}
@@ -49,7 +32,7 @@ func scan(ctx context.Context, c Config) (map[int]intakeOffer, error) {
 		Revision *int
 		Actions  []string
 	}
-	if err := policy(ctx, c, &rows, args...); err != nil || rows == nil {
+	if err := issuePolicy(ctx, c, &rows, args...); err != nil || rows == nil {
 		return nil, fmt.Errorf("invalid scan result")
 	}
 	offers := map[int]intakeOffer{}
@@ -69,6 +52,26 @@ func scan(ctx context.Context, c Config) (map[int]intakeOffer, error) {
 		}
 	}
 	return offers, nil
+}
+
+func issuePolicy(ctx context.Context, c Config, result any, args ...string) error {
+	if c.FixtureAPI != "" {
+		var snapshot json.RawMessage
+		if request(ctx, "GET", c.FixtureAPI+"/scan", "", &snapshot) != 200 {
+			return fmt.Errorf("fixture scan")
+		}
+		file, err := os.CreateTemp("", "devloop-scan-*.json")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(file.Name())
+		_, err = file.Write(snapshot)
+		if closeErr := file.Close(); err != nil || closeErr != nil {
+			return fmt.Errorf("cannot stage offline snapshot")
+		}
+		args = append([]string{"--fixture", file.Name()}, args...)
+	}
+	return policy(ctx, c, result, args...)
 }
 
 func policy(ctx context.Context, c Config, result any, args ...string) error {

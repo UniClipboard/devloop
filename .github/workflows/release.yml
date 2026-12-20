@@ -9,6 +9,7 @@ on:
       - 'internal/workflow/**/*.go'
       - 'internal/policy/**/*.go'
       - 'internal/resource/**'
+      - 'internal/devhome/**'
       - 'e2e/resources*.sh'
       - 'e2e/policy.py'
       - 'e2e/artifacts.py'
@@ -25,6 +26,7 @@ on:
       - 'internal/workflow/**/*.go'
       - 'internal/policy/**/*.go'
       - 'internal/resource/**'
+      - 'internal/devhome/**'
       - 'e2e/resources*.sh'
       - 'e2e/policy.py'
       - 'e2e/artifacts.py'
@@ -52,6 +54,7 @@ jobs:
       - run: python3 e2e/gates.py
       - run: python3 e2e/policy.py
       - run: sh e2e/resources.sh
+      - run: sh e2e/resources-preflight.sh
       - run: python3 e2e/artifacts.py
       - run: python3 e2e/statelog.py
       - name: Build release files

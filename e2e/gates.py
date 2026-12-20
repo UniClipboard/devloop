@@ -20,7 +20,7 @@ def fake(args):
     if op == "create":
         assert (
             "--parent" not in args
-            and args[args.index("--repo") + 1] == "example/project"
+            and args[args.index("--repo") + 1] == os.environ["GITHUB_REPOSITORY"]
         )
         assert args[args.index("--title") + 1] == "#1 [Export [CSV] $HOME]"
         agent = args[args.index("--agent-config") + 1]

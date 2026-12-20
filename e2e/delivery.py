@@ -4,6 +4,7 @@
 import base64
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,6 +13,7 @@ import tempfile
 
 
 def transport(a):
+    repo = os.environ["GITHUB_REPOSITORY"]
     directory = Path(__file__).parent
     state = directory / "issue.json"
     issue = json.loads(state.read_text())
@@ -38,7 +40,7 @@ def transport(a):
 
         if action("transition")["integrate"]:
             action("integrate")
-        return "https://github.com/example/project/actions/runs/8"
+        return f"https://github.com/{repo}/actions/runs/8"
     if a[:2] == ["run", "watch"]:
         assert a[2] == "8"
         return
@@ -69,7 +71,7 @@ def transport(a):
                 dict(
                     state="SUCCESS",
                     workflowName="PR checks",
-                    detailsUrl="https://github.com/example/project/actions/runs/9/job/1",
+                    detailsUrl=f"https://github.com/{repo}/actions/runs/9/job/1",
                 )
             ],
         )
@@ -160,8 +162,10 @@ def transport(a):
     if "--jq" in a:
         return "worker" if a[1] == "user" else base
     path = a[-1]
-    if path == "repos/example/project":
-        return dict(default_branch="main")
+    if path == f"repos/{repo}":
+        return dict(default_branch="main", id=9, full_name=repo)
+    if path == f"repos/{repo}/actions/variables/DEVLOOP_GATE_PUBLIC_KEY":
+        return dict(value=(directory / "public.pem").read_text())
     if (directory / "next.json").exists():
         following = json.loads((directory / "next.json").read_text())
         if "issues?state=open" in path:
@@ -174,7 +178,7 @@ def transport(a):
             return [[dict(number=1, repository_url=following["repository_url"])]]
     if "issues?state=all" in path:
         return [[issue] if issue else []]
-    if path == "repos/example/project/branches/main":
+    if path == f"repos/{repo}/branches/main":
         return dict(
             protection=dict(
                 required_status_checks=dict(
@@ -198,7 +202,7 @@ def transport(a):
         return dict(
             changed_files=1,
             body=os.getenv("TEST_PR_BODY", ""),
-            head=dict(sha=head, ref="change", repo=dict(full_name="example/project")),
+            head=dict(sha=head, ref="change", repo=dict(full_name=repo)),
             base=dict(ref="main"),
             user=dict(login="worker"),
         )
@@ -234,10 +238,12 @@ def transport(a):
     )
 
 
-def exercise(binary, gates=None, *, filename="fix.go"):
+def exercise(binary, gates=None, *, filename="fix.go", repo="example/project"):
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder)
         gh = home / "gh"
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+", repo):
+            raise ValueError("invalid test repository")
         shutil.copyfile(__file__, gh)
         gh.chmod(0o700)
         work = home / "source"
@@ -245,7 +251,7 @@ def exercise(binary, gates=None, *, filename="fix.go"):
         env = dict(
             os.environ,
             PATH=folder + os.pathsep + os.environ["PATH"],
-            GITHUB_REPOSITORY="example/project",
+            GITHUB_REPOSITORY=repo,
             GITHUB_ACTOR="worker",
             BINARY=str(binary),
             TEST_PATH=filename,
@@ -268,7 +274,7 @@ def exercise(binary, gates=None, *, filename="fix.go"):
 
         def cli(*args, ok=True):
             p = subprocess.run(
-                [binary, "--repo", "example/project", *args]
+                [binary, "--repo", repo, *args]
                 if args[0] != "action"
                 else [binary, *args],
                 cwd=work,
@@ -279,7 +285,7 @@ def exercise(binary, gates=None, *, filename="fix.go"):
             assert (p.returncode == 0) == ok, (args, p.stdout, p.stderr)
             return json.loads(p.stdout)
 
-        remote = home / "example/project.git"
+        remote = home / (repo + ".git")
         git("init", "-q", "--bare", "-b", "main", remote)
         git("init", "-q", "-b", "main")
         git("config", "user.name", "Sample")

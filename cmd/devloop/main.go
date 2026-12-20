@@ -24,6 +24,7 @@ GitHub workflow bus:
   receipts  Publish gate evidence to GitHub Artifacts or an issue branch
   l1        Start or finish a small single-worker change
   recover   Request one verified automatic unblock
+  enrollment   Check for confirmed App history before local withdrawal
   gate-status  Check the current candidate and worker eligibility
   check-escalation  Classify changed files and detect required review
   resource  Discover, reserve and run on private execution hosts
@@ -169,7 +170,7 @@ func run(args []string) (any, error) {
 			return "Usage: devloop recover NUMBER\nRequest one revision-bound unblock for a verified dependency, capability or proof. Leave manual holds intact. Inspect pending requests before retrying.", nil
 		}
 		return workflow.Run(repo, fixture, cmd, args)
-	case "gate-status", "status", "summary", "next", "reconcile":
+	case "enrollment", "gate-status", "status", "summary", "next", "reconcile":
 		if help {
 			return "Usage: devloop " + cmd + " NUMBER\nRead verified App events. Use summary for handoff, status for details, next for possible actions, reconcile for drift. Stop on holds or stale ownership. No writes.", nil
 		}

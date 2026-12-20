@@ -199,6 +199,10 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 			return c.recover(n)
 		}
 		issue := c.read(n)
+		if cmd == "enrollment" {
+			require(issue["history"] != nil && issue["labels"] != nil && issue["state"] == "open" && issue["pull_request"] == nil, "incomplete issue")
+			return object{"number": n, "withdrawn": !one("devloop", labels(issue)...) && len(c.events(issue)) == 0}
+		}
 		r := c.inspect(issue)
 		switch cmd {
 		case "gate-status":

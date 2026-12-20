@@ -134,3 +134,55 @@ L3 candidate with an expired lease. No live session or hosted workflow
 is exercised. Next, rehearse in an explicitly selected test repository
 and workspace. Verify actual source isolation, session completion, the
 App event and manual L3 integration separately.
+
+## Managed Orca verification
+
+Use this opt-in path only for a single issue in `gates` mode. Keep the service
+profile, signing key, resource policy and state outside all agent checkouts.
+The service must be able to read the repository ID and the repository Actions
+variable through `gh api`. Supply the same public PEM in
+`DEVLOOP_GATE_PUBLIC_KEY`. Missing access, a different repository or a key
+mismatch stops the service before launch. The App independently checks the
+signature using its configured key.
+
+Add these fields to the single-issue profile above. The command is an example
+for a synthetic text fixture. Supply trusted commands for each required Gate 3
+profile and a service-owned `resources.toml` beside the profile.
+
+```json
+{
+  "Verifier": "codex",
+  "OrcaVerifier": {
+    "CLI": "/opt/bin/orca",
+    "Workspace": "isolated-verifier-repository-id",
+    "Commands": {"sample": ["/usr/bin/grep", "-q", "^hello$", "sample.txt"]}
+  }
+}
+```
+
+Use a dedicated local Orca installation with an isolated read-only verifier
+profile. Provision the exact candidate object in its repository and both
+commits in the service clone. The service creates a fresh worktree at the
+candidate, skips setup and checks the catalog, Git status, role, session,
+request and complete two-message history. The agent reviews the plan and
+text diff without tools. Binary, invalid UTF-8, over 48,000 bytes of diff,
+visual evidence requirements and missing resource plans are unsupported.
+Keep the standard implementation settings for Lody. For Orca implementation
+use a separate local repository ID and agent with the Orca backend.
+
+The operator must enforce OS isolation. A local CLI and different chat IDs
+cannot prove credential or filesystem separation. Do not enable this profile
+if either agent can read the key, alter service state or control the other
+agent. Run candidate code only on isolated authorized resources. Keep the
+signer free of candidate code execution. Protect the resource controller,
+command dependencies and repository grants from candidate writes.
+
+The Orca path requires an active lease, matching owner and candidate author,
+a managed implementation turn for the current generation and a matching
+Gate 2 digest. It rejects legacy pins and cannot adopt an ordinary dispatch
+chat. Follow the authorized repair path if provenance is missing. A pass
+requires a fresh controller run for every Gate 3 profile. The service checks
+both turns again and rechecks the App snapshot before signing. A failed
+resource run leaves the candidate unverified. Restart with the same state
+to reuse the managed turn and run fresh checks. Inspect ambiguous launches
+manually. Never change the database to manufacture a binding.

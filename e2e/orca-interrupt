@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Forward live CLI calls. Pause only on reads or inject a recorded fault."""
+
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+cmd = sys.argv[1:]
+op = " ".join(cmd[:2])
+with open("calls", "a") as log:
+    print(op, file=log)
+fault = Path("fault").read_text()
+if fault == "offline":
+    sys.exit(1)
+if fault == "agent-exit" and op == "agent wait":
+    row = json.loads(Path("live.json").read_text())
+    print(
+        json.dumps(
+            dict(
+                ok=True,
+                result=dict(
+                    requestId=cmd[2],
+                    orcaSessionId=row["SessionID"],
+                    status="done",
+                    turn="own",
+                    outcome="error",
+                ),
+            )
+        )
+    )
+    sys.exit(0)
+if fault and op in ("worktree list", "agent wait"):
+    row = json.loads(Path("live.json").read_text())
+    if fault in (row["Phase"], row["Reason"]):
+        parent = os.getppid()
+        Path("paused").touch()
+        while os.getppid() == parent:
+            time.sleep(0.02)
+        sys.exit(1)
+cli = Path("cli").read_text()
+os.execv(cli, [cli, *cmd])

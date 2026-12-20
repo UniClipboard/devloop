@@ -3,6 +3,7 @@
 
 import argparse
 import concurrent.futures
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -34,6 +35,58 @@ def git(*args):
     return subprocess.check_output(["git", *args])
 
 
+SCOPE = {
+    "verify": "Full candidate tree of tracked regular files, including unchanged files and any tracked secrets. Excludes local edits, untracked files (including ignored files), Git metadata and history. Links and submodules unsupported.",
+    "run": "Full working tree of tracked regular files, including unchanged files, any tracked secrets and current edits. Excludes deletions, untracked files (including ignored files), Git metadata and history. Links and submodules unsupported.",
+}
+
+
+def valid_grant(grant):
+    if isinstance(grant, str):
+        return Path(grant).is_absolute()
+    return (
+        isinstance(grant, dict)
+        and grant.keys() == {"path", "host", "mode", "expires"}
+        and isinstance(grant["path"], str)
+        and Path(grant["path"]).is_absolute()
+        and isinstance(grant["host"], str)
+        and isinstance(grant["mode"], str)
+        and grant["mode"] in SCOPE
+        and isinstance(grant["expires"], datetime)
+        and grant["expires"].tzinfo is not None
+    )
+
+
+def authorization(node, common, mode, includes=False):
+    if node["transport"] == "local":
+        return "local", None
+    reason = "unauthorized"
+    for grant in node.get("repositories", []):
+        if isinstance(grant, str):
+            if grant == common:
+                return "authorized", None
+        elif grant["path"] == common:
+            if grant["host"] != node["host"] or grant["mode"] != mode or includes:
+                if reason != "expired":
+                    reason = "scope_mismatch"
+            elif grant["expires"] <= datetime.now(timezone.utc):
+                reason = "expired"
+            else:
+                return "authorized", grant["expires"].isoformat()
+    return reason, None
+
+
+def recheck(args, name, node):
+    current = inventory(args.config).get(name)
+    if current != {k: v for k, v in node.items() if k != "python"}:
+        sys.exit(f"{name}: inventory changed, repeat preflight")
+    status, _ = authorization(
+        current, args.common, args.action, getattr(args, "include", [])
+    )
+    if status not in ("authorized", "local"):
+        sys.exit(f"{name}: {status}")
+
+
 def inventory(path):
     if not path.exists():
         sys.exit("Run devloop resource init first")
@@ -51,10 +104,7 @@ def inventory(path):
             node.keys()
             - {"transport", "host", "max_load", "computer_use", "repositories"}
             or not isinstance(node.get("repositories", []), list)
-            or not all(
-                isinstance(r, str) and Path(r).is_absolute()
-                for r in node.get("repositories", [])
-            )
+            or not all(valid_grant(r) for r in node.get("repositories", []))
             or not isinstance(node.get("computer_use", False), bool)
             or transport not in ("local", "ssh")
             or (transport == "local" and "host" in node)
@@ -274,14 +324,70 @@ def placement(state, requirements):
 def matrix(args, nodes, states, profiles):
     hosts = sorted(states, key=lambda n: states[n].get("ratio", math.inf))
     choices = {}
+    report = []
     for profile in profiles:
         options = {}
+        details = {}
         for name in hosts:
             job = placement(states[name], profile["requires"])
+            if args.action != "match":
+                node = nodes[name]
+                auth, expires = authorization(node, args.common, args.mode)
+                reason = states[name]["state"]
+                if reason == "ready" and job is None:
+                    reason = "capability_missing"
+                if auth not in ("authorized", "local"):
+                    job = None
+                    if reason == "ready":
+                        reason = auth
+                details[name] = dict(
+                    transport=node["transport"],
+                    state=states[name]["state"],
+                    authorization=auth,
+                    expires=expires,
+                    computer_use_authorized=node.get("computer_use", False),
+                    scope_id=hashlib.sha256(
+                        json.dumps(
+                            [
+                                args.common,
+                                name,
+                                node.get("host"),
+                                args.mode,
+                                SCOPE[args.mode],
+                            ]
+                        ).encode()
+                    ).hexdigest(),
+                    reason=reason,
+                )
             if job is not None:
                 job["env"]["DEVLOOP_RESOURCE_NODE"] = name
                 options[name] = job
         choices[profile["id"]] = options
+        if args.action != "match":
+            report.append(
+                dict(
+                    id=profile["id"],
+                    gates=profile["applies_to"],
+                    requires=profile["requires"],
+                    nodes=details,
+                )
+            )
+            if not options:
+                print(
+                    profile["id"],
+                    {n: d["reason"] for n, d in details.items()},
+                    file=sys.stderr,
+                )
+    if args.action == "preflight":
+        result = dict(
+            mode=args.mode,
+            scope=SCOPE[args.mode],
+            profiles=report,
+            ready=all(choices.values()),
+        )
+        if not args.claim or not result["ready"]:
+            print(json.dumps(result), file=sys.stderr if args.claim else sys.stdout)
+        return 0 if result["ready"] else 75
     if args.action == "match":
         return 0 if all(choices.values()) else 75
 
@@ -309,6 +415,7 @@ def matrix(args, nodes, states, profiles):
             job.update(argv=commands[profile], collect=True, digest=digest)
             try:
                 with source.open("rb") as stream:
+                    recheck(args, name, nodes[name])
                     code = dispatch(nodes[name], job, stream, args.out / profile)
             except (
                 OSError,
@@ -385,16 +492,24 @@ def main():
         verify.add_argument("--" + field, required=True)
     verify.add_argument("--commands", type=Path, required=True)
     verify.add_argument("--out", type=Path, required=True)
+    check = sub.add_parser(
+        "preflight",
+        help="check Gate 2 and 3 before claim: --base SHA [--node NAME] [--mode verify|run] -- PATH...",
+    )
+    check.add_argument("--node")
+    check.add_argument("--mode", choices=SCOPE, default="verify")
+    check.add_argument("--claim", action="store_true")
     if os.environ.get("DEVLOOP_RESOURCE_PLAN"):
         sub.add_parser(
             "match", help="check dispatcher placement without executing jobs"
         )
     args = parser.parse_args()
-    if args.action in ("verify", "match"):
+    if args.action in ("verify", "match", "preflight"):
         profiles = json.loads(os.environ.get("DEVLOOP_RESOURCE_PLAN") or "[]")
         if not profiles:
             parser.error("No verification plan")
         if args.action == "verify":
+            args.mode = "verify"
             args.out = args.out.absolute()
             args.commands = args.commands.absolute()
     if args.action == "run" and args.out:
@@ -411,19 +526,17 @@ def main():
     nodes = inventory(config)
     if args.action == "reserve":
         return reserve(args.node, nodes.get(args.node))
-    if args.action in ("run", "verify"):
+    if getattr(args, "node", None):
+        if args.node not in nodes:
+            sys.exit("Unknown node")
+        nodes = {args.node: nodes[args.node]}
+    if args.action in ("run", "verify", "preflight"):
         os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\n")))
         common = Path(
             os.fsdecode(git("rev-parse", "--git-common-dir").rstrip(b"\n"))
         ).resolve()
-        nodes = {
-            name: node
-            for name, node in nodes.items()
-            if node["transport"] == "local"
-            or str(common) in node.get("repositories", [])
-        }
-        if not nodes:
-            sys.exit("No host authorized for this repository")
+        args.common = str(common)
+        args.config = config
     if args.action == "run":
         if args.argv[:1] == ["--"]:
             args.argv.pop(0)
@@ -431,8 +544,13 @@ def main():
             parser.error("Expected -- COMMAND [ARG ...]")
         if args.out and args.out.exists():
             parser.error("--out must be a new directory")
-        if args.node:
-            nodes = {n: v for n, v in nodes.items() if n == args.node}
+        for name, node in list(nodes.items()):
+            auth, _ = authorization(node, args.common, "run", args.include)
+            if auth not in ("authorized", "local"):
+                print(f"{name}: {auth} for run source transfer", file=sys.stderr)
+                del nodes[name]
+        if not nodes:
+            return 75
         kind = args.kind
         if args.resource:
             category = next(
@@ -441,7 +559,7 @@ def main():
             if not category or (kind and category != kind):
                 parser.error("Use the resource alias from devloop resource list")
             kind = category
-    elif args.action in ("match", "verify"):
+    elif args.action in ("match", "verify", "preflight"):
         kind = sorted({cap for p in profiles for cap in p["requires"] if cap in KINDS})
     else:
         kind = "all"
@@ -451,7 +569,7 @@ def main():
         )
     if args.action == "list":
         return show(nodes, states, args.json)
-    if args.action in ("match", "verify"):
+    if args.action in ("match", "verify", "preflight"):
         return matrix(args, nodes, states, profiles)
     return schedule(args, nodes, states)
 
@@ -500,6 +618,7 @@ def show(nodes, states, as_json):
 
 def schedule(args, nodes, states):
     digest = None
+    declined = set()
     with tempfile.TemporaryFile() as stream:
         for name in sorted(states, key=lambda n: states[n].get("ratio", math.inf)):
             state = states[name]
@@ -530,6 +649,7 @@ def schedule(args, nodes, states):
                 )
             if digest is None:
                 digest = snapshot(stream, args.include)
+            recheck(args, name, node)
             print(f"Trying {name}", file=sys.stderr)
             result = dispatch(
                 node,
@@ -547,7 +667,12 @@ def schedule(args, nodes, states):
             )
             if result is not None:
                 return result
-    print("No matching idle host. Check devloop resource list", file=sys.stderr)
+            declined.add(name)
+    for name, state in states.items():
+        reason = state["state"]
+        if reason == "ready":
+            reason = "declined" if name in declined else "capability_missing"
+        print(f"{name}: {reason}", file=sys.stderr)
     return 75
 
 

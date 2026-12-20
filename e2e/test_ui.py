@@ -190,8 +190,12 @@ print(json.dumps({"ok": True, "workspaces": [
         code, added_repo = call("POST", f"/api/v1/projects/{proj_id}/repos", {"fullName": "example-org/mobile"})
         assert code == 201 and added_repo["name"] == "mobile"
 
+        # A lost create response supplies no session or turn. Neither action can
+        # prove the execution identity, so the task must remain in attention.
+        code, _ = call("POST", "/api/v1/tasks/43/resolve", {"action": "rebind"})
+        assert code == 409
         code, _ = call("POST", "/api/v1/tasks/43/resolve", {"action": "stop"})
-        assert code == 200
+        assert code == 409
 
         code, created = call(
             "POST",
@@ -203,7 +207,7 @@ print(json.dumps({"ok": True, "workspaces": [
         code, snap2 = call("GET", "/api/v1/workspace")
         by_id2 = {t["id"]: t for t in snap2["tasks"]}
         assert snap2["daemon"]["paused"] is True
-        assert by_id2[43]["group"] == "completed"
+        assert by_id2[43]["group"] == "attention"
         assert len(snap2["projects"][0]["repos"]) == 2
         checks.append({"check": "sqlite_mutations_and_multirepo", "passed": True})
 
