@@ -28,6 +28,8 @@ the binary digest, marker and check results. The adjacent files are private.
 
 ## Direct dispatch
 
+For default multi-turn dispatch and explicit single-step operation, see [Direct Orca continuation](advance.md).
+
 Start from [the direct profile](../examples/dispatch-direct.json). Set
 `Backend` to `orca`, `Machine` to `local`, `Workspace` to the local Orca
 repository ID, `Agent` to the chat agent ID and `CLI` to an array containing
@@ -46,8 +48,8 @@ request ID in `UserTurnID`. An interrupted start retains its reservation during 
 
 A successful observation requires the original request, an exclusive successful
 turn, a unique matching local chat and complete history with the original prompt
-and a final reply. Ambiguous, truncated or unavailable evidence cannot establish
-completion. Resume a bound wait using the same profile and database. The
+and a final reply. For direct continuation, a limited history must include the current prompt and reply.
+Ambiguous or unavailable evidence cannot establish completion. Resume a bound wait using the same profile and database. The
 daemon never resends on a timeout. A reply alone grants no lease and cannot
 prove delivery. The repository workflow still controls closure and release.
 

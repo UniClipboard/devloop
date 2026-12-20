@@ -73,11 +73,11 @@ func (t *intake) save(db *sql.DB, path, prev string, limit int) error {
 	}
 	query := "UPDATE intake SET phase=?,receipt=? WHERE issue=? AND phase=?"
 	args := []any{t.Phase, string(b), t.issue, prev}
-	if (prev == "starting" || prev == "bound") && t.persisted != "" {
+	if (prev == "starting" || prev == "bound" || prev == "waiting") && t.persisted != "" {
 		query += " AND receipt=?"
 		args = append(args, t.persisted)
 	}
-	if prev == "pending" && t.Phase == "starting" {
+	if prev == "pending" && t.Phase == "starting" || prev == "waiting" && t.Phase == "bound" && t.Advance != nil {
 		query += " AND (SELECT count(*) FROM intake WHERE phase IN ('starting','bound')) < (SELECT coalesce(desired, ?) FROM dispatch_limit WHERE id=1)"
 		args = append(args, limit)
 	}
@@ -134,7 +134,7 @@ func receive(ctx context.Context, db *sql.DB, c Config, path string) (bool, bool
 	return true, true, t.save(db, path, "pending", 0)
 }
 
-func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake) error {
+func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake, limit int) error {
 	prev := t.Phase
 	profile := c
 	c.Issue = t.issue
@@ -144,7 +144,13 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 		}
 		return nil
 	}
+	if t.Advance != nil && (t.Advance.Next.After(time.Now()) || t.Reason == "continuation_uncertain") {
+		return nil
+	}
 	state := checkIssue(ctx, c, true)
+	if c.continues(t.Receipt) && state != "label_removed" {
+		return advanceOrca(ctx, db, c, path, t, state, limit)
+	}
 	switch state {
 	case "label_removed":
 		if prev == "bound" {
@@ -228,14 +234,23 @@ func preflight(ctx context.Context, c Config) (intakeOffer, string) {
 	return offer, ""
 }
 
-func (c Config) dispatchPrompt(offer intakeOffer) string {
+func (c Config) continues(r Receipt) bool {
+	// Only a previously explicit opt-in may continue without a new intake marker.
+	return c.Backend == "orca" && (c.AutoAdvance != nil && *c.AutoAdvance || c.AutoAdvance == nil && r.Advance != nil)
+}
+
+func (c Config) dispatchPrompt(offer intakeOffer, r Receipt) string {
 	if c.Backend == "orca" && c.FixtureAPI != "" {
 		if c.Issue == 42 {
 			return "Harmless cancellation exercise. Run sleep 3 ten times as separate shell calls, never combine or background. If I request cancellation stop immediately and reply only with my requested token. Otherwise reply FINISHED. Do nothing else."
 		}
 		return prompt
 	}
-	return intakePrompt(c.Name, c.Issue, offer.Dependencies, c.Verifier != "", c.Backend == "orca")
+	msg := intakePrompt(c.Name, c.Issue, offer.Dependencies, c.Verifier != "", c.Backend == "orca")
+	if c.continues(r) {
+		msg += " Full workflow authorized under repository policy. Complete enrollment and planning, then return control before ready or claim. The daemon will resume this chat for each confirmed step. " + turnRules
+	}
+	return msg
 }
 
 func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, limit int) error {
@@ -259,7 +274,7 @@ func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, li
 	} else if reason := eligible(ctx, c); reason != "" {
 		t.Reason = reason
 	} else if ctx.Err() == nil {
-		msg := c.dispatchPrompt(offer)
+		msg := c.dispatchPrompt(offer, t.Receipt)
 		t.Phase = "starting"
 		t.prepareStart(c, msg)
 		if err := t.save(db, path, "pending", limit); err != nil {
@@ -408,7 +423,7 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 				}
 				if t.Phase == "bound" || t.Phase == "waiting" {
 					observed++
-					if err = reconcile(ctx, db, c, path, t); err != nil && !errors.Is(err, errReservationChanged) {
+					if err = reconcile(ctx, db, c, path, t, limit); err != nil && !errors.Is(err, errReservationChanged) {
 						return 2
 					}
 				}
@@ -418,7 +433,7 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 				return 2
 			}
 			for _, t := range list {
-				if t.Phase == "bound" && c.Verifier != "" {
+				if c.continues(t.Receipt) && (t.Phase == "bound" || t.Phase == "waiting") || t.Phase == "bound" && c.Verifier != "" {
 					activeManaged = true
 					break
 				}
@@ -512,7 +527,7 @@ func recoverIntake(ctx context.Context, db *sql.DB, c Config, path string, t *in
 		if reason != "" {
 			return freezeStart(db, path, t, reason)
 		}
-		msg = c.dispatchPrompt(offer)
+		msg = c.dispatchPrompt(offer, t.Receipt)
 	}
 	return startIntake(ctx, db, c, path, t, msg, 0)
 }

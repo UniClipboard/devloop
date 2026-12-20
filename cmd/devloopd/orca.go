@@ -100,8 +100,13 @@ type orcaHistory struct {
 }
 
 func (b orcaBackend) history(ctx context.Context, r Receipt) (orcaHistory, bool) {
+	h, ok := b.historyWindow(ctx, r)
+	return h, ok && !*h.Limited
+}
+
+func (b orcaBackend) historyWindow(ctx context.Context, r Receipt) (orcaHistory, bool) {
 	var h orcaHistory
-	ok := b.call(ctx, &h, "agent", "read", "orca_session_id:"+r.SessionID, "--limit", "100") && h.OrcaSessionID == r.SessionID && h.Agent == b.Agent && h.Kind == "chat" && h.Source == "chat" && h.Limited != nil && !*h.Limited && h.Entries != nil
+	ok := b.call(ctx, &h, "agent", "read", "orca_session_id:"+r.SessionID, "--limit", "100") && h.OrcaSessionID == r.SessionID && h.Agent == b.Agent && h.Kind == "chat" && h.Source == "chat" && h.Limited != nil && h.Entries != nil
 	return h, ok
 }
 
@@ -198,6 +203,9 @@ func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bo
 	if h, ok := b.history(ctx, *r); !ok || len(h.Entries) != 0 || h.State != "" || !b.checkpoint("send_uncertain") {
 		return false
 	}
+	return b.send(ctx, r, msg) && b.checkpoint("request_accepted")
+}
+func (b orcaBackend) send(ctx context.Context, r *Receipt, msg string) bool {
 	var sent struct {
 		Status  string
 		Receipt struct {
@@ -213,8 +221,11 @@ func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bo
 	if sent.Status != "accepted" || s.Kind != "chat" || s.OrcaSessionID != r.SessionID || s.Chat.SessionID != r.SessionID || s.RequestID == "" || s.RequestID != sent.Mutation.RequestID || s.Delivery != "admitted_submitted" {
 		return false
 	}
+	if r.UserTurnID == s.RequestID {
+		return false
+	}
 	r.UserTurnID = s.RequestID
-	return b.checkpoint("request_accepted")
+	return true
 }
 
 // Bind the persisted launch evidence to this exact blank session. Orca does
@@ -252,9 +263,12 @@ func (b orcaBackend) completed(ctx context.Context, r *Receipt, expected string,
 	if (r.Mode != "gates" && r.Mode != "orca-smoke" && r.Mode != "dispatch" && r.Mode != "dispatch-fixture") || r.SessionID == "" || r.UserTurnID == "" || r.WorktreeID == "" || r.WorktreeIdentity == "" || r.PromptDigest == "" {
 		return "blocked", "missing_identity"
 	}
-	var w struct{ RequestID, OrcaSessionID, Status, Turn, Outcome string }
+	var w orcaWait
 	if !b.call(ctx, &w, "agent", "wait", r.UserTurnID, "--timeout", "2") {
 		return "unknown", "wait_unconfirmed"
+	}
+	if w.Status == "timed_out" {
+		return "unknown", "turn_running"
 	}
 	if w.RequestID != r.UserTurnID || w.OrcaSessionID != r.SessionID || w.Status != "done" || w.Turn != "own" {
 		return "blocked", "unproven_turn"
@@ -265,18 +279,43 @@ func (b orcaBackend) completed(ctx context.Context, r *Receipt, expected string,
 	if !b.unique(ctx, *r, false) {
 		return "unknown", "identity_unconfirmed"
 	}
-	h, ok := b.history(ctx, *r)
+	h, ok := b.historyWindow(ctx, *r)
+	if ok && *h.Limited && (!b.continues(*r) || reply == nil || r.Cancellation != nil || len(h.Entries) < 2) {
+		return "blocked", "history_truncated"
+	}
 	if !ok || h.State != "done" || len(h.Entries) < 2 {
 		return "unknown", "history_unconfirmed"
 	}
 	first, last := h.Entries[0], h.Entries[len(h.Entries)-1]
-	if first.Kind != "message" || first.Role != "user" || fmt.Sprintf("%x", sha256.Sum256([]byte(first.Text))) != r.PromptDigest || last.Kind != "message" || last.Role != "assistant" || strings.TrimSpace(last.Text) == "" {
+	if last.Kind != "message" || last.Role != "assistant" || strings.TrimSpace(last.Text) == "" {
 		return "blocked", "history_mismatch"
 	}
-	for _, entry := range h.Entries[1:] {
-		if entry.Role == "user" {
+	// Orca exposes only a newest-entry window. Match every visible user
+	// message backwards against the journal, including the current prompt.
+	prompts := []string{r.PromptDigest}
+	if r.Advance != nil && b.continues(*r) {
+		prompts = append(prompts, r.Advance.Prompts...)
+	}
+	remaining := len(prompts)
+	for i := len(h.Entries) - 2; i >= 0; i-- {
+		entry := h.Entries[i]
+		if entry.Role != "user" {
+			continue
+		}
+		if remaining == 0 || entry.Kind != "message" || fingerprint(entry.Text) != prompts[remaining-1] {
 			return "blocked", "different_turn"
 		}
+		remaining--
+	}
+	if *h.Limited {
+		if remaining == len(prompts) {
+			return "blocked", "history_truncated"
+		}
+	} else if remaining != 0 || first.Role != "user" {
+		return "blocked", "history_mismatch"
+	}
+	if b.continues(*r) && reply != nil {
+		*reply = strings.TrimSpace(last.Text)
 	}
 	if r.Mode == "orca-smoke" && (len(h.Entries) != 2 || r.Marker == "" || first.Text != smokePrompt(r.Marker) || strings.TrimSpace(last.Text) != r.Marker) {
 		return "failed", "wrong_reply"
