@@ -552,22 +552,40 @@ def exercise_state_logs(devloop: Path):
             run_cmd([devloop, "--repo", repo, *command], cwd=work,
                     env=dict(base_env, DEVLOOP_STATE_PUBLIC_KEY=rsa_pub))
         assert json.loads(state_file.read_text())["issues"]["30"]["history"][:1] == st_cut_now["issues"]["30"]["history"]
+        config = home / ".config/devloop/config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        (config.parent / "state.pem").write_text(rsa_pub)
+        config.write_text('[repositories."example/other"]\nstate_public_key = "state.pem"\n')
+        gates("other_repo", "", "inspection_required")
+        config.write_text('[repositories."Example/Project"]\nstate_public_key = "state.pem"\n')
+        assert status(30, pub_pem="")["state"]["phase"] == phase
+        gates("config", "", phase)
+        gates("env_override", other_pub, "inspection_required")
+        run_cmd([devloop, "--repo", repo, "status", "30"], cwd=work,
+                env=dict(base_env, DEVLOOP_HOME=str(work)), ok=False)
+        (config.parent / "state.pem").unlink()
+        gates("missing_file", "", "inspection_required")
+        config.write_text("[broken")
+        assert "config.toml" in status(30, pub_pem="", ok=False)["error"]
+        config.unlink()
         launchd = "not_run"
         if sys.platform == "darwin":
             # No system executable can be resolved through this PATH.
             stub = bin_dir / "launchctl"
             stub.write_text("#!/bin/sh\nexit 0\n")
             stub.chmod(0o700)
-            (work / "worker.json").write_text(json.dumps(profile))
+            (config.parent / "worker.json").write_text(json.dumps(profile))
             launch_env = dict(HOME=str(home), PATH=str(bin_dir), DEVLOOP_STATE_PUBLIC_KEY=rsa_pub,
                               DEVLOOP_STATE_PRIVATE_KEY=rsa_priv)
-            args = [devloop, "daemon", "start", "--home", work, "--no-ui", "--no-tunnel",
+            args = [devloop, "daemon", "start", "--no-ui", "--no-tunnel",
                     "--devloopd", devloop.with_name("devloopd")]
             for _ in range(2):
                 info = json.loads(run_cmd(args, cwd=work, env=launch_env).stdout)
                 plist = Path(info["plist"])
                 assert plist.is_relative_to(home) and info["driver"] == "launchd"
-                service = plistlib.loads(plist.read_bytes())["EnvironmentVariables"]
+                launch = plistlib.loads(plist.read_bytes())
+                assert launch["WorkingDirectory"] == str(config.parent)
+                service = launch["EnvironmentVariables"]
                 assert service["DEVLOOP_STATE_PUBLIC_KEY"] == rsa_pub
                 assert "DEVLOOP_STATE_PRIVATE_KEY" not in service
                 launch_env.pop("DEVLOOP_STATE_PUBLIC_KEY", None)

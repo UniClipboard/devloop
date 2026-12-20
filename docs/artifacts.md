@@ -167,7 +167,7 @@ authentication:
   using `DEVLOOP_STATE_PRIVATE_KEY` (supports both RSA PKCS#1/PKCS#8 — allowing
   direct reuse of `DEVLOOP_APP_PRIVATE_KEY` — and Ed25519 PKCS#8).
 - Readers verify every link in the chain and every signature using
-  `DEVLOOP_STATE_PUBLIC_KEY` (or the public key derived from
+  `DEVLOOP_STATE_PUBLIC_KEY`, the repository key in `config.toml` (or the public key derived from
   `DEVLOOP_STATE_PRIVATE_KEY` inside the writer). Missing keys, tampered entries,
   broken `prev` chains, wrong repo/issue scopes or duplicate state logs fail
   closed.
@@ -181,19 +181,21 @@ authentication:
    and its sibling `devloop` in a trusted directory. Upgrade standalone CLI
    readers and any separately installed gate or Orca role services too.
 2. Use a dedicated state key pair. Pin the matching public key independently
-   of the target checkout. Set `DEVLOOP_STATE_PUBLIC_KEY` to PEM text or an
-   absolute path to a protected public PEM file readable by the service user.
-   Configure each reader process separately for repositories with different keys.
-   Keep `DEVLOOP_STATE_PRIVATE_KEY` in trusted Actions writer steps only.
-   Check the key pair before enabling transition, integration and review writes.
-3. Set the public key in the service environment. An interactive shell export
-   does not update a running service. For macOS, supply it when installing or
-   refreshing the LaunchAgent with `devloop daemon start`. A refresh preserves
-   the existing public key when omitted and removes the state private key.
-   For PID launches supply the public key on every start. Keep the existing
-   App identity and access settings. The supervisor supplies the public key to
-   dispatch and sync. Sync reads status and summary in process. UI cache data
-   is advisory. Configure independent CLI sessions separately.
+   of the target checkout. Put its public PEM in the private DevLoop directory.
+   Add a case-insensitive repository entry to `~/.config/devloop/config.toml`.
+
+   ```toml
+   [repositories."example/project"]
+   state_public_key = "state.pem"
+   ```
+
+   The path must be relative to the DevLoop directory. Keep
+   `DEVLOOP_STATE_PRIVATE_KEY` in trusted Actions writer steps only.
+3. Run the service and CLI with the same home. An explicit
+   `DEVLOOP_STATE_PUBLIC_KEY` (PEM text or absolute file path) takes precedence.
+   Remove old overrides from the service environment when switching to TOML.
+   A macOS LaunchAgent refresh preserves existing public key overrides.
+   Reload the service after editing its environment.
 4. Run the offline check below before enabling compact writes. Confirm the
    signed revision and phase with `devloop --repo OWNER/REPO status NUMBER`
    under the intended reader identity at authorized cutover. Inspect scan

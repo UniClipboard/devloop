@@ -88,6 +88,9 @@ func policy(ctx context.Context, c Config, result any, args ...string) error {
 	cmd := exec.CommandContext(ctx, filepath.Join(filepath.Dir(exe), name), append([]string{"--repo", c.Name}, args...)...)
 	cmd.WaitDelay = time.Second
 	cmd.Env = policyEnv()
+	if home := os.Getenv("DEVLOOP_HOME"); home != "" {
+		cmd.Env = append(cmd.Env, "DEVLOOP_HOME="+home)
+	}
 	// Only these installed CLI commands replay the signed history.
 	command := args[0]
 	if command == "--fixture" && len(args) > 2 {

@@ -4,10 +4,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/UniClipboard/devloop/internal/attestation"
+	"github.com/UniClipboard/devloop/internal/devhome"
 	"github.com/UniClipboard/devloop/internal/policy"
+	"github.com/pelletier/go-toml/v2"
 )
 
 const (
@@ -58,8 +61,41 @@ func stateSigningKey() []byte {
 	return []byte(pem)
 }
 
-func stateVerifyPublicKey() string {
+func configuredStateKey(repo string) string {
+	home := must(devhome.Resolve(""))
+	path := filepath.Join(home, "config.toml")
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return ""
+	}
+	require(err == nil, "cannot read "+path)
+	var cfg struct {
+		Repositories map[string]struct {
+			StatePublicKey string `toml:"state_public_key"`
+		} `toml:"repositories"`
+	}
+	require(toml.Unmarshal(data, &cfg) == nil, "invalid "+path)
+	var key string
+	for name, entry := range cfg.Repositories {
+		if strings.EqualFold(name, repo) {
+			require(key == "", "duplicate repository in "+path)
+			key = entry.StatePublicKey
+			require(filepath.IsLocal(key), "expected relative state_public_key in "+path)
+		}
+	}
+	if key == "" {
+		return ""
+	}
+	pem := strings.TrimSpace(string(must(os.ReadFile(filepath.Join(home, key)))))
+	require(pem != "", "empty state_public_key in "+path)
+	return pem
+}
+
+func stateVerifyPublicKey(repo string) string {
 	if pub := loadPEM(StatePublicKey()); pub != "" {
+		return pub
+	}
+	if pub := configuredStateKey(repo); pub != "" {
 		return pub
 	}
 	if priv := loadPEM(statePrivateKey); priv != "" {
@@ -67,7 +103,7 @@ func stateVerifyPublicKey() string {
 		require(err == nil && pub != "", "invalid DEVLOOP_STATE_PRIVATE_KEY")
 		return pub
 	}
-	require(false, "missing DEVLOOP_STATE_PUBLIC_KEY")
+	require(false, "missing DEVLOOP_STATE_PUBLIC_KEY or repository state_public_key in config.toml")
 	return ""
 }
 
@@ -83,7 +119,7 @@ func (c *client) verifyStateLog(n int, doc object, expectedFirstPrev string) ([]
 	require(num(doc["v"]) == 1 && str(doc["repo"]) == c.repo && num(doc["issue"]) == n, "state log scope mismatch")
 	entries := rows(doc["entries"])
 	require(len(entries) > 0, "empty state log")
-	pub := stateVerifyPublicKey()
+	pub := stateVerifyPublicKey(c.repo)
 	events := make([]object, 0, len(entries))
 	for idx, entry := range entries {
 		ev := obj(entry["event"])

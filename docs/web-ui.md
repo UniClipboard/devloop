@@ -32,7 +32,7 @@ devloop start --tunnel          # explicitly enable Cloudflare Tunnel for this r
 devloop login --provider local  # reset back to loopback-only mode without Cloudflare
 ```
 
-Runtime settings are saved to `$DEVLOOP_HOME/runtime.json` (`~/Library/Application Support/DevLoop/runtime.json` on macOS) and default to `auth.provider: "local"` with `tunnel.enabled: false`. Tunnel exposure is strictly opt-in (`--tunnel` or `devloop login --enable-tunnel`) and fails closed unless `cf-access` authentication is configured.
+Runtime settings are saved to `$DEVLOOP_HOME/runtime.json` (`~/.config/devloop/runtime.json` by default) and default to `auth.provider: "local"` with `tunnel.enabled: false`. Tunnel exposure is strictly opt-in (`--tunnel` or `devloop login --enable-tunnel`) and fails closed unless `cf-access` authentication is configured.
 
 ### Low-level `devloopd ui` (CI / Development)
 

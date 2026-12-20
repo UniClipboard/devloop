@@ -92,7 +92,8 @@ or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
    environment as described in [Actions](actions.md). The daemon strips
    DevLoop variables from its Lody invocation. Configure agents separately.
    The scanner receives public policy settings and needs read access only.
-   For signed issue histories, set `DEVLOOP_STATE_PUBLIC_KEY` to the trusted
+   For signed issue histories, configure the repository in `~/.config/devloop/config.toml`
+   or set `DEVLOOP_STATE_PUBLIC_KEY` to the trusted
    public PEM or an absolute path readable by the service. The dispatcher
    forwards it to the sibling CLI for scans and gate checks. A missing or
    incorrect key prevents admission when the shared scan sees signed history.

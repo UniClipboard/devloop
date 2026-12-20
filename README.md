@@ -26,6 +26,17 @@ Markdown files in `.devloop/prompts/` on the target repository's default branch.
 Run `python3 e2e/run.py` for local acceptance. The [smoke pilot](docs/v1.md)
 remains available separately. Smoke mode never requests development work.
 
+## Local directory
+
+DevLoop uses `~/.config/devloop/` on all platforms for local configuration,
+public keys, credentials, inventory, SQLite state and logs. Keep it private.
+An explicit `--home` takes precedence over `DEVLOOP_HOME`. Either selects
+one replacement directory. DevLoop never searches older locations.
+Stop the service before moving existing files and updating service paths.
+See [repository public keys](docs/artifacts.md#deploy-signed-state-readers)
+for the optional `config.toml`. Run `python3 e2e/statelog.py` for offline
+CLI and daemon verification.
+
 ## Execution resources
 
 Use [devloop resource](docs/resources.md) to discover execution hosts, reserve

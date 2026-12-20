@@ -442,8 +442,11 @@ func runStart(args []string) (any, error) {
 		cmd := exec.Command(spec.Bin, spec.Args...)
 		cmd.Dir = spec.Dir
 		cmd.Env = append(os.Environ(), spec.Env...)
-		if publicKey != "" && (spec.Name == "dispatch" || spec.Name == "sync") {
-			cmd.Env = append(cmd.Env, "DEVLOOP_STATE_PUBLIC_KEY="+publicKey)
+		if spec.Name == "dispatch" || spec.Name == "sync" {
+			cmd.Env = append(cmd.Env, "DEVLOOP_HOME="+plan.Home)
+			if publicKey != "" {
+				cmd.Env = append(cmd.Env, "DEVLOOP_STATE_PUBLIC_KEY="+publicKey)
+			}
 		}
 		configureChildProcess(cmd)
 
