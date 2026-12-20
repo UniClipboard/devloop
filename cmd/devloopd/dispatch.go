@@ -248,7 +248,11 @@ func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, li
 	// Check the old execution-key title as well as the new display title.
 	// A catalog collision pauses creation, never binds an unverified session.
 	n, ok := c.executor().matches(ctx, t.Receipt)
-	t.sessionTitle = issueSessionTitle(c.Issue, offer.Title)
+	if c.Backend == "orca" {
+		t.sessionTitle = orcaTitle(c.Issue, offer.Title)
+	} else {
+		t.sessionTitle = issueSessionTitle(c.Issue, offer.Title)
+	}
 	if c.Backend == "" && ok && n == 0 {
 		n, ok = c.executor().matches(ctx, t.Receipt)
 	}
@@ -515,6 +519,9 @@ func recoverIntake(ctx context.Context, db *sql.DB, c Config, path string, t *in
 		}
 		if reason != "" {
 			return freezeStart(db, path, t, reason)
+		}
+		if c.Backend == "orca" {
+			t.sessionTitle = orcaTitle(c.Issue, offer.Title)
 		}
 		var err error
 		msg, err = c.dispatchPrompt(ctx, offer)

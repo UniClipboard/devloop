@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -46,10 +47,14 @@ type orcaTree struct {
 	Identity                                               struct{ Key string }
 }
 
+func orcaTitle(number int, subject string) string {
+	return strings.TrimSpace(fmt.Sprintf("#%d %s", number, strings.TrimSpace(subject)))
+}
+
 func treeName(r Receipt) string { return fmt.Sprintf("devloop-%x", sha256.Sum256([]byte(r.Key)))[:28] }
 
 func (b orcaBackend) validTree(t orcaTree, r Receipt) bool {
-	return (b.checkoutHead == "" || t.Head == b.checkoutHead) && t.HostID == "local" && t.RepoID == b.Workspace && strings.EqualFold(t.ProjectID, "github:"+b.Name) && !t.IsMainWorktree && strings.HasPrefix(t.ID, b.Workspace+"::") && strings.HasPrefix(t.Identity.Key, "wt2:local:") && t.DisplayName == treeName(r)
+	return (b.checkoutHead == "" || t.Head == b.checkoutHead) && t.HostID == "local" && t.RepoID == b.Workspace && strings.EqualFold(t.ProjectID, "github:"+b.Name) && !t.IsMainWorktree && strings.HasPrefix(t.ID, b.Workspace+"::") && strings.HasPrefix(t.Identity.Key, "wt2:local:") && (filepath.Base(t.Path) == treeName(r) || t.DisplayName == treeName(r))
 }
 
 func (b orcaBackend) matches(ctx context.Context, r Receipt) (int, bool) {
@@ -66,7 +71,7 @@ func (b orcaBackend) matches(ctx context.Context, r Receipt) (int, bool) {
 		if t.HostID != "local" || t.RepoID != b.Workspace || !strings.EqualFold(t.ProjectID, "github:"+b.Name) {
 			return 0, false
 		}
-		if t.DisplayName == treeName(r) {
+		if filepath.Base(t.Path) == treeName(r) || t.DisplayName == treeName(r) {
 			if !b.validTree(t, r) || r.WorktreeID != "" && (t.ID != r.WorktreeID || t.Identity.Key != r.WorktreeIdentity) {
 				return 0, false
 			}
@@ -164,6 +169,10 @@ func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bo
 		r.WorktreeID, r.WorktreeIdentity = created.Worktree.ID, created.Worktree.Identity.Key
 		if !b.checkpoint("worktree_ready") {
 			return false
+		}
+		// Keep display metadata independent of the stable checkout and launch receipt.
+		if r.sessionTitle != "" {
+			b.call(ctx, new(json.RawMessage), "worktree", "set", "--worktree", "identity:"+r.WorktreeIdentity, "--display-name", r.sessionTitle)
 		}
 	}
 	if r.WorktreeID == "" || r.WorktreeIdentity == "" || r.PromptDigest == "" {

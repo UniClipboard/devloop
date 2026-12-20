@@ -29,7 +29,7 @@ type orcaVerifierProfile struct {
 	Commands       map[string][]string
 }
 
-func managedOrca(ctx context.Context, db *sql.DB, c Config, key, msg string, start bool) (Receipt, error) {
+func managedOrca(ctx context.Context, db *sql.DB, c Config, key, subject, msg string, start bool) (Receipt, error) {
 	var r Receipt
 	if c.Roles != nil {
 		return remoteReservation(ctx, db, c, key, msg, start)
@@ -69,6 +69,7 @@ func managedOrca(ctx context.Context, db *sql.DB, c Config, key, msg string, sta
 			raw = string(data)
 			return err == nil && n == 1
 		}
+		r.sessionTitle = orcaTitle(c.Issue, subject)
 		if !c.executor().launch(ctx, &r, msg, true) {
 			return r, errors.New("Orca gate launch unconfirmed")
 		}
@@ -153,7 +154,7 @@ func orcaReview(ctx context.Context, db *sql.DB, c Config, v snapshot, impl Rece
 	if err != nil {
 		return "", err
 	}
-	verifier, err := managedOrca(ctx, db, review, key, msg, true)
+	verifier, err := managedOrca(ctx, db, review, key, v.Title, msg, true)
 	if err != nil {
 		return "", err
 	}

@@ -215,6 +215,11 @@ with subprocess.Popen(command(), env=env) as p:
 a, b = row(41), row(42)
 assert row(43)["Phase"] == "pending"
 assert a["SessionID"] != b["SessionID"]
+trees = cli("worktree", "list", "--repo", "id:" + args.workspace, "--limit", "100")
+names = {t["identity"]["key"]: t["displayName"] for t in trees["worktrees"]}
+for n, receipt in ((41, a), (42, b)):
+    assert names[receipt["WorktreeIdentity"]] == f"#{n} Synthetic stop"
+record("issue-display-names")
 for _ in range(40):
     if history(b).get("state") == "working":
         break

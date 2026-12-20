@@ -36,6 +36,8 @@ repository name, numeric ID, operator, dispatch label, App lease and human
 approval rules remain in effect. In dispatch mode, managed verifier profiles, remote relays and
 terminal fallback are unsupported. Omit `Backend` for existing Lody profiles.
 
+New issue worktrees display `#<number> <title>` in Orca. The display name is optional metadata. The directory, branch and recovery identity remain unchanged.
+
 The daemon reserves capacity before creating an independent worktree with
 setup skipped. It records the worktree ID and instance identity, then starts
 a blank chat. A blank chat may be absent from the agent catalog. The launch
