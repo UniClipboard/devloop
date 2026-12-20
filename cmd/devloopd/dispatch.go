@@ -73,11 +73,11 @@ func (t *intake) save(db *sql.DB, path, prev string, limit int) error {
 	}
 	query := "UPDATE intake SET phase=?,receipt=? WHERE issue=? AND phase=?"
 	args := []any{t.Phase, string(b), t.issue, prev}
-	if (prev == "starting" || prev == "bound") && t.persisted != "" {
+	if (prev == "starting" || prev == "bound" || prev == "waiting") && t.persisted != "" {
 		query += " AND receipt=?"
 		args = append(args, t.persisted)
 	}
-	if prev == "pending" && t.Phase == "starting" {
+	if prev == "pending" && t.Phase == "starting" || prev == "waiting" && t.Phase == "bound" && t.Advance != nil {
 		query += " AND (SELECT count(*) FROM intake WHERE phase IN ('starting','bound')) < (SELECT coalesce(desired, ?) FROM dispatch_limit WHERE id=1)"
 		args = append(args, limit)
 	}
@@ -134,7 +134,7 @@ func receive(ctx context.Context, db *sql.DB, c Config, path string) (bool, bool
 	return true, true, t.save(db, path, "pending", 0)
 }
 
-func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake) error {
+func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake, limit int) error {
 	prev := t.Phase
 	profile := c
 	c.Issue = t.issue
@@ -144,7 +144,13 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 		}
 		return nil
 	}
+	if c.AutoAdvance && t.Advance != nil && (t.Advance.Next.After(time.Now()) || t.Reason == "continuation_uncertain") {
+		return nil
+	}
 	state := checkIssue(ctx, c, true)
+	if c.AutoAdvance && state != "label_removed" {
+		return advanceOrca(ctx, db, c, path, t, state, limit)
+	}
 	switch state {
 	case "label_removed":
 		if prev == "bound" {
@@ -235,7 +241,11 @@ func (c Config) dispatchPrompt(offer intakeOffer) string {
 		}
 		return prompt
 	}
-	return intakePrompt(c.Name, c.Issue, offer.Dependencies, c.Verifier != "", c.Backend == "orca")
+	msg := intakePrompt(c.Name, c.Issue, offer.Dependencies, c.Verifier != "", c.Backend == "orca")
+	if c.AutoAdvance {
+		msg += " Full workflow authorized under repository policy. Complete enrollment and planning, then return control before ready or claim. The daemon will resume this chat for each confirmed step. " + turnRules
+	}
+	return msg
 }
 
 func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, limit int) error {
@@ -408,7 +418,7 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 				}
 				if t.Phase == "bound" || t.Phase == "waiting" {
 					observed++
-					if err = reconcile(ctx, db, c, path, t); err != nil && !errors.Is(err, errReservationChanged) {
+					if err = reconcile(ctx, db, c, path, t, limit); err != nil && !errors.Is(err, errReservationChanged) {
 						return 2
 					}
 				}
@@ -418,7 +428,7 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 				return 2
 			}
 			for _, t := range list {
-				if t.Phase == "bound" && c.Verifier != "" {
+				if c.AutoAdvance && (t.Phase == "bound" || t.Phase == "waiting") || t.Phase == "bound" && c.Verifier != "" {
 					activeManaged = true
 					break
 				}

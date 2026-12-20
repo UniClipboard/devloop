@@ -170,7 +170,7 @@ func run(args []string) (any, error) {
 			return "Usage: devloop recover NUMBER\nRequest one revision-bound unblock for a verified dependency, capability or proof. Leave manual holds intact. Inspect pending requests before retrying.", nil
 		}
 		return workflow.Run(repo, fixture, cmd, args)
-	case "enrollment", "gate-status", "status", "summary", "next", "reconcile":
+	case "advance-status", "enrollment", "gate-status", "status", "summary", "next", "reconcile":
 		if help {
 			return "Usage: devloop " + cmd + " NUMBER\nRead verified App events. Use summary for handoff, status for details, next for possible actions, reconcile for drift. Stop on holds or stale ownership. No writes.", nil
 		}

@@ -28,6 +28,8 @@ the binary digest, marker and check results. The adjacent files are private.
 
 ## Direct dispatch
 
+For opt-in multi-turn dispatch, see [Direct Orca continuation](advance.md).
+
 Start from [the direct profile](../examples/dispatch-direct.json). Set
 `Backend` to `orca`, `Machine` to `local`, `Workspace` to the local Orca
 repository ID, `Agent` to the chat agent ID and `CLI` to an array containing

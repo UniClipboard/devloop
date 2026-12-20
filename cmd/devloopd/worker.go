@@ -136,6 +136,7 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 }
 
 type Receipt struct {
+	Advance                                    *continuation `json:",omitempty"`
 	Cancellation                               *cancellation `json:",omitempty"`
 	StartBinding                               string        `json:",omitempty"`
 	RecoveryIssue                              string        `json:",omitempty"`

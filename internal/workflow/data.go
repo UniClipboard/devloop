@@ -205,6 +205,8 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 		}
 		r := c.inspect(issue)
 		switch cmd {
+		case "advance-status":
+			return c.advanceStatus(issue, r)
 		case "gate-status":
 			require(!c.offline, "live repository required")
 			r["title"] = issue["title"]
