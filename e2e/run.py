@@ -17,6 +17,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from statelog import gen_ed25519, make_policy, write_fake_gh
+
 if not __debug__:
     raise RuntimeError("Assertions required")
 root = Path(__file__).resolve().parents[1]
@@ -113,6 +115,8 @@ class GitHub(http.server.BaseHTTPRequestHandler):
                 )
                 for n in offered
             ]
+            if case == "dispatch_direct":
+                obj.append(json.loads(Path("signed.json").read_text()))
             if case == "dispatch_direct" and 64 in offered:
                 for row in obj:
                     if row["number"] == 64 and Path("scanned").exists():
@@ -618,6 +622,65 @@ def check_dispatch():
             os.chdir(root)
 
 
+def signed_scan_issue(home):
+    """Add a signed neighbor to the shared scan using the real transition writer."""
+    private, public = gen_ed25519(home, "state")
+    write_fake_gh(home / "gh")
+    db = home / "github.json"
+    issue = dict(
+        number=81,
+        state="open",
+        created_at="2026-12-16T08:00:00Z",
+        user=dict(login="admin", id=100),
+        labels=[dict(name="devloop")],
+        history=[],
+    )
+    db.write_text(
+        json.dumps(
+            dict(
+                policy_yaml=make_policy("single_comment"),
+                issues={"81": issue},
+                issue_artifacts={},
+            )
+        )
+    )
+    request = dict(
+        v=1,
+        id="create-81",
+        revision=0,
+        action="create",
+        data=dict(level="L1", required=["l1"], channels=[], capabilities=[]),
+    )
+    subprocess.run(
+        [scanner, "action", "transition"],
+        check=True,
+        timeout=20,
+        stdout=subprocess.DEVNULL,
+        env=dict(
+            HOME=str(home),
+            PATH=str(home) + os.pathsep + os.environ["PATH"],
+            SL_STATE_FILE=str(db),
+            REPO_NAME=scope["Name"],
+            GITHUB_REPOSITORY=scope["Name"],
+            DEFAULT_BRANCH="main",
+            GITHUB_ACTOR="worker",
+            ISSUE="81",
+            REQUEST=json.dumps(request),
+            DEVLOOP_STATE_PRIVATE_KEY=private,
+            DEVLOOP_BOT_LOGIN="example-devloop[bot]",
+            DEVLOOP_BOT_ID="9001",
+            DEVLOOP_APP_ID="8001",
+        ),
+    )
+    issue = json.loads(db.read_text())["issues"]["81"]
+    # Offline snapshots use the built-in fixture identity.
+    (comment,) = issue["history"]
+    comment["user"].update(login="uniclipboard-devloop[bot]", id=369410763)
+    comment["performed_via_github_app"]["id"] = 6231015
+    (home / "signed.json").write_text(json.dumps(dict(issue, prs=[])))
+    return private, public
+
+
 def check_dispatch_direct():
     """Exercise zero-relay, zero-Cloudflare GitHub-bus polling dispatch mode."""
     global case, missed_etag
@@ -682,8 +745,16 @@ def check_dispatch_direct():
                     ],
                 }
             )
+            private, public = signed_scan_issue(Path(tmp))
+            _, wrong = gen_ed25519(Path(tmp), "wrong")
+            # A leaked private key would let the scanner derive a missing public key.
+            for invalid in (dict(DEVLOOP_STATE_PRIVATE_KEY=private),
+                            dict(DEVLOOP_STATE_PUBLIC_KEY=wrong)):
+                assert worker("1s", worker_env=dict(direct_env, **invalid)).wait(timeout=6) == 4
+                assert not Path("starts").exists()
             # Run twice (simulating restart) and verify single start, ETag 304, no relay calls.
-            for _ in range(2):
+            for key in (public, str(Path(tmp) / "state.pub.pem")):
+                direct_env["DEVLOOP_STATE_PUBLIC_KEY"] = key
                 assert worker("1s", worker_env=direct_env).wait(timeout=6) == 4
                 with sqlite3.connect("worker.db") as db:
                     rows = {
@@ -736,6 +807,7 @@ def check_dispatch_direct():
                     case=case,
                     exit=4,
                     starts=3,
+                    signed_scan="verified; wrong key and private-only rejected",
                     simultaneous_creates=[67, 68],
                     titles=sorted(Path("starts").read_text().splitlines()),
                     batch=batch,
@@ -895,6 +967,7 @@ finally:
                 scanner,
                 root / "e2e/fake-lody",
                 root / "e2e/run.py",
+                root / "e2e/statelog.py",
                 *sorted(root.glob("cmd/devloopd/*.go")),
             ]
         },
