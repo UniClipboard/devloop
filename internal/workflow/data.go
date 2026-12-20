@@ -192,6 +192,11 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 			}
 			return metrics(c.events(i), samples(files))
 		}
+		var paths []string
+		if one(cmd, "status", "next") && len(args) >= 3 && args[1] == "--paths" {
+			require(!c.offline, "live repository required for resource preflight")
+			paths, args = args[2:], args[:1]
+		}
 		require(len(args) == 1, "expected one issue number")
 		n := number(args[0])
 		if cmd == "recover" {
@@ -203,7 +208,7 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 			require(issue["history"] != nil && issue["labels"] != nil && issue["state"] == "open" && issue["pull_request"] == nil, "incomplete issue")
 			return object{"number": n, "withdrawn": !one("devloop", labels(issue)...) && len(c.events(issue)) == 0}
 		}
-		r := c.inspect(issue)
+		r := c.inspectPaths(issue, paths)
 		switch cmd {
 		case "gate-status":
 			require(!c.offline, "live repository required")

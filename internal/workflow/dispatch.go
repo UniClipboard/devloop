@@ -16,17 +16,17 @@ import (
 	"github.com/UniClipboard/devloop/internal/resource"
 )
 
-// Check planned files locally before submitting any ownership transition.
-// Neither the inventory nor placement results belong in the GitHub request.
-func (c *client) checkPlacement(paths []string) {
+// placement returns remaining local requirements and whether all matched
+// profiles passed preflight. Keep inventory and placement out of App events.
+func (c *client) placement(paths, missing []string) ([]string, bool) {
 	cfg := c.policy()
 	if len(cfg.Verification.Profiles) == 0 {
-		return
+		return missing, true
 	}
 	home := must(devhome.Resolve(""))
 	_, err := os.Stat(filepath.Join(home, "resources.toml"))
 	if os.IsNotExist(err) {
-		return
+		return missing, true
 	}
 	require(err == nil && inMatchingGitRepo(c.repo), "check resource inventory and use the matching clone")
 	require(len(paths) > 0, "supply planned repository-relative data.paths for Gate 2 and 3 resource preflight")
@@ -34,10 +34,29 @@ func (c *client) checkPlacement(paths []string) {
 		require(path.Clean(file) == file && file == strings.TrimSpace(file) && file != "." && file != ".." &&
 			!strings.HasPrefix(file, "../") && !path.IsAbs(file) && !strings.ContainsAny(file, "\\*?"), "expected concrete repository-relative planned files")
 	}
-	profiles := cfg.Evaluate(policy.EvalInput{Files: paths}).VerificationProfiles
-	if len(profiles) > 0 {
-		require(resource.Run(context.Background(), home, []string{"preflight", "--claim"}, encode(profiles)) == nil, "Gate 2 or 3 resource preflight failed before claim")
+	plan := cfg.Evaluate(policy.EvalInput{Files: paths})
+	if len(plan.VerificationProfiles) == 0 {
+		return missing, true
 	}
+	args := []string{"preflight", "--claim"}
+	for _, cap := range missing {
+		// The operator still needs the local tools to run the workflow.
+		declared := cfg.Repository.Capabilities
+		portable := one(cap, declared.Platforms...) || one(cap, declared.Environments...)
+		if !portable || one(cap, declared.Tools...) || !one(cap, plan.RequiredCapabilities...) {
+			return missing, true
+		}
+		args = append(args, "--remote-required="+cap)
+	}
+	if len(missing) > 0 {
+		require(strings.TrimSpace(os.Getenv("DEVLOOP_POLICY_FILE")) == "" &&
+			c.branch() == str(api("repos/" + c.repo)["default_branch"]),
+			"remote capability requires trusted default branch policy")
+	}
+	if resource.Run(context.Background(), home, args, encode(plan.VerificationProfiles)) != nil {
+		return missing, false
+	}
+	return []string{}, true
 }
 
 func (c *client) dispatch(n int, p object, wait bool) object {
@@ -50,8 +69,11 @@ func (c *client) dispatch(n int, p object, wait bool) object {
 			planned = list(obj(p["data"])["paths"])
 		}
 		if acquire(str(p["action"])) {
-			require(len(missingCapsWithPolicy(list(obj(p["data"])["capabilities"]), pol)) == 0, "local capability unavailable")
-			c.checkPlacement(append(planned, list(obj(p["data"])["paths"])...))
+			data := obj(p["data"])
+			missing := missingCapsWithPolicy(list(data["capabilities"]), pol)
+			missing, ready := c.placement(append(planned, list(data["paths"])...), missing)
+			require(ready, "Gate 2 or 3 resource preflight failed before claim")
+			require(len(missing) == 0, "local capability unavailable")
 		}
 	}
 	branch := str(api("repos/" + c.repo)["default_branch"])

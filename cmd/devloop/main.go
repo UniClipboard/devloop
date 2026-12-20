@@ -173,6 +173,9 @@ func run(args []string) (any, error) {
 		return workflow.Run(repo, fixture, cmd, args)
 	case "enrollment", "gate-status", "status", "summary", "next", "reconcile":
 		if help {
+			if cmd == "status" || cmd == "next" {
+				return "Usage: devloop " + cmd + " NUMBER [--paths FILE...]\nRead verified App events. Supply planned paths to check ownership placement. Without paths, only local capabilities count.", nil
+			}
 			return "Usage: devloop " + cmd + " NUMBER\nRead verified App events. Use summary for handoff, status for details, next for possible actions, reconcile for drift. Stop on holds or stale ownership. No writes.", nil
 		}
 		return workflow.Run(repo, fixture, cmd, args)
