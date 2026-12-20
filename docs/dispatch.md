@@ -123,6 +123,50 @@ or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
    Inspect `status-<number>.json` for each issue. The shared report shows
    the latest change. SQLite remains authoritative.
 
+## Repository prompts
+
+Commit any of these optional files to the target repository's default branch.
+Review them as agent instructions. Keep credentials out of the files.
+
+| File | When the daemon reads it |
+| --- | --- |
+| `.devloop/prompts/coordinator.md` | Before dispatch starts the coordinator |
+| `.devloop/prompts/implementer.md` | Before a managed implementation or repair turn |
+| `.devloop/prompts/verifier.md` | Before an independent managed verification |
+
+For example, put this text in `.devloop/prompts/implementer.md`.
+
+```markdown
+Work on {{repo}}#{{issue}}.
+
+Run the repository's end-to-end scenario and attach its receipt to the PR.
+```
+
+Each nonblank file replaces the entire prompt for its role. DevLoop preserves
+whitespace and adds no instructions. Include `{{default}}` once if you want
+the built-in instructions at that position. The daemon still checks gate
+responses, so specify the required response format in a custom prompt or
+refer to the repository's instructions. Only `{{repo}}`, `{{issue}}` and
+`{{default}}` expand. The daemon performs a single literal substitution pass.
+An independently delegated worker outside daemon control receives instructions
+from its coordinator.
+
+The daemon uses `gh api` with the GitHub Contents API and no ref override.
+Enable Contents read access. A 404 or blank file preserves the original prompt
+for that role. GitHub can also return 404 for inaccessible private content.
+Other read errors, invalid UTF-8, NUL bytes, repeated `{{default}}` markers and
+files over 16 KiB stop launch before reservation. Check `prompt_unavailable`
+for dispatch or `inspection_required` for standalone gates. Correct the file
+or access and retry. For customized Lody gate turns the local database
+retains a digest of the built-in and sent prompts so history checks survive
+template edits and restarts. Orca rechecks the rendered prompt against its
+reservation. Keep templates stable during managed Orca attempts and start
+recovery. A changed prompt can block the attempt until it matches again.
+
+Run `python3 e2e/run.py` to check full replacement and default fallback.
+Run `python3 e2e/gates.py` to check invalid input, role selection, restart,
+template changes and repair. Both commands print a local JSON receipt path.
+
 ## Admission
 
 Stop the old daemon and back up SQLite before upgrading. Startup removes the

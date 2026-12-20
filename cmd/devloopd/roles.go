@@ -166,7 +166,12 @@ func (g roleGrant) handle(conn *net.UnixConn, db *sql.DB) {
 			return
 		}
 	}
-	if string(data) != roleRequest(start, key, msg) {
+	role := "implementer"
+	if g.Role == "review" {
+		role = "verifier"
+	}
+	msg, err = repositoryPrompt(ctx, c, role, msg)
+	if err != nil || string(data) != roleRequest(start, key, msg) {
 		return
 	}
 	r, err := managedOrca(ctx, db, c, key, msg, start)

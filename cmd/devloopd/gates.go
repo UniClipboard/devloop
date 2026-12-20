@@ -97,15 +97,28 @@ func gateLoop(db *sql.DB, c Config, path string, budget, poll time.Duration) int
 }
 
 // Reserve before launch. An uncertain create cannot be retried automatically.
-func gateSession(ctx context.Context, db *sql.DB, c Config, key, subject, msg string, start bool) (Receipt, error) {
+func gateSession(ctx context.Context, db *sql.DB, c Config, key, subject, msg, role string) (Receipt, error) {
 	if c.Backend == "orca" {
-		return managedOrca(ctx, db, c, key, msg, start)
+		return managedOrca(ctx, db, c, key, msg, role != "")
 	}
 	r := Receipt{Key: key, sessionTitle: issueSessionTitle(c.Issue, subject)}
-	err := db.QueryRow("SELECT session,turn FROM gate_sessions WHERE job=?", key).Scan(&r.SessionID, &r.UserTurnID)
-	if err == sql.ErrNoRows && start {
+	err := db.QueryRow("SELECT session,turn,coalesce(digest,'') FROM gate_sessions LEFT JOIN gate_prompts USING(job) WHERE job=?", key).Scan(&r.SessionID, &r.UserTurnID, &r.gatePromptDigest)
+	if err == sql.ErrNoRows && role != "" {
+		var rendered string
+		rendered, err = repositoryPrompt(ctx, c, role, msg)
+		if err != nil {
+			return r, err
+		}
 		if _, err = db.Exec("INSERT INTO gate_sessions VALUES(?,'','')", key); err != nil {
 			return r, err
+		}
+		if rendered != msg {
+			// Bind both the required task context and the exact sent text across restarts.
+			r.gatePromptDigest = fingerprint(msg + "\x00" + rendered)
+			if _, err = db.Exec("INSERT INTO gate_prompts VALUES(?,?)", key, r.gatePromptDigest); err != nil {
+				return r, err
+			}
+			msg = rendered
 		}
 		var previous Receipt
 		if prefix, _, ok := strings.Cut(key, ":implement:"); ok {
@@ -147,12 +160,19 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 	if c.Roles != nil && (!c.Roles.valid(view, c) || (s.Phase == "verifying" && !c.Roles.bindReview(db))) {
 		return "", errors.New("outside authorized attempt")
 	}
-	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS gate_sessions(job TEXT PRIMARY KEY, session TEXT NOT NULL, turn TEXT NOT NULL)"); err != nil {
+	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS gate_sessions(job TEXT PRIMARY KEY, session TEXT NOT NULL, turn TEXT NOT NULL); CREATE TABLE IF NOT EXISTS gate_prompts(job TEXT PRIMARY KEY, digest TEXT NOT NULL)"); err != nil {
 		return "", err
 	}
 	task := fmt.Sprintf("%s issue #%d generation %d", c.Name, c.Issue, s.Generation)
 	key := fmt.Sprintf("%d:%d:%d:implement:%d", c.Repository, c.Issue, s.Generation, view.Attempt)
 	msg := implementationMessage(view, task)
+	if c.Backend == "orca" {
+		var err error
+		msg, err = repositoryPrompt(ctx, c, "implementer", msg)
+		if err != nil {
+			return "", err
+		}
+	}
 	if s.Phase == "in-progress" {
 		until, err := time.Parse(time.RFC3339, s.Until)
 		if err != nil || !until.After(time.Now()) {
@@ -163,12 +183,12 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 		}
 		implCfg := c
 		implCfg.Agent = c.agentForTier(view.Policy.AgentTier)
-		_, err = gateSession(ctx, db, implCfg, key, view.Title, msg, true)
+		_, err = gateSession(ctx, db, implCfg, key, view.Title, msg, "implementer")
 		return "implementing", err
 	}
 	implCfg := c
 	implCfg.Agent = c.agentForTier(view.Policy.AgentTier)
-	impl, err := gateSession(ctx, db, implCfg, key, view.Title, msg, false)
+	impl, err := gateSession(ctx, db, implCfg, key, view.Title, msg, "")
 	if err == sql.ErrNoRows {
 		if c.OrcaVerifier != nil {
 			return "repair_required", nil
@@ -244,7 +264,7 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 	if len(view.resourceIDs) > 0 {
 		msg += fmt.Sprintf(" For profiles %s use devloop resource verify --gate gate3 --base %s --head %s --commands FILE --out NEW_DIR. Supply a private JSON map of profile IDs to approved argument arrays. Respect source transfer, network and device permissions. If unavailable report blocked. On success include receipt.json as the JSON-encoded string resource_receipt. Never substitute local checks for missing results.", strings.Join(view.resourceIDs, ","), k.Base, k.Head)
 	}
-	verifier, err := gateSession(ctx, db, c, key, view.Title, msg, true)
+	verifier, err := gateSession(ctx, db, c, key, view.Title, msg, "verifier")
 	if err != nil {
 		return "", err
 	}

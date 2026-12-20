@@ -1,5 +1,6 @@
 """Exercise the compiled relay and worker using loopback services only."""
 
+import base64
 import hashlib
 import hmac
 import http.server
@@ -102,6 +103,18 @@ class GitHub(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/repos/example-org/demo":
             obj = dict(id=202, full_name="example-org/demo")
+        elif (
+            self.path
+            == "/repos/example-org/demo/contents/.devloop/prompts/coordinator.md"
+        ):
+            if case != "dispatch_direct":
+                return self.send_error(404)
+            content = b"Coordinate {{repo}}#{{issue}}.\n"
+            obj = dict(
+                type="file",
+                encoding="base64",
+                content=base64.b64encode(content).decode(),
+            )
         elif self.path == "/scan":
             obj = [
                 dict(
@@ -691,6 +704,7 @@ def check_dispatch_direct():
             Path("case").write_text("dispatch")
             url = "http://127.0.0.1:" + str(api.server_port)
             # No Relay, no HookID, and no DEVLOOP_CONSUMER in environment.
+            Path("custom-coordinator").touch()
             direct_env = dict(PATH=os.environ["PATH"])
             direct_profile = dict(
                 Repository=202,

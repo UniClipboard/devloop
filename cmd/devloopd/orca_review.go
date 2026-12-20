@@ -149,6 +149,10 @@ func orcaReview(ctx context.Context, db *sql.DB, c Config, v snapshot, impl Rece
 	if err != nil {
 		return "", err
 	}
+	msg, err = repositoryPrompt(ctx, review, "verifier", msg)
+	if err != nil {
+		return "", err
+	}
 	verifier, err := managedOrca(ctx, db, review, key, msg, true)
 	if err != nil {
 		return "", err

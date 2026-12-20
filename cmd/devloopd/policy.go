@@ -87,17 +87,7 @@ func policy(ctx context.Context, c Config, result any, args ...string) error {
 	}
 	cmd := exec.CommandContext(ctx, filepath.Join(filepath.Dir(exe), name), append([]string{"--repo", c.Name}, args...)...)
 	cmd.WaitDelay = time.Second
-	for _, v := range os.Environ() {
-		key, _, _ := strings.Cut(v, "=")
-		switch key {
-		case "DEVLOOP_BOT_ID", "DEVLOOP_APP_ID", "DEVLOOP_BOT_LOGIN", "DEVLOOP_CUTOVER", "DEVLOOP_POLICY_FILE":
-		default:
-			if strings.HasPrefix(key, "DEVLOOP_") || strings.HasPrefix(key, "LODY_") || key == "REPO_BOT_TOKEN" {
-				continue
-			}
-		}
-		cmd.Env = append(cmd.Env, v)
-	}
+	cmd.Env = policyEnv()
 	// Only these installed CLI commands replay the signed history.
 	command := args[0]
 	if command == "--fixture" && len(args) > 2 {
@@ -114,11 +104,26 @@ func policy(ctx context.Context, c Config, result any, args ...string) error {
 			cmd.Env = append(cmd.Env, "DEVLOOP_CAPABILITIES="+strings.Join(live, ","))
 		}
 	}
-	cmd.Env = append(cmd.Env, "GH_PROMPT_DISABLED=1")
 	var out, diagnostics limited
 	cmd.Stdout, cmd.Stderr = &out, &diagnostics
 	if cmd.Run() != nil || out.overflow || diagnostics.overflow || (args[0] == "--fixture" || args[0] == "scan") && diagnostics.data.Len() > 0 {
 		return fmt.Errorf("devloop %s failed or incomplete", args[0])
 	}
 	return json.Unmarshal(out.data.Bytes(), result)
+}
+
+func policyEnv() []string {
+	var env []string
+	for _, v := range os.Environ() {
+		key, _, _ := strings.Cut(v, "=")
+		switch key {
+		case "DEVLOOP_BOT_ID", "DEVLOOP_APP_ID", "DEVLOOP_BOT_LOGIN", "DEVLOOP_CUTOVER", "DEVLOOP_POLICY_FILE":
+		default:
+			if strings.HasPrefix(key, "DEVLOOP_") || strings.HasPrefix(key, "LODY_") || key == "REPO_BOT_TOKEN" {
+				continue
+			}
+		}
+		env = append(env, v)
+	}
+	return append(env, "GH_PROMPT_DISABLED=1")
 }

@@ -144,6 +144,7 @@ type Receipt struct {
 	PromptDigest                               string        `json:",omitempty"`
 	Marker                                     string        `json:",omitempty"`
 	sessionTitle                               string        // Display only. Keep issue text out of persisted receipts.
+	gatePromptDigest                           string
 	Mode, Key, Delivery, Phase, Reason, Result string
 	Received                                   int64
 	Acknowledged                               bool

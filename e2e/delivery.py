@@ -166,6 +166,15 @@ def transport(a):
         return dict(default_branch="main", id=9, full_name=repo)
     if path == f"repos/{repo}/actions/variables/DEVLOOP_GATE_PUBLIC_KEY":
         return dict(value=(directory / "public.pem").read_text())
+    if path.startswith(f"repos/{repo}/contents/.devloop/prompts/"):
+        role = directory / Path(path).name
+        if not role.exists():
+            sys.exit("gh: Not Found (HTTP 404)")
+        return dict(
+            type="file",
+            encoding="base64",
+            content=base64.b64encode(role.read_bytes()).decode(),
+        )
     if (directory / "next.json").exists():
         following = json.loads((directory / "next.json").read_text())
         if "issues?state=open" in path:

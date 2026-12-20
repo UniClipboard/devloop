@@ -36,13 +36,17 @@ elif op == "create":
         )
         assert args[args.index("--repo") + 1] == repo
         message = args[args.index("--prompt") + 1]
-        assert repo in message and "devloop --help" in message
         assert "SKILL.md" not in message and "./devloop" not in message
         name = args[args.index("--title") + 1]
-        number = message.split(" issue #", 1)[1].split(" ", 1)[0]
+        number = name.split(" ", 1)[0].removeprefix("#")
+        if Path("custom-coordinator").exists():
+            assert message == f"Coordinate {repo}#{number}.\n"
+        else:
+            assert message.startswith(f"Begin enrollment for {repo} issue #{number} ")
+            assert "devloop --help" in message and "data.dependencies=[]" in message
         assert name == f"#{number} [Export [CSV] $HOME]"
         assert "$HOME" not in message
-        assert "devloop scan" not in message and "data.dependencies=[]" in message
+        assert "devloop scan" not in message
         if number in ("67", "68"):
             # Neither call may return until both processes entered create.
             Path("entered-" + number).touch()
@@ -51,7 +55,6 @@ elif op == "create":
                 assert time.monotonic() < deadline
                 time.sleep(0.01)
         data["sessionId"] = "session-" + number
-        assert f"issue #{number} " in args[args.index("--prompt") + 1]
         assert "DEVLOOP_OK" not in args[args.index("--prompt") + 1]
     else:
         assert args[args.index("--prompt") + 1] == prompt

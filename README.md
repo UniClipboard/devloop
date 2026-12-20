@@ -20,6 +20,9 @@ Each eligible issue gets its own repository coordinator. Repository instructions
 ownership, human decisions, coding workers and delivery. A bound session
 does not establish that an issue has shipped.
 
+Customize [role prompts](docs/dispatch.md#repository-prompts) with optional
+Markdown files in `.devloop/prompts/` on the target repository's default branch.
+
 Run `python3 e2e/run.py` for local acceptance. The [smoke pilot](docs/v1.md)
 remains available separately. Smoke mode never requests development work.
 

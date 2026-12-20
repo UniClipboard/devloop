@@ -60,7 +60,9 @@ def fake(args):
                 dict(
                     role="user",
                     id=turn,
-                    text=Path(sid + ".prompt").read_text(),
+                    text=Path(
+                        "resumed" if turn.startswith("resumed-") else sid + ".prompt"
+                    ).read_text(),
                 ),
                 dict(
                     role="assistant",
@@ -294,7 +296,16 @@ def scenario(home, work, env, state, git, cli):
     daemon("capability_unavailable")
     assert not list(work.glob("*.prompt"))
     state.write_text(claimed)
+    template = home / "implementer.md"
+    template.write_bytes(b"bad\x00prompt")
+    daemon("inspection_required")
+    assert not list(work.glob("*.prompt"))
+    template.write_text("Build {{repo}}#{{issue}}.")
     daemon("implementing", 4)
+    initial = (work / "agent0.prompt").read_text()
+    assert initial == "Build example/project#1."
+    template.write_text("Repair {{issue}}.")
+    (home / "verifier.md").write_text("Review {{issue}}.\n{{default}}")
     daemon("implementing", 4)
     assert len(list(work.glob("*.prompt"))) == 1
     git("commit", "--allow-empty", "-qm", "candidate")
@@ -336,6 +347,12 @@ def scenario(home, work, env, state, git, cli):
     daemon("in-review", 0)
     daemon("in-review", 0)
     assert len(list(work.glob("*.prompt"))) == 2
+    review = (work / "readonly1.prompt").read_text()
+    assert (
+        review.startswith("Review 1.\nIndependently verify ")
+        and "Repair 1." not in review
+    )
+    (home / "verifier.md").unlink()
     accepted = json.loads(state.read_text())["history"][-1]["body"]
     original = json.loads(accepted.split("<!-- unic-devloop: ")[1][:-4])
     request = {k: original[k] for k in ("v", "id", "revision", "action", "data")}
@@ -412,7 +429,7 @@ def scenario(home, work, env, state, git, cli):
         and snapshot["observations"]["2"]["result"] == "stale"
     )
     daemon("implementing", 4)
-    assert (work / "resumed").exists()
+    assert (work / "resumed").read_text() == "Repair 1."
     git("commit", "--allow-empty", "-qm", "repair")
     env["HEAD_SHA"] = git("rev-parse", "HEAD")
     obs = evidence(2)
@@ -506,6 +523,7 @@ def scenario(home, work, env, state, git, cli):
             "blocked",
             "repair",
             "changed-head",
+            "repository-prompts",
             "resumed-implementation",
             "implementation-capability-unavailable",
             "implementation-and-verification-issue-titles",

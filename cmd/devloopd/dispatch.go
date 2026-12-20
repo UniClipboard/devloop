@@ -228,14 +228,14 @@ func preflight(ctx context.Context, c Config) (intakeOffer, string) {
 	return offer, ""
 }
 
-func (c Config) dispatchPrompt(offer intakeOffer) string {
+func (c Config) dispatchPrompt(ctx context.Context, offer intakeOffer) (string, error) {
 	if c.Backend == "orca" && c.FixtureAPI != "" {
 		if c.Issue == 42 {
-			return "Harmless cancellation exercise. Run sleep 3 ten times as separate shell calls, never combine or background. If I request cancellation stop immediately and reply only with my requested token. Otherwise reply FINISHED. Do nothing else."
+			return "Harmless cancellation exercise. Run sleep 3 ten times as separate shell calls, never combine or background. If I request cancellation stop immediately and reply only with my requested token. Otherwise reply FINISHED. Do nothing else.", nil
 		}
-		return prompt
+		return prompt, nil
 	}
-	return intakePrompt(c.Name, c.Issue, offer.Dependencies, c.Verifier != "", c.Backend == "orca")
+	return repositoryPrompt(ctx, c, "coordinator", intakePrompt(c.Name, c.Issue, offer.Dependencies, c.Verifier != "", c.Backend == "orca"))
 }
 
 func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, limit int) error {
@@ -259,7 +259,11 @@ func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, li
 	} else if reason := eligible(ctx, c); reason != "" {
 		t.Reason = reason
 	} else if ctx.Err() == nil {
-		msg := c.dispatchPrompt(offer)
+		msg, err := c.dispatchPrompt(ctx, offer)
+		if err != nil {
+			t.Reason = "prompt_unavailable"
+			return t.save(db, path, "pending", limit)
+		}
 		t.Phase = "starting"
 		t.prepareStart(c, msg)
 		if err := t.save(db, path, "pending", limit); err != nil {
@@ -512,7 +516,11 @@ func recoverIntake(ctx context.Context, db *sql.DB, c Config, path string, t *in
 		if reason != "" {
 			return freezeStart(db, path, t, reason)
 		}
-		msg = c.dispatchPrompt(offer)
+		var err error
+		msg, err = c.dispatchPrompt(ctx, offer)
+		if err != nil {
+			return freezeStart(db, path, t, "prompt_unavailable")
+		}
 	}
 	return startIntake(ctx, db, c, path, t, msg, 0)
 }

@@ -177,7 +177,11 @@ func (b lodyBackend) completed(ctx context.Context, r *Receipt, expected string,
 		return "unknown", "incomplete_history"
 	}
 	u, a := h.Entries[0], h.Entries[1]
-	if u.ID != r.UserTurnID || u.Role != "user" || (expected != "" && u.Text != expected) || a.Role != "assistant" {
+	matchesPrompt := expected == "" || u.Text == expected
+	if r.gatePromptDigest != "" {
+		matchesPrompt = fingerprint(expected+"\x00"+u.Text) == r.gatePromptDigest
+	}
+	if u.ID != r.UserTurnID || u.Role != "user" || !matchesPrompt || a.Role != "assistant" {
 		return "blocked", "history_mismatch"
 	}
 	if reply != nil {
