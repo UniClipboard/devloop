@@ -374,3 +374,79 @@ Match GOARCH to the image. The test runs real sudo with five Linux UIDs.
 Fixture providers check state access, socket denial, environment, inherited
 descriptors and checkout permissions. The last JSON line records the
 result. This does not prove macOS service isolation or provider login.
+
+## Required CI failures in direct dispatch
+
+Failure cases to replay before deployment:
+
+- L0, batch-capable L1, independent L2, human-approved L3 and custom
+  tiers must all route a required failure to the implementer. An implementer
+  cannot provide an independent verdict or replace a human decision.
+- A stale head, base, generation, attempt or mismatched PR must not wake a chat.
+- Advisory failures, duplicate names, absent checks and incomplete or cancelled
+  required results cannot justify a repair.
+- A hold, expired lease, changed owner, missing implementation evidence,
+  busy chat or changed worktree must prevent a send.
+- Duplicate polls, interrupted requests and lost send responses must not repeat
+  mutations. A planning escalation ends automatic repair.
+- Each replacement candidate needs fresh gate evidence on the same PR.
+
+The watcher runs during normal local Orca `dispatch` refreshes. It does not
+change the polling interval. It uses the sibling CLI and the configured
+`DEVLOOP_STATE_PUBLIC_KEY`. Inspect the same read-only decision with
+`devloop --repo example-org/demo ci-status 42`. Use a GitHub CLI login that
+matches the implementation owner. The policy must be readable from the
+current default branch. The Gate 2 check and any repair must be signed App
+events in a compact comment or issue artifact.
+
+All repository risk tiers are eligible, including custom tiers, batch-capable
+levels and changes requiring independent or resource-backed verification.
+The watcher starts after a signed Gate 2 check. It covers verifying, review
+and approved candidates while the PR is open. For direct Orca dispatch,
+submit the standard check before waiting for PR CI when Gate 2 permits it.
+The standalone `l1 finish` command waits for CI before publishing its batch.
+There is no signed candidate to resume during that wait.
+
+Repair invalidates prior gate results from Gate 2 onward. Re-evaluate the
+replacement candidate under repository policy. An independent verifier
+must still verify it when required. Human decisions, resource permissions
+and invariant blocks still apply.
+
+The watcher handles GitHub Actions jobs marked required by GitHub.
+It checks the PR association, base and head, run attempt and job identity.
+Unsupported providers, incomplete branch rules and inconsistent data stop
+automatic repair. A CI-only Gate 3 receipt cannot satisfy GitHub checks.
+Approval and integration still require the applicable Gate 4 checks and
+human decisions.
+
+The default coordinator prompt asks the implementing chat to end its reply
+with the following line after App confirmation. Custom coordinator prompts
+that replace the default must retain this instruction to enable repair.
+
+```text
+DEVLOOP_IMPLEMENTED OWNER GENERATION PR HEAD SHA256
+```
+
+Use the lease login, generation, PR number, full candidate SHA and Gate 2
+digest. The line alone grants no authority. The daemon checks the original
+launch binding, exclusive prompt history, successful request, unique idle
+chat and worktree instance. Legacy chats without this evidence, additional
+user turns and truncated histories require operator inspection.
+
+The private intake receipt retains the first observed failure for each
+reservation in `CIRepairs`. A conditional SQLite write precedes each external
+mutation. The App counts the stable problem `required-pr-ci`. A pending
+request waits for its exact signed event on subsequent refreshes. Inspect
+`ci_request_uncertain` or `ci_repair_unconfirmed` against App history before
+intervening. Restore the original session for identity failures. For
+`ci_send_uncertain`, inspect the original chat manually. Never repeat the
+send automatically. For `ci_accepted`, the saved request ID establishes
+admission only. The next refresh checks that request. A fresh candidate
+needs its own confirmed evidence. Planning escalation stops repair.
+
+Run `python3 e2e/orca_ci.py` from the repository root. It starts with a
+synthetic bound intake and runs the real dispatcher, CLI, signed App writer,
+Git evidence and SQLite recovery. A build overlay replaces daemon HTTP
+transport. Temporary gh and Orca executables simulate both services.
+The redacted trace is in `artifacts/e2e/orca-ci-*/receipt.json`. No live
+agent, repository mutation, merge or release is part of this replay.

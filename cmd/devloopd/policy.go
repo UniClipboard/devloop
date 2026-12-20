@@ -94,7 +94,7 @@ func policy(ctx context.Context, c Config, result any, args ...string) error {
 		command = args[2]
 	}
 	switch command {
-	case "scan", "enrollment", "gate-status", "request":
+	case "scan", "enrollment", "ci-status", "gate-status", "request":
 		if key := workflow.StatePublicKey(); key != "" {
 			cmd.Env = append(cmd.Env, "DEVLOOP_STATE_PUBLIC_KEY="+key)
 		}
