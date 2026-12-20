@@ -53,7 +53,7 @@ func (c *client) graphql(query string, n int, paginate bool) []object {
 const checkQuery = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
 repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid commits(last:1){nodes{commit{oid statusCheckRollup{
 contexts(first:100,after:$endCursor){totalCount pageInfo{endCursor hasNextPage} nodes{
-... on CheckRun{status conclusion name isRequired(pullRequestNumber:$number) checkSuite{app{slug}}}
+... on CheckRun{status conclusion name detailsUrl isRequired(pullRequestNumber:$number) checkSuite{app{slug}}}
 ... on StatusContext{context state isRequired(pullRequestNumber:$number) creator{... on Bot{databaseId}}}
 }}}}}}}}}`
 
@@ -117,7 +117,7 @@ func (c *client) conditional(checks []object) object {
 	}
 	return skips
 }
-func (c *client) required(checks []object) {
+func (c *client) requiredNames() []string {
 	base := "repos/" + c.repo
 	name := url.PathEscape(c.branch())
 	protection := nested(api(base+"/branches/"+name), "protection", "required_status_checks")
@@ -135,20 +135,37 @@ func (c *client) required(checks []object) {
 			}
 		}
 	}
-	for _, k := range required {
-		found := false
-		for _, r := range checks {
-			if r["isRequired"] == true && passed(r) && (r["name"] == k || r["context"] == k) {
-				found = true
-			}
+	return sorted(required)
+}
+func checkName(row object) string {
+	if text(row["name"]) {
+		return str(row["name"])
+	}
+	return str(row["context"])
+}
+func (c *client) required(checks []object) {
+	seen := map[string]bool{}
+	for _, r := range checks {
+		if r["isRequired"] == false {
+			continue
 		}
-		require(found, "required checks missing")
+		name := checkName(r)
+		require(r["isRequired"] == true && name != "" && !seen[name] && passed(r), "checks unresolved")
+		seen[name] = true
+	}
+	for _, name := range c.requiredNames() {
+		require(seen[name], "required checks missing")
 	}
 }
 func (c *client) evaluateCandidate(s object) (policy.EvalResult, object) {
 	k := obj(s["candidate"])
 	path := fmt.Sprintf("repos/%s/pulls/%d", c.repo, num(k["pr"]))
 	pr := api(path)
+	return c.evaluatePR(s, pr), pr
+}
+func (c *client) evaluatePR(s, pr object) policy.EvalResult {
+	k := obj(s["candidate"])
+	path := fmt.Sprintf("repos/%s/pulls/%d", c.repo, num(k["pr"]))
 	head := obj(pr["head"])
 	require(head["sha"] == k["head"] && obj(pr["base"])["ref"] == c.branch() && strings.EqualFold(str(obj(head["repo"])["full_name"]), c.repo), "foreign or changed PR")
 	files := pages(path + "/files?per_page=100")
@@ -173,7 +190,7 @@ func (c *client) evaluateCandidate(s object) (policy.EvalResult, object) {
 		len(list(s["channels"])) > 0,
 		s["independent"] == true,
 	)
-	return res, pr
+	return res
 }
 
 func (c *client) decisionWithPR(s object, verifier string) (policy.EvalResult, object) {
@@ -242,16 +259,7 @@ func (c *client) validatePR(n int, k object, a string, d object) object {
 			skips[name] = v
 		}
 	}
-	checks := rows(p["statusCheckRollup"])
-	details := postMerge || unstable || len(skips) > 0 || len(checks) >= 100
-	for _, v := range checks {
-		if !passed(v) && (v["name"] == "CodeRabbit" || v["context"] == "CodeRabbit") {
-			details = true
-		}
-	}
-	if details {
-		checks = c.checks(k)
-	}
+	checks := c.checks(k)
 	success, optional := false, false
 	for _, v := range checks {
 		if passed(v) {
@@ -268,8 +276,6 @@ func (c *client) validatePR(n int, k object, a string, d object) object {
 	if unstable {
 		require(optional, "merge readiness unconfirmed")
 	}
-	if unstable || postMerge {
-		c.required(checks)
-	}
+	c.required(checks)
 	return p
 }

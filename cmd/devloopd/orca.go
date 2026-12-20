@@ -207,6 +207,13 @@ func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bo
 	if h, ok := b.history(ctx, *r); !ok || len(h.Entries) != 0 || h.State != "" || !b.checkpoint("send_uncertain") {
 		return false
 	}
+	if !b.sendChat(ctx, r, msg) {
+		return false
+	}
+	return b.checkpoint("request_accepted")
+}
+
+func (b orcaBackend) sendChat(ctx context.Context, r *Receipt, msg string) bool {
 	var sent struct {
 		Status  string
 		Receipt struct {
@@ -223,7 +230,7 @@ func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bo
 		return false
 	}
 	r.UserTurnID = s.RequestID
-	return b.checkpoint("request_accepted")
+	return true
 }
 
 // Bind the persisted launch evidence to this exact blank session. Orca does

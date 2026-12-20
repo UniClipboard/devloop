@@ -203,6 +203,10 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 			require(!c.offline, "offline inputs are read only")
 			return c.recover(n)
 		}
+		if cmd == "ci-status" {
+			require(!c.offline, "live repository required")
+			return c.ciStatus(n)
+		}
 		issue := c.read(n)
 		if cmd == "enrollment" {
 			require(issue["history"] != nil && issue["labels"] != nil && issue["state"] == "open" && issue["pull_request"] == nil, "incomplete issue")

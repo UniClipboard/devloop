@@ -26,6 +26,7 @@ GitHub workflow bus:
   recover   Request one verified automatic unblock
   enrollment   Check for confirmed App history before local withdrawal
   gate-status  Check the current candidate and worker eligibility
+  ci-status    Inspect required CI failures for signed candidates
   check-escalation  Classify changed files and detect required review
   resource  Discover, reserve and run on private execution hosts
   policy    Initialize, validate or inspect .github/devloop.yml
@@ -171,7 +172,7 @@ func run(args []string) (any, error) {
 			return "Usage: devloop recover NUMBER\nRequest one revision-bound unblock for a verified dependency, capability or proof. Leave manual holds intact. Inspect pending requests before retrying.", nil
 		}
 		return workflow.Run(repo, fixture, cmd, args)
-	case "enrollment", "gate-status", "status", "summary", "next", "reconcile":
+	case "enrollment", "ci-status", "gate-status", "status", "summary", "next", "reconcile":
 		if help {
 			if cmd == "status" || cmd == "next" {
 				return "Usage: devloop " + cmd + " NUMBER [--paths FILE...]\nRead verified App events. Supply planned paths to check ownership placement. Without paths, only local capabilities count.", nil
