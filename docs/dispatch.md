@@ -97,6 +97,8 @@ or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
    forwards it to the sibling CLI for scans and gate checks. A missing or
    incorrect key prevents admission when the shared scan sees signed history.
    Keep state signing keys, App keys and merge credentials out of the service.
+   [Deploy signed state readers](artifacts.md#deploy-signed-state-readers)
+   before enabling compact writes.
 
    On macOS use a user LaunchAgent with a private working directory,
    RunAtLoad, KeepAlive and a restart throttle. Supply the standalone CLI

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/UniClipboard/devloop/internal/workflow"
 )
 
 type intakeOffer struct {
@@ -88,13 +90,24 @@ func policy(ctx context.Context, c Config, result any, args ...string) error {
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(v, "=")
 		switch key {
-		case "DEVLOOP_BOT_ID", "DEVLOOP_APP_ID", "DEVLOOP_BOT_LOGIN", "DEVLOOP_CUTOVER", "DEVLOOP_POLICY_FILE", "DEVLOOP_STATE_PUBLIC_KEY":
+		case "DEVLOOP_BOT_ID", "DEVLOOP_APP_ID", "DEVLOOP_BOT_LOGIN", "DEVLOOP_CUTOVER", "DEVLOOP_POLICY_FILE":
 		default:
 			if strings.HasPrefix(key, "DEVLOOP_") || strings.HasPrefix(key, "LODY_") || key == "REPO_BOT_TOKEN" {
 				continue
 			}
 		}
 		cmd.Env = append(cmd.Env, v)
+	}
+	// Only these installed CLI commands replay the signed history.
+	command := args[0]
+	if command == "--fixture" && len(args) > 2 {
+		command = args[2]
+	}
+	switch command {
+	case "scan", "enrollment", "gate-status", "request":
+		if key := workflow.StatePublicKey(); key != "" {
+			cmd.Env = append(cmd.Env, "DEVLOOP_STATE_PUBLIC_KEY="+key)
+		}
 	}
 	if len(c.Provides) > 0 || len(c.Probes) > 0 {
 		if live := c.liveCapabilities(ctx); len(live) > 0 {

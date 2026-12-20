@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import secrets
 import stat
 import subprocess
@@ -32,6 +33,12 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+assert "DEVLOOP_STATE_PRIVATE_KEY" not in os.environ
+assert "DEVLOOP_STATE_PUBLIC_KEY" not in os.environ
+assert "DEVLOOP_GATE_KEY" not in os.environ
+assert "DEVLOOP_CANARY" not in os.environ
+assert "LODY_CANARY" not in os.environ
+assert "REPO_BOT_TOKEN" not in os.environ
 STATE_PATH = Path(os.environ["SL_STATE_FILE"])
 REPO = os.environ["REPO_NAME"]
 
@@ -318,7 +325,7 @@ def exercise_state_logs(devloop: Path):
         state_file = home / "state.json"
 
         base_env = dict(
-            os.environ,
+            HOME=str(home),
             PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
             SL_STATE_FILE=str(state_file),
             REPO_NAME=repo,
@@ -498,24 +505,94 @@ def exercise_state_logs(devloop: Path):
         }
         state_file.write_text(json.dumps(st_cut))
         transition(30, {"v": 1, "id": "l0", "revision": 0, "action": "create", "data": {"level": "L1", "required": ["l1"], "channels": [], "capabilities": []}}, priv_pem="")
-        transition(30, {"v": 1, "id": "l1", "revision": 1, "action": "ready", "data": {}}, priv_pem="")
-        assert len(json.loads(state_file.read_text())["issues"]["30"]["history"]) == 2
+        gen_ed25519(home, "gate")
+        profile = dict(Name=repo, Repository=9, Issue=30, Label="devloop",
+                       Workspace="workspace", Machine="machine", Agent="agent",
+                       Verifier="readonly", CLI=[str(home / "disabled")])
+        (work / "profile").write_text(json.dumps(profile))
+        phases = {}
 
+        def gates(case, key, expected):
+            env = dict(base_env, DEVLOOP_GATE_KEY=str(home / "gate.pem"),
+                       DEVLOOP_CANARY="deny", LODY_CANARY="deny", REPO_BOT_TOKEN="deny")
+            if case == "private_only":
+                env["DEVLOOP_STATE_PRIVATE_KEY"] = rsa_priv
+            if key:
+                env["DEVLOOP_STATE_PUBLIC_KEY"] = key
+            report = work / "report.json"
+            report.unlink(missing_ok=True)
+            p = subprocess.run(
+                [devloop.with_name("devloopd"), "-config", "profile", "-state", "gate.sqlite",
+                 "-report", report, "-budget", "20s", "gates"],
+                cwd=work, env=env, capture_output=True, text=True, timeout=30)
+            assert p.returncode == 3, (case, p.returncode, p.stderr)
+            phases[case] = json.loads(report.read_text())["Phase"]
+            print(case, phases[case], p.stderr.strip(), flush=True)
+            assert phases[case] == expected, (case, expected, phases[case])
+
+        assert status(30, pub_pem="")["state"]["phase"] == "triage"
+        gates("legacy", "", "triage")
+        legacy_snapshot = state_file.read_text()
         # Switch repository policy to single_comment mid-issue!
         st_cut_now = json.loads(state_file.read_text())
         st_cut_now["policy_yaml"] = make_policy("single_comment", "silent")
         state_file.write_text(json.dumps(st_cut_now))
+        transition(30, {"v": 1, "id": "l1", "revision": 1, "action": "ready", "data": {}}, priv_pem=rsa_priv)
+        phase = status(30, pub_pem=rsa_pub)["state"]["phase"]
+        assert phase == "ready", phase
+        gates("signed", rsa_pub, phase)
+        gates("restart", str(home / "app-rsa.pub.pem"), phase)
+        gates("missing", "", "inspection_required")
+        gates("wrong", other_pub, "inspection_required")
+        gates("private_only", "", "inspection_required")
+        assert "missing DEVLOOP_STATE_PUBLIC_KEY" in run_cmd(
+            [devloop, "--repo", repo, "status", "30"], cwd=work,
+            env=dict(base_env, DEVLOOP_STATE_PRIVATE_KEY=rsa_priv), ok=False).stdout
+        for command in (["scan", "--intake", "30"], ["summary", "30"], ["gate-status", "30"]):
+            run_cmd([devloop, "--repo", repo, *command], cwd=work,
+                    env=dict(base_env, DEVLOOP_STATE_PUBLIC_KEY=rsa_pub))
+        assert json.loads(state_file.read_text())["issues"]["30"]["history"][:1] == st_cut_now["issues"]["30"]["history"]
+        launchd = "not_run"
+        if sys.platform == "darwin":
+            # No system executable can be resolved through this PATH.
+            stub = bin_dir / "launchctl"
+            stub.write_text("#!/bin/sh\nexit 0\n")
+            stub.chmod(0o700)
+            (work / "worker.json").write_text(json.dumps(profile))
+            launch_env = dict(HOME=str(home), PATH=str(bin_dir), DEVLOOP_STATE_PUBLIC_KEY=rsa_pub,
+                              DEVLOOP_STATE_PRIVATE_KEY=rsa_priv)
+            args = [devloop, "daemon", "start", "--home", work, "--no-ui", "--no-tunnel",
+                    "--devloopd", devloop.with_name("devloopd")]
+            for _ in range(2):
+                info = json.loads(run_cmd(args, cwd=work, env=launch_env).stdout)
+                plist = Path(info["plist"])
+                assert plist.is_relative_to(home) and info["driver"] == "launchd"
+                service = plistlib.loads(plist.read_bytes())["EnvironmentVariables"]
+                assert service["DEVLOOP_STATE_PUBLIC_KEY"] == rsa_pub
+                assert "DEVLOOP_STATE_PRIVATE_KEY" not in service
+                launch_env.pop("DEVLOOP_STATE_PUBLIC_KEY", None)
+            launchd = "stub_passed"
+        # Replay the original two-comment cutover independently.
+        state_file.write_text(legacy_snapshot)
+        transition(30, {"v": 1, "id": "l1", "revision": 1, "action": "ready", "data": {}}, priv_pem="")
+        before = json.loads(state_file.read_text())
+        assert len(before["issues"]["30"]["history"]) == 2
+        before["policy_yaml"] = make_policy("single_comment", "silent")
+        state_file.write_text(json.dumps(before))
         transition(30, {"v": 1, "id": "l2", "revision": 2, "action": "claim", "data": {"capabilities": []}}, priv_pem=rsa_priv)
         transition(30, {"v": 1, "id": "l3", "revision": 3, "action": "renew", "data": {"generation": 1}}, priv_pem=rsa_priv)
         transition(30, {"v": 1, "id": "l4", "revision": 4, "action": "renew", "data": {"generation": 1}}, priv_pem=rsa_priv)
 
         st_cut_final = json.loads(state_file.read_text())
-        # 2 legacy comments + 1 rolling state comment = 3 comments total across 5 revisions!
-        assert len(st_cut_final["issues"]["30"]["history"]) == 3
+        history = st_cut_final["issues"]["30"]["history"]
+        assert len(history) == 3 and history[:2] == before["issues"]["30"]["history"]
         st30 = status(30, pub_pem=rsa_pub)
         assert st30["state"]["revision"] == 5 and st30["state"]["phase"] == "in-progress"
 
         return {
+            "daemon_phases": phases,
+            "launchd_plist": launchd,
+            "gh_state_keys_absent": True,
             "single_comment_rsa_revisions": 8,
             "single_comment_total_comments": 2,
             "issue_artifact_ed25519_revisions": 4,
@@ -533,6 +610,9 @@ def main():
     out.mkdir(parents=True)
     devloop = out / "devloop"
     subprocess.run(["go", "build", "-o", devloop, "./cmd/devloop"], cwd=root, check=True)
+    daemon = out / "devloopd"
+    subprocess.run(["go", "build", "-o", daemon, "./cmd/devloopd"], cwd=root, check=True)
+    print(out.name, flush=True)
     start = time.monotonic()
 
     result = exercise_state_logs(devloop)
@@ -543,6 +623,7 @@ def main():
         result="passed",
         elapsed_ms=int((time.monotonic() - start) * 1000),
         state_log=result,
+        devloopd_sha256=hashlib.sha256(daemon.read_bytes()).hexdigest(),
         devloop_sha256=hashlib.sha256(devloop.read_bytes()).hexdigest(),
         base=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
     )
