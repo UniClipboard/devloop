@@ -334,6 +334,14 @@ def matrix(args, nodes, states, profiles):
                 node = nodes[name]
                 auth, expires = authorization(node, args.common, args.mode)
                 reason = states[name]["state"]
+                if (
+                    args.action == "preflight"
+                    and job is not None
+                    and auth == "local"
+                    and set(args.remote_required).intersection(profile["requires"])
+                ):
+                    job = None
+                    reason = "remote_required"
                 if reason == "ready" and job is None:
                     reason = "capability_missing"
                 if auth not in ("authorized", "local"):
@@ -499,6 +507,9 @@ def main():
     check.add_argument("--node")
     check.add_argument("--mode", choices=SCOPE, default="verify")
     check.add_argument("--claim", action="store_true")
+    check.add_argument(
+        "--remote-required", action="append", default=[], help=argparse.SUPPRESS
+    )
     if os.environ.get("DEVLOOP_RESOURCE_PLAN"):
         sub.add_parser(
             "match", help="check dispatcher placement without executing jobs"

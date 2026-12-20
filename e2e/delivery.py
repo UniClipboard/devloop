@@ -208,6 +208,13 @@ def transport(a):
         )
     if "/files?" in path:
         return [[dict(filename=os.getenv("TEST_PATH", "fix.go"), status="modified")]]
+    if path.endswith("/branches-where-head"):
+        return [dict(name="main")]
+    if "/git/trees/" in path:
+        blob = subprocess.check_output(
+            ["git", "rev-parse", "HEAD:.github/devloop.yml"], text=True
+        )
+        return dict(truncated=False, tree=[dict(type="blob", sha=blob.strip())])
     if "/git/blobs/" in path:
         raw = subprocess.check_output(["git", "cat-file", "blob", path.split("/")[-1]])
         return dict(content=base64.b64encode(raw).decode())

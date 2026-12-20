@@ -287,6 +287,10 @@ func missingCapsWithPolicy(caps []string, pol *policy.Config) []string {
 	return sorted(out)
 }
 func (c *client) inspect(i object) object {
+	return c.inspectPaths(i, nil)
+}
+
+func (c *client) inspectPaths(i object, paths []string) object {
 	pol := c.policy()
 	events := c.events(i)
 	s := replayWithPolicy(events, pol)
@@ -355,8 +359,12 @@ func (c *client) inspect(i object) object {
 			}
 		}
 	}
+	ready := true
+	if len(paths) > 0 && slices.ContainsFunc(actions, acquire) {
+		caps, ready = c.placement(paths, caps)
+	}
 	actions = slices.DeleteFunc(actions, func(a string) bool {
-		return acquire(a) && (len(deps) > 0 || len(caps) > 0) || len(deps) > 0 && one(a, "merge", "release")
+		return acquire(a) && (!ready || len(deps) > 0 || len(caps) > 0) || len(deps) > 0 && one(a, "merge", "release")
 	})
 	return object{"number": n, "state": s, "actions": actions, "holds": h, "drift": drift, "missing_channels": sorted(missing), "missing_capabilities": caps, "pending_dependencies": deps}
 }

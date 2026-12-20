@@ -73,6 +73,26 @@ default branch. Requests without inventory keep the existing local checks.
 The extra `run` check is for planned working-tree commands. A run grant alone
 cannot satisfy committed verification. Preflight reserves no capacity.
 
+Keep the full registered capability list in each ownership request. A missing
+platform or environment can be supplied by a ready SSH node with a valid
+verify grant only when a matching default-branch profile requires it. Each
+profile that needs such a capability must have an eligible remote node.
+Tools still require local availability. Policy file overrides cannot authorize
+remote substitution. An isolated `DEVLOOP_HOME` reads only its own
+`resources.toml`. Use the same home and clone for preflight and acquisition.
+
+```sh
+devloop status 42 --paths src/native_windows.go
+devloop next 42 --paths src/native_windows.go
+```
+
+With paths, both commands check placement when an ownership action is
+possible. Without paths they retain the local capability check. The request
+repeats preflight. Only a confirmed App event grants ownership. Check owner,
+revision and generation after dispatch. Run `python3 e2e/remote_claim.py`
+to exercise claim, resume, takeover and rejection cases with simulated
+GitHub and SSH transports. The run prints its JSON receipt path.
+
 Ask once for all missing transfers. Identify the clone, target nodes and
 accounts, duration and modes. State the full scope from the report. For example,
 “May these nodes receive the entire tracked candidate tree for both gates,
