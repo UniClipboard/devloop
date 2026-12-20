@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/UniClipboard/devloop/internal/workflow"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -175,6 +177,7 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 }
 
 func main() {
+	workflow.TakeStateKeys(false)
 	config := flag.String("config", "", "JSON profile")
 	state := flag.String("state", "", "private SQLite file")
 	listen := flag.String("listen", "127.0.0.1:8765", "relay loopback address")

@@ -17,8 +17,29 @@ const (
 	maxDisplayedHistory   = 25
 )
 
-func loadPEMEnv(envVar string) string {
-	val := strings.TrimSpace(os.Getenv(envVar))
+var statePublicKey, statePrivateKey string
+
+// TakeStateKeys runs once at process startup, before any child can inherit keys.
+// Keep file paths unresolved so the reader can reread a mounted public key.
+func TakeStateKeys(writer bool) {
+	statePublicKey = os.Getenv("DEVLOOP_STATE_PUBLIC_KEY")
+	statePrivateKey = ""
+	if writer {
+		statePrivateKey = os.Getenv("DEVLOOP_STATE_PRIVATE_KEY")
+	}
+	os.Unsetenv("DEVLOOP_STATE_PUBLIC_KEY")
+	os.Unsetenv("DEVLOOP_STATE_PRIVATE_KEY")
+}
+
+func StatePublicKey() string {
+	if statePublicKey != "" {
+		return statePublicKey
+	}
+	return os.Getenv("DEVLOOP_STATE_PUBLIC_KEY")
+}
+
+func loadPEM(value string) string {
+	val := strings.TrimSpace(value)
 	if val == "" {
 		return ""
 	}
@@ -32,16 +53,16 @@ func loadPEMEnv(envVar string) string {
 }
 
 func stateSigningKey() []byte {
-	pem := loadPEMEnv("DEVLOOP_STATE_PRIVATE_KEY")
+	pem := loadPEM(statePrivateKey)
 	require(pem != "", "missing DEVLOOP_STATE_PRIVATE_KEY")
 	return []byte(pem)
 }
 
 func stateVerifyPublicKey() string {
-	if pub := loadPEMEnv("DEVLOOP_STATE_PUBLIC_KEY"); pub != "" {
+	if pub := loadPEM(StatePublicKey()); pub != "" {
 		return pub
 	}
-	if priv := loadPEMEnv("DEVLOOP_STATE_PRIVATE_KEY"); priv != "" {
+	if priv := loadPEM(statePrivateKey); priv != "" {
 		pub, err := attestation.DerivePublicPEM([]byte(priv))
 		require(err == nil && pub != "", "invalid DEVLOOP_STATE_PRIVATE_KEY")
 		return pub

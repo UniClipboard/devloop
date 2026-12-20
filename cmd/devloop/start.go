@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/UniClipboard/devloop/internal/workflow"
 )
 
 const startHelp = `Usage: devloop start [options]
@@ -434,11 +436,15 @@ func runStart(args []string) (any, error) {
 		})
 	}
 
+	publicKey := workflow.StatePublicKey()
 	for _, spec := range plan.Children {
 		spec := spec
 		cmd := exec.Command(spec.Bin, spec.Args...)
 		cmd.Dir = spec.Dir
 		cmd.Env = append(os.Environ(), spec.Env...)
+		if publicKey != "" && (spec.Name == "dispatch" || spec.Name == "sync") {
+			cmd.Env = append(cmd.Env, "DEVLOOP_STATE_PUBLIC_KEY="+publicKey)
+		}
 		configureChildProcess(cmd)
 
 		stdout, err := cmd.StdoutPipe()

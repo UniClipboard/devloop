@@ -93,6 +93,8 @@ or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
    DevLoop variables from its Lody invocation. Configure agents separately.
    The scanner receives public policy settings and needs read access only.
    Keep App keys and merge credentials out of the service.
+   For compact state logs, [deploy signed state readers](artifacts.md#deploy-signed-state-readers)
+   before enabling writes.
 
    On macOS use a user LaunchAgent with a private working directory,
    RunAtLoad, KeepAlive and a restart throttle. Supply the standalone CLI

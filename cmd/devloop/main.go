@@ -82,6 +82,7 @@ Batch submission applies devloop only after all GitHub links are confirmed.
    check GitHub before retrying. Creation never confirms a lease.`
 
 func main() {
+	workflow.TakeStateKeys(len(os.Args) > 1 && os.Args[1] == "action")
 	if len(os.Args) > 1 && os.Args[1] == "resource" {
 		os.Exit(resourceCLI(os.Args[2:]))
 	}

@@ -175,7 +175,42 @@ authentication:
   `prev` hashes the last legacy control event, and `events()` replays
   `[legacy..., compact...]` continuously.
 
-Run the offline compact state-log acceptance suite:
+### Deploy signed state readers
+
+1. Keep dispatch paused during cutover. Install matching builds of `devloopd`
+   and its sibling `devloop` in a trusted directory. Upgrade standalone CLI
+   readers and any separately installed gate or Orca role services too.
+2. Use a dedicated state key pair. Pin the matching public key independently
+   of the target checkout. Set `DEVLOOP_STATE_PUBLIC_KEY` to PEM text or an
+   absolute path to a protected public PEM file readable by the service user.
+   Configure each reader process separately for repositories with different keys.
+   Keep `DEVLOOP_STATE_PRIVATE_KEY` in trusted Actions writer steps only.
+   Check the key pair before enabling transition, integration and review writes.
+3. Set the public key in the service environment. An interactive shell export
+   does not update a running service. For macOS, supply it when installing or
+   refreshing the LaunchAgent with `devloop daemon start`. A refresh preserves
+   the existing public key when omitted and removes the state private key.
+   For PID launches supply the public key on every start. Keep the existing
+   App identity and access settings. The supervisor supplies the public key to
+   dispatch and sync. Sync reads status and summary in process. UI cache data
+   is advisory. Configure independent CLI sessions separately.
+4. Run the offline check below before enabling compact writes. Confirm the
+   signed revision and phase with `devloop --repo OWNER/REPO status NUMBER`
+   under the intended reader identity at authorized cutover. Inspect scan
+   diagnostics even if the result is empty. Stop on verification errors.
+   Preserve legacy comments and the rolling comment. Restore the matching
+   reader and key before resuming. A replacement key cannot verify old entries.
+
+The daemon passes the public key only to the installed CLI for `scan`,
+`enrollment`, `gate-status` and `request --wait` confirmation. Receipt
+publication, probes, executors and GitHub subprocesses receive no state keys.
+Legacy histories without compact entries require no key.
+
+The offline run builds both binaries and uses temporary keys and a fake GitHub
+CLI. Inspect `artifacts/e2e/statelog-*/receipt.json`. Expect `ready` before and
+after restart and `inspection_required` with a missing, wrong or private-only
+key. On macOS the test replaces launchctl and checks the generated plist.
+Real service startup and hosted writes require separate deployment validation.
 
 ```sh
 python3 e2e/statelog.py

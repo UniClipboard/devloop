@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/UniClipboard/devloop/internal/workflow"
 )
 
 const daemonHelp = `Usage: devloop daemon COMMAND [options]
@@ -145,6 +147,9 @@ func daemonStartPID(selfBin string, startArgs []string, plan startPlan) (any, er
 
 	cmd := exec.Command(selfBin, startArgs...)
 	cmd.Dir = plan.Home
+	if key := workflow.StatePublicKey(); key != "" {
+		cmd.Env = append(os.Environ(), "DEVLOOP_STATE_PUBLIC_KEY="+key)
+	}
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	configureDetachedProcess(cmd)
@@ -181,6 +186,10 @@ func daemonStartLaunchd(selfBin string, startArgs []string, plan startPlan) (any
 
 	// Preserve critical env vars (e.g. DEVLOOP_GITHUB, DEVLOOP_CONSUMER, HTTP_PROXY, LODY_*) from an existing plist.
 	envMap := readExistingPlistEnv(plistPath)
+	delete(envMap, "DEVLOOP_STATE_PRIVATE_KEY")
+	if key := workflow.StatePublicKey(); key != "" {
+		envMap["DEVLOOP_STATE_PUBLIC_KEY"] = key
+	}
 	if uHome, err := os.UserHomeDir(); err == nil && envMap["HOME"] == "" {
 		envMap["HOME"] = uHome
 	}
