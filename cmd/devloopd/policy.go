@@ -99,7 +99,11 @@ func policy(ctx context.Context, c Config, result any, args ...string) error {
 		cmd.Env = append(cmd.Env, v)
 	}
 	// Only these installed CLI commands replay the signed history.
-	switch args[0] {
+	command := args[0]
+	if command == "--fixture" && len(args) > 2 {
+		command = args[2]
+	}
+	switch command {
 	case "scan", "enrollment", "gate-status", "request":
 		if key := workflow.StatePublicKey(); key != "" {
 			cmd.Env = append(cmd.Env, "DEVLOOP_STATE_PUBLIC_KEY="+key)
