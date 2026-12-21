@@ -642,8 +642,8 @@ func (c *Config) Validate() error {
 	if !slices.Contains([]string{"none", "branch"}, c.Repository.Evidence.IssueFallback) {
 		return fmt.Errorf("invalid repository.evidence.issue_fallback %q (expected none or branch)", c.Repository.Evidence.IssueFallback)
 	}
-	if !slices.Contains([]string{"comment_log", "single_comment", "issue_artifact"}, c.Repository.StateLog.Store) {
-		return fmt.Errorf("invalid repository.state_log.store %q (expected comment_log, single_comment or issue_artifact)", c.Repository.StateLog.Store)
+	if !slices.Contains([]string{"comment_log", "single_comment", "issue_artifact", "protected_branch"}, c.Repository.StateLog.Store) {
+		return fmt.Errorf("invalid repository.state_log.store %q (expected comment_log, single_comment, issue_artifact or protected_branch)", c.Repository.StateLog.Store)
 	}
 	if !slices.Contains([]string{"human_only", "silent"}, c.Repository.StateLog.Notifications) {
 		return fmt.Errorf("invalid repository.state_log.notifications %q (expected human_only or silent)", c.Repository.StateLog.Notifications)

@@ -70,6 +70,11 @@ func (c *client) events(i object) []object {
 		compactEvents, _ := c.verifyStateLog(n, compactDoc, firstPrev)
 		out = append(out, compactEvents...)
 	}
+	if doc := obj(i["branch_log"]); doc != nil {
+		all := rows(doc["events"])
+		require(num(doc["prefix"]) == len(out) && len(all) > len(out) && equal(all[:len(out)], out), "legacy history changed")
+		return all
+	}
 	return out
 }
 func labels(i object) []string {
@@ -108,7 +113,11 @@ func (c *client) read(n int) object {
 			continue
 		}
 		i["history"] = history
-		if !c.offline && c.policy().Repository.StateLog.Store == "issue_artifact" {
+		store := c.policy().Repository.StateLog.Store
+		if store == "protected_branch" {
+			c.loadBranchLog(i)
+		}
+		if store == "issue_artifact" || store == "protected_branch" {
 			c.loadStateArtifact(i)
 		}
 		need := false

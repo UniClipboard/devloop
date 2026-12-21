@@ -217,3 +217,36 @@ Real service startup and hosted writes require separate deployment validation.
 ```sh
 python3 e2e/statelog.py
 ```
+
+## Protected state branch
+
+Use this opt-in store for new issues without DevLoop state signing keys.
+Keep the writer App as the only identity allowed to update the branch.
+An administrator who changes rules or grants another bypass can change
+the authoritative history.
+
+1. Create a dedicated orphan branch named `devloop-state` with an empty
+   initial tree. Apply active rulesets for `update`, `deletion` and
+   `non_fast_forward`. Allow only the writer App to bypass the update rule.
+   Keep deletion and force pushes disabled for everyone. Audit bypass
+   lists independently. Readers check rule types only.
+2. Grant the writer App Contents write permission. Set the Actions variable
+   `DEVLOOP_STATE_STORE` to `protected_branch` for the example workflow.
+   Protect the default branch and restrict the App's other write access.
+   Use GitHub identities with Contents read and issue artifact read access
+   for readers. Exclude the state branch from unrelated push workflows.
+3. Set `repository.state_log.store: protected_branch` in the default
+   branch policy. Upgrade the writer, daemon and CLI together before
+   accepting work. Keep the service clone's default branch current.
+4. Each issue uses one root file named `NUMBER.json`. Readers pin the
+   commit and reject truncated trees, changed legacy prefixes and
+   incomplete event counts. A conflicting file update fails. Re-read the
+   issue and reconcile the original request ID before retrying.
+5. Keep legacy comments, artifacts and verification keys available.
+   The first new event copies the verified prefix into the branch.
+   Readers reverify that prefix on every read. Never switch back to a
+   stale store after a branch write. Back up and restore the entire ref.
+
+Run `python3 e2e/statelog.py` and `python3 e2e/independent.py` offline.
+Rehearse permissions, token rotation and recovery in an explicitly
+selected test repository before rollout.

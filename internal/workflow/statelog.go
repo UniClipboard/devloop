@@ -302,6 +302,12 @@ func humanNotification(pol *policy.Config, a string, d, prior, s object) string 
 }
 
 func (c *client) findCompactStateLog(i object) (source string, commentIdx int, commentID int, artNum int, entries []object) {
+	if i["branch_log"] != nil {
+		for _, e := range c.events(i) {
+			entries = append(entries, object{"event": e})
+		}
+		return "protected_branch", -1, 0, 0, entries
+	}
 	id := c.identity()
 	n := num(i["number"])
 	commentIdx = -1

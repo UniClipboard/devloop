@@ -93,6 +93,29 @@ def main():
     st = load_state()
     path = urlsplit(endpoint).path
 
+    if path.endswith("/rules/branches/devloop-state"):
+        print(json.dumps([dict(type=k) for k in ("update","deletion","non_fast_forward") if k != st.get("missing")]))
+        return
+    if path.endswith("/git/ref/heads/devloop-state"):
+        print(json.dumps(dict(ref="refs/heads/devloop-state",object=dict(type="commit",sha="b"*40))))
+        return
+    if path.endswith("/git/commits/"+"b"*40):
+        print(json.dumps(dict(sha="b"*40,tree=dict(sha="c"*40))))
+        return
+    if path.endswith("/git/trees/"+"c"*40):
+        files = [dict(path="10.json", mode="100644", type="blob", sha=st["blob"])] if "blob" in st else []
+        print(json.dumps(dict(sha="c"*40, truncated=st.get("partial", False), tree=files)))
+        return
+    if "/git/blobs/" in path:
+        print(json.dumps(dict(sha=st["blob"], encoding="base64", content=st["content"])))
+        return
+    if path.endswith("/contents/10.json") and method == "PUT":
+        import hashlib
+        assert body["branch"] == "devloop-state" and body.get("sha") == st.get("blob")
+        st.update(content=body["content"], blob=hashlib.sha1(body["content"].encode()).hexdigest())
+        save_state(st)
+        print("{}")
+        return
     if path == f"repos/{REPO}/contents/.github/devloop.yml":
         pol = st["policy_yaml"]
         print(json.dumps({"content": base64.b64encode(pol.encode()).decode()}))
@@ -369,6 +392,18 @@ def exercise_state_logs(devloop: Path):
         }
         state_file.write_text(json.dumps(st, indent=2))
 
+        state_file.write_text(json.dumps(dict(st,policy_yaml=make_policy("protected_branch"))))
+        for rev, action in enumerate(("create","ready","claim")):
+            req = dict(v=1,id=str(rev),revision=rev,action=action,data=dict(level="L1",required=["l1"],channels=[],capabilities=[]) if not rev else {})
+            transition(10,req,priv_pem="")
+            transition(10,req,priv_pem="")
+        assert status(10,pub_pem="")["state"]["revision"] == 3
+        branch=json.loads(state_file.read_text())
+        assert not branch["issues"]["10"]["history"]
+        for change in (dict(partial=True),dict(missing="update"),dict(content="e30=")):
+            state_file.write_text(json.dumps(dict(branch,**change)))
+            status(10,pub_pem="",ok=False)
+        state_file.write_text(json.dumps(st))
         # 3-step batch (create + ready + claim) -> 1 rolling comment (1 POST + 2 PATCHes)
         transition(10, {
             "action": "batch",
@@ -608,6 +643,7 @@ def exercise_state_logs(devloop: Path):
         assert st30["state"]["revision"] == 5 and st30["state"]["phase"] == "in-progress"
 
         return {
+            "protected_branch_keyless_revisions": 3,
             "daemon_phases": phases,
             "launchd_plist": launchd,
             "gh_state_keys_absent": True,

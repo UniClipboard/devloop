@@ -331,6 +331,8 @@ func (c *client) process(i, p object, actor string, admin bool) {
 		comment := c.write(n, "POST", "/comments", "body="+body)
 		i["history"] = append(rows(i["history"]), comment)
 		require(equal(replayWithPolicy(c.events(i), pol), s), "unconfirmed comment")
+	case "protected_branch":
+		c.writeBranchLog(i, allEvents)
 	case "single_comment", "issue_artifact":
 		src, commentIdx, commentID, artNum, entries := c.findCompactStateLog(i)
 		require(src == "" || src == store, "conflicting state log store")
@@ -364,14 +366,16 @@ func (c *client) process(i, p object, actor string, admin bool) {
 			}
 		}
 		require(equal(replayWithPolicy(c.events(i), pol), s), "unconfirmed state log")
+	default:
+		require(false, "unsupported state log store")
+	}
+	if !one(pol.Repository.StateLog.Store, "", "comment_log") {
 		if note := humanNotification(pol, a, obj(e["data"]), prior, s); note != "" {
 			if a == "verify" {
 				note += "\n\n<!-- gate4-" + str(nested(s, "observations", "3")["sha256"]) + " -->"
 			}
 			c.write(n, "POST", "/comments", "body="+note)
 		}
-	default:
-		require(false, "unsupported state log store")
 	}
 	// A manually merged PR may have closed the issue. Project the final
 	// state only after its merge event, without reopening the issue.
