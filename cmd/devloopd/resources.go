@@ -35,7 +35,7 @@ func (c Config) admitVerification(ctx context.Context, view *snapshot, starting 
 		return false
 	}
 	if _, err := os.Stat(filepath.Join(home, "resources.toml")); errors.Is(err, os.ErrNotExist) {
-		return !starting || c.satisfiesCapabilities(ctx, required)
+		return c.OrcaVerifier == nil && (!starting || c.satisfiesCapabilities(ctx, required))
 	} else if err != nil {
 		return false
 	}

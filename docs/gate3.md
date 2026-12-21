@@ -213,7 +213,7 @@ request and complete two-message history. The agent reviews the plan and
 text diff without tools. Each range contains at most 48,000 bytes. Each
 range has a fresh session, a digest and a durable reservation. A custom
 verifier prompt must include `{{default}}`. All ranges must pass. Binary or
-invalid UTF-8 diffs and missing resource plans stop verification. For UI
+invalid UTF-8 diffs and missing plans for matched resource profiles stop verification. For UI
 changes requiring media, configure human Gate 4 approval. The repository
 checks the uploaded media and the human evaluates visual quality.
 Keep the standard implementation settings for Lody. For Orca implementation
@@ -233,7 +233,7 @@ SQLite database after required CI checks pass. The final line must match
 `DEVLOOP_IMPLEMENTED OWNER GENERATION PR HEAD SHA256`. The daemon checks
 the worktree, session, request and full prompt history again before
 publication. It rejects legacy pins, duplicate IDs and unrelated turns. Follow the authorized repair path if provenance is missing. A pass
-requires a fresh controller run for every Gate 3 profile. The service checks
+requires a fresh controller run for every matched Gate 3 profile. With no matching Gate 3 profile, the service requires completed required CI on the same candidate and independent review of every range. It omits the resource receipt. The service checks
 both turns again and rechecks the App snapshot before publication. A failed
 resource run leaves the candidate unverified. Restart with the same state
 to reuse the managed turn and run fresh checks. Inspect ambiguous launches
