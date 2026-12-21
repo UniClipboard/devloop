@@ -383,7 +383,37 @@ def scenario(home, work, env, state, git, cli):
     (home / "merged").unlink()
     state.write_text(before)
     env["REQUEST"] = json.dumps(request)
+    # Same confirmed Gate 2, no business key on either side.
+    service = home / "check-app"
+    service.write_text("service")
+    legacy_key = env.pop("DEVLOOP_GATE_KEY")
     public = env.pop("DEVLOOP_GATE_PUBLIC_KEY")
+    (home / "public.pem").unlink()
+    env.update(DEVLOOP_CHECK_APP_ID="77", DEVLOOP_CHECK_TOKEN_FILE=str(service))
+    daemon("in-review", 0)
+    daemon("in-review", 0)
+    event = json.loads(json.loads(state.read_text())["history"][-1]["body"].split(marker)[1][:-4])
+    assert event["data"]["session_proof"]["check_run"] == 321
+    assert "signature" not in event["data"]["session_proof"]
+    native = {k: event[k] for k in request}
+    state.write_text(before)
+    env["REQUEST"] = json.dumps(native)
+    run_path = home / "run.json"
+    run = json.loads(run_path.read_text())
+    for change in (dict(app=dict(id=6)), dict(head_sha="0"*40), dict(external_id="x"), dict(status="queued")):
+        run_path.write_text(json.dumps(dict(run, **change)))
+        assert "proof" in cli("action", "transition", ok=False)["error"]
+        assert state.read_text() == before
+    run_path.write_text(json.dumps(run))
+    cli("action", "transition")
+    cli("action", "transition")
+    assert len(json.loads(state.read_text())["history"]) == 6
+    state.write_text(before)
+    env.pop("DEVLOOP_CHECK_APP_ID")
+    env.pop("DEVLOOP_CHECK_TOKEN_FILE")
+    service.unlink()
+    (home / "public.pem").write_text(public)
+    env.update(DEVLOOP_GATE_KEY=legacy_key, REQUEST=json.dumps(request))
     assert "proof" in cli("action", "transition", ok=False)["error"]
     env["DEVLOOP_GATE_PUBLIC_KEY"] = ""
     assert "proof" in cli("action", "transition", ok=False)["error"]
@@ -511,6 +541,7 @@ def scenario(home, work, env, state, git, cli):
             "restart",
             "missing-source",
             "same-account",
+            "native-check-run-producer-scope-restart-replay",
             "L2-integration",
             "L2-reject-post-merge",
             "unsigned",

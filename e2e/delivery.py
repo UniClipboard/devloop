@@ -29,6 +29,8 @@ def transport(a):
         req = json.loads(a[-1].removeprefix("request="))
         env = dict(os.environ, REQUEST=json.dumps(req), ISSUE="1")
 
+        if (directory / "check-app").exists():
+            env["DEVLOOP_CHECK_APP_ID"] = "77"
         public = directory / "public.pem"
         if public.exists():
             env["DEVLOOP_GATE_PUBLIC_KEY"] = public.read_text()
@@ -119,6 +121,37 @@ def transport(a):
                 ),
             )
         return [dict(data=dict(repository=dict(pullRequest=pr)))]
+    branch_file = directory / "branch.json"
+    if a[1].startswith(f"repos/{repo}/issues/1/artifacts?"):
+        return []
+    if a[1].endswith("/rules/branches/devloop-state"):
+        return [dict(type=k) for k in ("update","deletion","non_fast_forward")]
+    if a[1].endswith("/git/ref/heads/devloop-state"):
+        return dict(ref="refs/heads/devloop-state",object=dict(type="commit",sha="b"*40))
+    if a[1].endswith("/git/commits/"+"b"*40):
+        return dict(sha="b"*40,tree=dict(sha="a"*40))
+    if a[1].endswith("/git/trees/"+"a"*40):
+        files = [dict(path="1.json",mode="100644",type="blob",sha=json.loads(branch_file.read_text())["sha"])] if branch_file.exists() else []
+        return dict(sha="a"*40,truncated=False,tree=files)
+    if "/git/blobs/" in a[1] and branch_file.exists() and a[1].endswith(json.loads(branch_file.read_text())["sha"]):
+        return json.loads(branch_file.read_text())
+    if a[1:4] == ["-X","PUT",f"repos/{repo}/contents/1.json"]:
+        import hashlib
+        body=json.load(sys.stdin)
+        assert body["branch"]=="devloop-state"
+        assert body.get("sha")== (json.loads(branch_file.read_text())["sha"] if branch_file.exists() else None)
+        branch_file.write_text(json.dumps(dict(sha=hashlib.sha1(body["content"].encode()).hexdigest(),encoding="base64",content=body["content"])))
+        return {}
+    if a[1] == f"repos/{repo}/actions/variables/DEVLOOP_CHECK_APP_ID":
+        return dict(value="77")
+    if a[1] == f"repos/{repo}/check-runs":
+        assert os.environ["GH_TOKEN"] == "service"
+        run = dict(json.load(sys.stdin), id=321, app=dict(id=77))
+        (directory / "run.json").write_text(json.dumps(run))
+        return run
+    if a[1] == f"repos/{repo}/check-runs/321":
+        assert os.environ["GH_TOKEN"] == "writer"
+        return json.loads((directory / "run.json").read_text())
     if a[1] == "-X":
         path = a[3]
         if path.endswith("/issues"):

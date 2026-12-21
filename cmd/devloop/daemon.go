@@ -190,7 +190,7 @@ func daemonStartLaunchd(selfBin string, startArgs []string, plan startPlan) (any
 	if envMap["PATH"] == "" {
 		envMap["PATH"] = os.Getenv("PATH")
 	}
-	for _, key := range []string{"DEVLOOP_GITHUB", "DEVLOOP_CONSUMER", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"} {
+	for _, key := range []string{"DEVLOOP_GITHUB", "DEVLOOP_CONSUMER", "DEVLOOP_CHECK_APP_ID", "DEVLOOP_CHECK_TOKEN_FILE", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"} {
 		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 			envMap[key] = v
 		}

@@ -51,7 +51,10 @@ do not require an issue, an agent or a running dispatcher.
 [Gate 3](docs/gate3.md) supports separate Lody implementation and
 verification sessions under one GitHub account. The opt-in signer also
 supports existing candidates with confirmed implementation provenance.
-Run `python3 e2e/gates.py` for offline acceptance.
+For a single human account without DevLoop signing keys, use
+[Check Runs](docs/gate3.md#github-check-runs) and the
+[protected state branch](docs/artifacts.md#protected-state-branch).
+Run `python3 e2e/independent.py` and `python3 e2e/gates.py` offline.
 
 See [Human Gate 4 decisions](docs/gate4.md) for review, repair and external merge recovery.
 

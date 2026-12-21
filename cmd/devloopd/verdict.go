@@ -91,7 +91,17 @@ func submitVerdict(ctx context.Context, c Config, view snapshot, impl, v Receipt
 		Gate3: gate3Digest, Result: report["result"],
 		Implementer: fingerprint(impl.SessionID), Verifier: fingerprint(v.SessionID), Turn: fingerprint(v.UserTurnID),
 	}
-	data["session_proof"] = map[string]string{"implementer": proof.Implementer, "verifier": proof.Verifier, "turn": proof.Turn, "signature": hex.EncodeToString(ed25519.Sign(c.gateKey, proof.Message()))}
+	binding := map[string]any{"implementer": proof.Implementer, "verifier": proof.Verifier, "turn": proof.Turn}
+	if c.checkApp != 0 {
+		id, err := c.publishCheck(ctx, attestation.CheckName, k.Head, proof.CheckID())
+		if err != nil {
+			return "", err
+		}
+		binding["check_run"] = id
+	} else {
+		binding["signature"] = hex.EncodeToString(ed25519.Sign(c.gateKey, proof.Message()))
+	}
+	data["session_proof"] = binding
 	data["evidence"] = batch[0]
 	req := map[string]any{"v": 1, "action": action, "revision": s.Revision, "id": "gate3-" + proof.Turn, "data": data}
 	path, err := stageJSON(req)

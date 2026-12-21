@@ -30,7 +30,8 @@ def gh(a):
     if a[:2] == ["workflow", "run"]:
         with (root / "requests").open("a") as f:
             print(json.loads(path.removeprefix("request="))["id"], file=f)
-        os.environ["DEVLOOP_STATE_PRIVATE_KEY"] = str(root / "key.pem")
+        if (root / "key.pem").exists():
+            os.environ["DEVLOOP_STATE_PRIVATE_KEY"] = str(root / "key.pem")
         os.environ["DEVLOOP_POLICY_FILE"] = str(root / "policy")
     if os.getenv("REVIEW_ADMIN") and a[1] == "user":
         return "admin"
@@ -124,6 +125,8 @@ def gh(a):
             jobs.pop(0)
         if case in ("duplicate", "duplicate-green"):
             jobs.append(jobs[0])
+        if (root / "run.json").exists():
+            jobs.append(dict(name="DevLoop Gate 3 evidence",isRequired=False,status="COMPLETED",conclusion="NEUTRAL",checkSuite=dict(app=dict(slug="fixture-verifier"))))
         ctx.update(nodes=jobs, totalCount=len(jobs))
     return v
 
@@ -169,7 +172,7 @@ def orca(a):
     if op == "list":
         return dict(
             truncated=False,
-            agents=[
+            agents=[dict(orcaSessionId="unrelated", agent="codex",kind="chat", hostId="local",worktreeId=tree,state="done"),
                 dict(
                     orcaSessionId=sid,
                     agent="codex",
@@ -230,7 +233,9 @@ def exercise(
 ):
     from statelog import gen_rsa_pkcs1, make_policy
 
-    gen_rsa_pkcs1(home, "key")
+    native = bool(review and independent)
+    if not native:
+        gen_rsa_pkcs1(home, "key")
     for name in list(env):
         if name.startswith(("LODY_", "DEVLOOP_")) and not name.startswith(
             ("DEVLOOP_BOT_", "DEVLOOP_APP_")
@@ -291,6 +296,14 @@ pr_guards:
             CASE="green",
             TEST_PR_BODY="![Preview](https://github.com/user-attachments/assets/abc)",
         )
+    if native:
+        policy = policy.replace("store: single_comment", "store: protected_branch")
+        policy += """
+ci:
+  advisory_checks:
+    - name: DevLoop Gate 3 evidence
+      app_slug: fixture-verifier
+"""
     (home / "policy").write_text(policy)
     env.update(
         DEVLOOP_STATE_PRIVATE_KEY=str(home / "key.pem"),
@@ -298,6 +311,9 @@ pr_guards:
         DEVLOOP_POLICY_FILE=str(home / "policy"),
         ISSUE="1",
     )
+    if native:
+        env.pop("DEVLOOP_STATE_PRIVATE_KEY")
+        env.pop("DEVLOOP_STATE_PUBLIC_KEY")
     shutil.copyfile(root / "delivery.py", home / "delivery.py")
     for f in ["gh", "fake-orca"]:
         shutil.copyfile(__file__, home / f)
@@ -344,6 +360,10 @@ pr_guards:
         path="devloop-" + sha(key)[:20],
         entries=[],
     )
+
+    if review and independent:
+        (work / "fix.go").write_text("// example data for functional review\n"*1800)
+        git("add", "fix.go")
 
     def candidate(prompt):
         git("commit", "--allow-empty", "-qm", f"change-{rev}")
@@ -615,6 +635,7 @@ type fakeGitHub struct{}
 func(fakeGitHub) RoundTrip(r *http.Request)(*http.Response,error){
  body:="[]"
  if strings.HasSuffix(r.URL.Path,"/issues/1"){body=`{"repository_url":"https://api.github.com/repos/example/project","number":1,"state":"open","labels":[{"name":"devloop"}]}`}
+ if strings.HasSuffix(r.URL.Path,"/issues/1/events"){body=`[{"id":3,"event":"labeled","label":{"name":"devloop"},"actor":{"type":"User","id":1},"created_at":"2026-12-16T02:00:00Z"}]`}
  if os.Getenv("REVIEW_LABEL")!=""{body=strings.ReplaceAll(body,`"name":"devloop"}`,`"name":"devloop"},{"name":"status:in-review"}`)}
  return &http.Response{StatusCode:200,Body:io.NopCloser(strings.NewReader(body)),Header:http.Header{}},nil
 }

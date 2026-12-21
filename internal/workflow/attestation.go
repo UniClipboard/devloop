@@ -2,7 +2,10 @@ package workflow
 
 import (
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/UniClipboard/devloop/internal/attestation"
 )
@@ -20,10 +23,20 @@ func (c *client) verifySession(n int, prior, e object) {
 		Gate2: str(nested(prior, "observations", "2")["sha256"]), Gate3: str(o["sha256"]), Result: str(o["result"]),
 		Implementer: str(proof["implementer"]), Verifier: str(proof["verifier"]), Turn: str(proof["turn"]),
 	}
-	sig, err := hex.DecodeString(str(proof["signature"]))
+
 	require(prior["phase"] == "verifying" && o["head"] == s.Head && o["base"] == s.Base &&
-		digest(s.Implementer) && digest(s.Verifier) && digest(s.Turn) && s.Implementer != s.Verifier &&
-		err == nil && s.Valid(os.Getenv("DEVLOOP_GATE_PUBLIC_KEY"), sig), "invalid Gate 3 session proof")
+		digest(s.Implementer) && digest(s.Verifier) && digest(s.Turn) && s.Implementer != s.Verifier, "invalid Gate 3 session proof")
+	if proof["check_run"] != nil {
+		app, err := strconv.ParseInt(os.Getenv("DEVLOOP_CHECK_APP_ID"), 10, 64)
+		id := num(proof["check_run"])
+		require(err == nil && app > 0 && app != int64(c.identity().app) && id > 0 && len(proof) == 4, "invalid Gate 3 check authority")
+		var run attestation.CheckRun
+		raw := gh(nil, "api", fmt.Sprintf("repos/%s/check-runs/%d", c.repo, id))
+		require(json.Unmarshal([]byte(raw), &run) == nil && run.ID == int64(id) && run.Matches(app, attestation.CheckName, s.Head, s.CheckID()), "invalid Gate 3 check proof")
+		return
+	}
+	sig, err := hex.DecodeString(str(proof["signature"]))
+	require(err == nil && s.Valid(os.Getenv("DEVLOOP_GATE_PUBLIC_KEY"), sig), "invalid Gate 3 session proof")
 }
 
 // Derive an attempt from confirmed history. Lease renewals do not create workers.

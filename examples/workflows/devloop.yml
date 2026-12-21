@@ -24,6 +24,7 @@ jobs:
       DEVLOOP_BOT_LOGIN: ${{ vars.DEVLOOP_BOT_LOGIN }}
       DEVLOOP_BOT_ID: ${{ vars.DEVLOOP_BOT_ID }}
       DEVLOOP_APP_ID: ${{ vars.DEVLOOP_APP_ID }}
+      DEVLOOP_CHECK_APP_ID: ${{ vars.DEVLOOP_CHECK_APP_ID }}
       DEVLOOP_GATE_PUBLIC_KEY: ${{ vars.DEVLOOP_GATE_PUBLIC_KEY }}
       DEVLOOP_STATE_PRIVATE_KEY: ${{ secrets.DEVLOOP_APP_PRIVATE_KEY }}
       DEVLOOP_STATE_PUBLIC_KEY: ${{ vars.DEVLOOP_STATE_PUBLIC_KEY }}
@@ -34,7 +35,7 @@ jobs:
           client-id: ${{ vars.DEVLOOP_CLIENT_ID }}
           private-key: ${{ secrets.DEVLOOP_APP_PRIVATE_KEY }}
           permission-issues: write
-          permission-contents: read
+          permission-contents: ${{ vars.DEVLOOP_STATE_STORE == 'protected_branch' && 'write' || 'read' }}
           permission-actions: read
           permission-pull-requests: read
           permission-checks: read

@@ -91,7 +91,7 @@ func serveRole(path, state string) error {
 	if err != nil || json.Unmarshal(data, &g) != nil || g.Roles == nil || !g.Roles.configured() || g.SignerUID <= 0 ||
 		g.Backend != "orca" || g.OrcaVerifier == nil || len(g.CLI) != 1 || !filepath.IsAbs(g.CLI[0]) ||
 		!filepath.IsAbs(g.OrcaVerifier.CLI) || g.Agent == g.Verifier || g.Workspace == g.OrcaVerifier.Workspace ||
-		g.Repository <= 0 || g.Issue <= 0 || g.Name == "" || state == "" || os.Getenv("DEVLOOP_GATE_KEY") != "" || os.Getenv("REPO_BOT_TOKEN") != "" {
+		g.Repository <= 0 || g.Issue <= 0 || g.Name == "" || state == "" || os.Getenv("DEVLOOP_GATE_KEY") != "" || os.Getenv("DEVLOOP_CHECK_TOKEN_FILE") != "" || os.Getenv("REPO_BOT_TOKEN") != "" {
 		return denied
 	}
 	ep := g.Roles.Implementation
@@ -153,8 +153,21 @@ func (g roleGrant) handle(conn *net.UnixConn, db *sql.DB) {
 		}
 		key = fmt.Sprintf("%d:%d:%d:verify", c.Repository, c.Issue, v.CheckRevision)
 		c.Agent, c.CLI, c.Workspace, c.checkoutHead = c.Verifier, []string{c.OrcaVerifier.CLI}, c.OrcaVerifier.Workspace, k.Head
-		msg, err = reviewMessage(ctx, v, task)
+		parts, err := reviewParts(ctx, v, task, key)
 		if err != nil {
+			return
+		}
+		msg = ""
+		for _, part := range parts {
+			if part.render(ctx, c) != nil {
+				return
+			}
+			if string(data) == roleRequest(start, part.key, part.msg) {
+				key, msg = part.key, part.msg
+				break
+			}
+		}
+		if msg == "" {
 			return
 		}
 	} else {
@@ -166,11 +179,9 @@ func (g roleGrant) handle(conn *net.UnixConn, db *sql.DB) {
 			return
 		}
 	}
-	role := "implementer"
-	if g.Role == "review" {
-		role = "verifier"
+	if g.Role != "review" {
+		msg, err = repositoryPrompt(ctx, c, "implementer", msg)
 	}
-	msg, err = repositoryPrompt(ctx, c, role, msg)
 	if err != nil || string(data) != roleRequest(start, key, msg) {
 		return
 	}

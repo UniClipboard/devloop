@@ -16,7 +16,13 @@ completion require separate evidence. No existing schedule was modified.
 
 ## Independent session handoff
 
-Read [Gate 3](gate3.md) before selecting a signer or adopting a candidate.
+Read [Gate 3](gate3.md) before selecting a reporting identity or adopting a candidate.
+Run `python3 e2e/independent.py` for direct Orca handoff with Check Runs
+and the protected state branch. The offline fixture starts from a saved
+dispatch receipt, checks preflight failures separately, verifies two diff
+ranges and requires an actionable pending human decision. The next live
+step is a rehearsal in a selected test repository with isolated workspaces.
+No target repository is upgraded by these changes.
 Run `python3 e2e/gates.py` alongside the existing acceptance commands.
 The release build runs all service suites (`e2e/run.py`, `e2e/gates.py`,
 `e2e/policy.py`, `e2e/artifacts.py`, and `e2e/statelog.py`). Changes to `internal/attestation`

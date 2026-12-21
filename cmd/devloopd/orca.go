@@ -134,11 +134,20 @@ func (b orcaBackend) inState(ctx context.Context, r Receipt, state string) bool 
 	if blank && len(list.Agents) == 0 {
 		return true
 	}
-	if r.SessionID == "" || len(list.Agents) != 1 {
+	if r.SessionID == "" || (blank || r.Mode != "dispatch" || r.StartBinding != r.chatBinding()) && len(list.Agents) != 1 {
 		return false
 	}
-	a := list.Agents[0]
-	return a.OrcaSessionID == r.SessionID && a.Agent == b.Agent && a.Kind == "chat" && a.WorktreeID == r.WorktreeID && a.HostID == "local" && (blank || a.State == state)
+	found := false
+	for _, a := range list.Agents {
+		if a.OrcaSessionID != r.SessionID {
+			continue
+		}
+		if found || a.Agent != b.Agent || a.Kind != "chat" || a.WorktreeID != r.WorktreeID || a.HostID != "local" || (!blank && a.State != state) {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // A ready checkpoint proves that the next mutation has not started. Consume

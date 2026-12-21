@@ -16,8 +16,10 @@ import (
 )
 
 type intakeOffer struct {
-	Title        string
-	Dependencies []int
+	RequiresVerifier bool     `json:"requires_verifier"`
+	Gate3Profiles    []string `json:"gate3_profiles"`
+	Title            string
+	Dependencies     []int
 }
 
 // Use the CLI installed beside this daemon. Never execute a target checkout.

@@ -182,5 +182,22 @@ func (c *client) preflight(n int) []object {
 	}
 	c.checkLegacyOwnership(i)
 	offer["title"] = i["title"]
+	if cfg := c.policy(); cfg.Repository.StateLog.Store == "protected_branch" {
+		for _, tier := range cfg.TierIDs() {
+			if cfg.LevelSpecFor(tier).Policy.Gates.Gate3.Mode == "independent" {
+				offer["requires_verifier"] = true
+			}
+		}
+		var profiles []string
+		for _, p := range cfg.Verification.Profiles {
+			if one("gate3", p.AppliesTo...) {
+				profiles = append(profiles, p.ID)
+			}
+		}
+		if len(profiles) > 0 {
+			offer["requires_verifier"] = true
+			offer["gate3_profiles"] = profiles
+		}
+	}
 	return []object{offer}
 }

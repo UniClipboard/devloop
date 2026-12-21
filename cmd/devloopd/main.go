@@ -39,6 +39,7 @@ type Config struct {
 	checkpoint   func(string) bool
 	resourceHome string
 	gateKey      ed25519.PrivateKey
+	checkApp     int64
 	Verifier     string                 `json:",omitempty"`
 	Agents       map[string]string      `json:",omitempty"`
 	Provides     []string               `json:",omitempty"`
@@ -80,12 +81,12 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 	}
 	if c.OrcaVerifier != nil {
 		v := c.OrcaVerifier
-		if !gates || !filepath.IsAbs(v.CLI) || v.Workspace == "" || v.Workspace == c.Workspace || c.Verifier == "" || c.Verifier == c.Agent || c.agentForTier("verifier") != c.Verifier || os.Getenv("DEVLOOP_LEGACY_SESSION") != "" || os.Getenv("DEVLOOP_LEGACY_TURN") != "" {
+		if (!gates && (mode != "dispatch" || c.Backend != "orca")) || !filepath.IsAbs(v.CLI) || v.Workspace == "" || v.Workspace == c.Workspace || c.Verifier == "" || c.Verifier == c.Agent || c.agentForTier("verifier") != c.Verifier || os.Getenv("DEVLOOP_LEGACY_SESSION") != "" || os.Getenv("DEVLOOP_LEGACY_TURN") != "" {
 			return "invalid isolated Orca verifier"
 		}
 	}
 	if c.Backend == "orca" {
-		managed := gates && c.OrcaVerifier != nil
+		managed := (gates || mode == "dispatch") && c.OrcaVerifier != nil
 		if (!managed && !liveFixture && mode != "dispatch" && mode != "orca-smoke") || (!managed && c.Verifier != "") || c.Relay != "" || (!liveFixture && c.FixtureAPI != "") || c.Machine != "local" || c.Workspace == "" || c.Agent == "" || len(c.CLI) != 1 || !filepath.IsAbs(c.CLI[0]) || report == "" || budget <= 0 || poll <= 0 {
 			return "invalid local Orca profile"
 		}
@@ -119,12 +120,12 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 	}
 	if gates || c.Verifier != "" {
 		verifier := c.agentForTier("verifier")
-		if (!gates && mode != "dispatch") || verifier == "" || verifier == c.Agent || c.FixtureAPI != "" || os.Getenv("DEVLOOP_GATE_KEY") == "" {
-			return "select a distinct read-only verifier and signing key"
+		if (!gates && mode != "dispatch") || verifier == "" || verifier == c.Agent || c.FixtureAPI != "" || (os.Getenv("DEVLOOP_GATE_KEY") == "" && os.Getenv("DEVLOOP_CHECK_APP_ID") == "") {
+			return "select a distinct read-only verifier and reporting authority"
 		}
 		for tier, id := range c.Agents {
 			if tier != "verifier" && id == verifier {
-				return "select a distinct read-only verifier and signing key"
+				return "select a distinct read-only verifier and reporting authority"
 			}
 		}
 	}

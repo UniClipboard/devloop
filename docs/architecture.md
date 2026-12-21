@@ -24,6 +24,76 @@ after a crash: which confirmed piece of work, if any, owns this agent session?
 Keep the scheduler deterministic. Model choice belongs in an operator-controlled
 execution profile. Never spend model tokens to check an empty queue.
 
+## Decision for single-account verification
+
+One human account can use [GitHub Check Runs](gate3.md) and a
+[protected state branch](artifacts.md#protected-state-branch). New issues on
+this path need no DevLoop signing keys. Existing deployments retain their
+current protocols. GitHub authentication and webhook authentication remain
+unchanged.
+
+### Failure cases
+
+- Two requests from one GitHub user carry different session IDs. GitHub
+  authenticates the user. Only the executor and daemon can establish which
+  sessions ran and whether their resources were isolated.
+- A worker can access the daemon's credentials or execution records. A
+  read-only prompt alone cannot prevent self-approval.
+- A candidate changes during verification, a diff segment goes unread,
+  or a previous result arrives after a repair.
+- A status comment is edited or removed. A reader sees a plausible older
+  state after restart. A content digest alone cannot establish freshness.
+
+### Authority and evidence
+
+Keep the daemon as the sole scheduler. Before claiming work, check the
+repository policy, available isolated verifier, evidence destination and
+authenticated reporting path. Record a specific blocker before launching
+the implementation if a required capability is missing. Repeat checks
+that depend on the actual candidate when Gate 2 is confirmed.
+
+Use the persisted launch and completed turn for ordinary dispatch. Match
+repository, issue, generation, revision, PR, base, head and Gate 2 digest.
+Other sessions in the worktree do not invalidate a unique binding. Stop
+on missing or conflicting provenance. Give the new verifier an isolated
+checkout and scratch space. Keep service credentials and records outside
+both workers' access.
+
+For large changes, enumerate the full diff at the pinned commits. Record
+each reviewed range and its digest. Require complete coverage and explicit
+handling of binary changes. Gate 3 checks behavior and evidence for UI
+changes. Gate 4 retains required human visual approval.
+
+The App writer owns transitions. A separate verifier App publishes
+neutral checks. The writer fetches the exact check by ID, validates the
+producer against its own configuration and reconstructs the expected
+scope digest from the request and confirmed history.
+
+A protected branch stores the authoritative history. A fresh reader
+checks the active rules, resolves the branch head, reads the pinned tree
+and verifies the event count. A writer supplies the previous blob ID for
+updates. Existing signed prefixes must still verify against their original
+keys. Branch protection and isolation of the writer are deployment
+requirements. An administrator who can change these rules is trusted.
+
+### Acceptance before rollout
+
+Run `python3 e2e/independent.py`, `python3 e2e/gates.py` and
+`python3 e2e/statelog.py`. Inspect the JSON receipts under `artifacts/e2e`.
+
+| Scenario | Required observation |
+|---|---|
+| Missing verifier or reporting authority | Zero claims and zero worker launches |
+| Ordinary dispatch, one user, multiple sessions in one worktree | One bound implementation and one fresh isolated verification |
+| UI diff above 48 KiB | Full review recorded and human visual decision pending |
+| Missing range, reused session, wrong producer or moved head | Zero approvals |
+| Duplicate report after restart | Exactly one transition in total |
+| Edited history, missing final event or invalid legacy signature | Fresh reader stops before dispatch |
+
+Rehearse producer permissions and history recovery in an operator-selected
+test repository before enabling any new protocol. Offline fixtures cannot
+establish GitHub permissions or live executor isolation.
+
 ## Delivery path
 
 ```mermaid

@@ -136,6 +136,18 @@ func (t *intake) watchCI(ctx context.Context, db *sql.DB, c Config, path string)
 		}
 	}
 	v, reason := readCI(ctx, c)
+	if pending == nil && reason == "no_required_failure" && v.Phase == "verifying" && c.OrcaVerifier != nil {
+		phase, err := gateStep(ctx, db, c)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "gate", c.Issue, err)
+			phase = "inspection_required"
+		}
+		if phase == t.Reason {
+			return nil
+		}
+		t.Reason = phase
+		return t.save(db, path, "bound", 0)
+	}
 	if reason != "" {
 		return stop(reason)
 	}

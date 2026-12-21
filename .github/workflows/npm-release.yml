@@ -80,6 +80,7 @@ jobs:
           go test ./cmd/devloop/... ./cmd/devloopd/...
           python3 e2e/run.py
           python3 e2e/gates.py
+          python3 e2e/independent.py
           python3 e2e/cli.py
           python3 e2e/npm_pack.py
       - name: Cross-compile release binaries

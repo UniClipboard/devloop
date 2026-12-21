@@ -260,6 +260,14 @@ func preflight(ctx context.Context, c Config) (intakeOffer, string) {
 	if !offered {
 		return intakeOffer{}, "offer_changed"
 	}
+	if offer.RequiresVerifier && c.Verifier == "" {
+		return intakeOffer{}, "verifier_unavailable"
+	}
+	if c.Verifier != "" {
+		if reason := c.verificationPreflight(ctx, offer); reason != "" {
+			return intakeOffer{}, reason
+		}
+	}
 	return offer, ""
 }
 

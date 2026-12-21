@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,6 +18,14 @@ import (
 )
 
 func (c *Config) loadKey() error {
+	if id := os.Getenv("DEVLOOP_CHECK_APP_ID"); id != "" || os.Getenv("DEVLOOP_CHECK_TOKEN_FILE") != "" {
+		app, err := strconv.ParseInt(id, 10, 64)
+		if err != nil || app <= 0 || id == os.Getenv("DEVLOOP_APP_ID") || os.Getenv("DEVLOOP_GATE_KEY") != "" || os.Getenv("DEVLOOP_CHECK_TOKEN_FILE") == "" {
+			return errors.New("invalid verifier App configuration")
+		}
+		c.checkApp = app
+		return nil
+	}
 	b, err := os.ReadFile(os.Getenv("DEVLOOP_GATE_KEY"))
 	if err != nil {
 		return errors.New("cannot read signing key")
@@ -143,7 +152,7 @@ func gateSession(ctx context.Context, db *sql.DB, c Config, key, subject, msg, r
 }
 
 func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
-	if c.OrcaVerifier != nil && !authorizedReview(ctx, c) {
+	if (c.OrcaVerifier != nil || c.checkApp != 0) && !authorizedReview(ctx, c) {
 		return "", errors.New("unconfirmed repository or Actions trust root")
 	}
 	var view snapshot
@@ -174,6 +183,9 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 		}
 	}
 	if s.Phase == "in-progress" {
+		if c.Operator != 0 && c.Backend == "orca" {
+			return "awaiting_implementation", nil
+		}
 		until, err := time.Parse(time.RFC3339, s.Until)
 		if err != nil || !until.After(time.Now()) {
 			return "renew_lease", nil
@@ -189,34 +201,42 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 	implCfg := c
 	implCfg.Agent = c.agentForTier(view.Policy.AgentTier)
 	impl, err := gateSession(ctx, db, implCfg, key, view.Title, msg, "")
-	if err == sql.ErrNoRows {
-		if c.OrcaVerifier != nil {
-			return "repair_required", nil
-		}
-		impl.SessionID, impl.UserTurnID = os.Getenv("DEVLOOP_LEGACY_SESSION"), os.Getenv("DEVLOOP_LEGACY_TURN")
-		if c.Operator != 0 || impl.SessionID == "" || impl.UserTurnID == "" {
-			return "repair_required", nil
-		}
-		msg = ""
-	} else if err != nil {
-		return "", err
-	}
-	var reply string
-	result, reason := implCfg.executor().completed(ctx, &impl, msg, &reply)
-	if result == "unknown" {
-		return "verifying", nil
-	}
 	k := s.Candidate
 	digest := s.Observations["2"].SHA256
-	bound := reply == task+" "+k.Head+" "+digest
-	if msg == "" {
-		// A newly solicited response cannot backfill historical provenance.
-		issue := regexp.MustCompile(fmt.Sprintf(`#%d\b`, c.Issue))
-		bound = !impl.Updated.After(view.CheckedAt) && strings.Contains(reply, c.Name) && issue.MatchString(reply) &&
-			strings.Contains(reply, k.Head) && strings.Contains(reply, digest)
-	}
-	if result != "passed" || !bound {
-		return "repair_required", nil
+	var reply, result, reason string
+	if err == sql.ErrNoRows && c.Backend == "orca" && c.OrcaVerifier != nil && c.Roles == nil {
+		var raw string
+		if db.QueryRow("SELECT receipt FROM intake WHERE issue=? AND phase='bound'", c.Issue).Scan(&raw) != nil || json.Unmarshal([]byte(raw), &impl) != nil || impl.Cancellation != nil || !c.boundImplementation(ctx, impl, view) {
+			return "repair_required", nil
+		}
+	} else {
+		if err == sql.ErrNoRows {
+			if c.OrcaVerifier != nil {
+				return "repair_required", nil
+			}
+			impl.SessionID, impl.UserTurnID = os.Getenv("DEVLOOP_LEGACY_SESSION"), os.Getenv("DEVLOOP_LEGACY_TURN")
+			if c.Operator != 0 || impl.SessionID == "" || impl.UserTurnID == "" {
+				return "repair_required", nil
+			}
+			msg = ""
+		} else if err != nil {
+			return "", err
+		}
+		result, reason = implCfg.executor().completed(ctx, &impl, msg, &reply)
+		if result == "unknown" {
+			return "verifying", nil
+		}
+
+		bound := reply == task+" "+k.Head+" "+digest
+		if msg == "" {
+			// A newly solicited response cannot backfill historical provenance.
+			issue := regexp.MustCompile(fmt.Sprintf(`#%d\b`, c.Issue))
+			bound = !impl.Updated.After(view.CheckedAt) && strings.Contains(reply, c.Name) && issue.MatchString(reply) &&
+				strings.Contains(reply, k.Head) && strings.Contains(reply, digest)
+		}
+		if result != "passed" || !bound {
+			return "repair_required", nil
+		}
 	}
 	attempt := view.CheckRevision
 	if s.Observations["3"].Result == "blocked" {
@@ -228,7 +248,7 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 	key = fmt.Sprintf("%d:%d:%d:verify", c.Repository, c.Issue, attempt)
 	var started bool
 	if c.OrcaVerifier != nil {
-		if !currentReview(c, view) {
+		if (view.Policy.Gate3Mode != "ci_only" || s.Independent) && !currentReview(c, view) {
 			return "inspection_required", errors.New("unconfirmed independent review scope")
 		}
 	} else if len(view.Policy.Profiles) > 0 {
@@ -239,14 +259,15 @@ func gateStep(ctx context.Context, db *sql.DB, c Config) (string, error) {
 	if !c.admitVerification(ctx, &view, !started) {
 		return "capability_unavailable", nil
 	}
-	if c.OrcaVerifier != nil {
-		return orcaReview(ctx, db, c, view, impl, key, task, msg)
-	}
+
 	if view.Policy.Gate3Mode == "ci_only" && !s.Independent {
 		if len(view.resourceIDs) > 0 {
 			return "", errors.New("resource-backed Gate 3 requires independent verification")
 		}
 		return submitCIOnlyVerify(ctx, c, view)
+	}
+	if c.OrcaVerifier != nil {
+		return orcaReview(ctx, db, c, view, impl, key, task, msg)
 	}
 	verifierTier := view.Policy.VerifierTier
 	if verifierTier == "" {

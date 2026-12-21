@@ -52,6 +52,7 @@ jobs:
       - run: go vet ./...
       - run: python3 e2e/run.py
       - run: python3 e2e/gates.py
+      - run: python3 e2e/independent.py
       - run: python3 e2e/policy.py
       - run: sh e2e/resources.sh
       - run: sh e2e/resources-preflight.sh
