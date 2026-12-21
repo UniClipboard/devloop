@@ -165,7 +165,11 @@ def main():
                 }
             }
         }
-        print(json.dumps(resp))
+        pull = resp["data"]["repository"]["pullRequest"]
+        rollup = pull.pop("statusCheckRollup")
+        rollup["contexts"].update(totalCount=1, pageInfo=dict(hasNextPage=False))
+        pull["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = rollup
+        print(json.dumps([resp] if "--slurp" in args else resp))
         return
 
     parsed = urlsplit(endpoint)
@@ -214,6 +218,12 @@ def main():
         print(json.dumps([[]]))
         return
 
+    if path == f"repos/{REPO}/branches/main":
+        print(json.dumps(dict(protection=dict(required_status_checks=dict(contexts=["PR checks / test"])))))
+        return
+    if path == f"repos/{REPO}/rules/branches/main" and "--slurp" in args:
+        print(json.dumps([[]]))
+        return
     # Branch protection / rules
     if path in (f"repos/{REPO}/rules/branches/main", f"repos/{REPO}/branches/main/protection/required_status_checks"):
         if path.endswith("required_status_checks"):

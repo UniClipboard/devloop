@@ -484,6 +484,7 @@ def exercise_l0_ci_only_lane_and_daemon(devloop, devloopd):
     """Exercise L0 ci_only lane (no --test required) + daemon ci_only fast path (0 verifier sessions) + offline probe gating."""
 
     def scenario(home, work, env, state, git, cli):
+        env["DEVLOOP_HOME"] = str(home)
         # Commit a repo policy with L0 ci_only gate2/gate3 + L2 mobile ios-simulator probe.
         policy_file = work / ".github/devloop.yml"
         policy_file.parent.mkdir(parents=True, exist_ok=True)
