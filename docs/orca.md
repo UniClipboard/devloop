@@ -36,6 +36,25 @@ repository name, numeric ID, operator, dispatch label, App lease and human
 approval rules remain in effect. In dispatch mode, managed verifier profiles, remote relays and
 terminal fallback are unsupported. Omit `Backend` for existing Lody profiles.
 
+The built-in enrollment prompt keeps issue ownership and implementation in
+the assigned Orca session and worktree. Within the approved scope, continue
+validation, documentation, commits, pushes, PR creation and CI repairs.
+Repository tools may create temporary worktrees or snapshots. Required
+read-only reviewers may run. Renew the confirmed owner's lease only for the
+same generation. These steps require no additional human confirmation.
+
+Respect holds and missing human approvals, including required Gate 1 approval.
+Stop on rejected or unconfirmed transitions or unverifiable ownership,
+placement or consent. A successful resource preflight with `not_applicable`
+and empty profiles allows normal checks without a resource receipt. Obtain
+required transfer consent before sending source. Leave independent Gate 3
+verification to DevLoop even after local review.
+
+Run `go test -count=1 -v ./cmd/devloopd -run '^TestOrcaDispatchPrompt$'`
+to check these instructions with a local GitHub CLI substitute and a
+coordinator template containing `{{default}}`. This checks the rendered
+message offline. Live agent decisions require separate observation.
+
 New issue worktrees display `#<number> <title>` in Orca. The display name is optional metadata. The directory, branch and recovery identity remain unchanged.
 
 The daemon reserves capacity before creating an independent worktree with
