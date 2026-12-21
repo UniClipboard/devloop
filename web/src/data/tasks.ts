@@ -122,6 +122,14 @@ export interface TaskProgress {
 }
 
 export interface DevLoopTask {
+  gate4?: {
+    Repo: string; Issue: number; PR: number; Revision: number; Generation: number;
+    Head: string; Base: string; Gate2: string; Gate3: string; Token: string;
+    Key: string; Level: string; Merge: string; Mode: string; Commit: string;
+    Status: "pending" | "external" | "integrating" | "merged";
+    Blocker: string; Checks: string; Until: string; Delivery: string;
+    Guards: string[] | null; MediaRequired: boolean; BranchEvidence: boolean[];
+  };
   id: number;
   projectId: string;
   repoId: string;

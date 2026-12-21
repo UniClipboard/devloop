@@ -152,8 +152,8 @@ repository:
   issue conversation thread completely free of machine state comments.
 - **`notifications: human_only`:** Posts a brief plain-Markdown comment (without
   control markers) only when human intervention is required (`L3` Gate 1
-  `planning`, `L3` Gate 4 `in-review`, `blocked:decision`, or `blocked:visual`).
-  Routine transitions (`create`, `ready`, `claim`, `renew`, `check`, L0–L2
+  `planning`, [human Gate 4](gate4.md) including PR guards, `blocked:decision`, or `blocked:visual`).
+  Routine transitions (`create`, `ready`, `claim`, `renew`, `check`, automatic
   `verify`/`approve`/`merge`) stay silent. Set `notifications: silent` for zero
   extra comments.
 

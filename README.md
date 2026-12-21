@@ -51,6 +51,8 @@ verification sessions under one GitHub account. The opt-in signer also
 supports existing candidates with confirmed implementation provenance.
 Run `python3 e2e/gates.py` for offline acceptance.
 
+See [Human Gate 4 decisions](docs/gate4.md) for review, repair and external merge recovery.
+
 ## Repository policy (`.github/devloop.yml`)
 
 Each repository can define its own `L0`–`L3` classification, gate policies,

@@ -597,3 +597,18 @@ html, body, #root {
 .dl-device-limit [role="alert"] {
   color: var(--aui-red, #d92d20);
 }
+
+.dl-gate4 {
+  display: grid; gap: 10px; padding: 18px; font-size: 13px; line-height: 1.55;
+  border: 1px solid var(--border); border-left: 3px solid var(--accent);
+  border-radius: 12px; background: var(--surface); color: var(--ink-2); overflow-wrap: anywhere;
+}
+.dl-gate4 strong { color: var(--ink); font-size: 16px; }
+.dl-gate4 a { color: var(--accent); }
+.dl-gate4 pre { white-space: pre-wrap; user-select: all; }
+.dl-gate4 summary { cursor: pointer; }
+.dl-gate4 [role=alert] { color: var(--amber); }
+.dl-gate4-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.dl-gate4 button { background: var(--hover); color: var(--ink); padding: 8px 14px; border: none; border-radius: 7px; cursor: pointer; }
+.dl-gate4 button:first-child { background: var(--accent); color: white; }
+.dl-gate4 button:disabled { opacity: .45; cursor: default; }

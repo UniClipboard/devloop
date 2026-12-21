@@ -194,14 +194,17 @@ func (c *client) evaluatePR(s, pr object) policy.EvalResult {
 }
 
 func (c *client) decisionWithPR(s object, verifier string) (policy.EvalResult, object) {
-	k := obj(s["candidate"])
 	res, pr := c.evaluateCandidate(s)
+	c.requireVerifier(s, pr, res, verifier)
+	return res, pr
+}
+func (c *client) requireVerifier(s, pr object, res policy.EvalResult, verifier string) {
+	k := obj(s["candidate"])
 	if res.Policy.Gates.Gate3.Mode == "independent" && k["session_verified"] != true {
 		for _, login := range []any{obj(pr["user"])["login"], s["owner"], k["author"]} {
 			require(text(verifier) && text(login) && !strings.EqualFold(verifier, str(login)), "independent Gate 3 required")
 		}
 	}
-	return res, pr
 }
 
 func (c *client) decisionResult(s object, verifier string) policy.EvalResult {

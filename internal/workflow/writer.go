@@ -156,6 +156,13 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 	pol := c.policy()
 	n := num(i["number"])
 	a, d := str(e["action"]), obj(e["data"])
+	if token, ok := d["gate4_token"]; ok {
+		require(admin && one(a, "approve", "repair") && digest(str(token)), "administrator decision required")
+		repo := api("repos/" + c.repo)
+		require(repo["archived"] == false && repo["default_branch"] == c.branch(), "repository changed")
+		review := c.reviewGate4(i, int64(num(repo["id"])))
+		require(review.Status == "pending" && review.Token == token && review.Until.After(time.Now()), "stale Gate 4 decision")
+	}
 	if a == "ready" && prior["phase"] == "triage" {
 		spec := pol.LevelSpecFor(str(prior["level"]))
 		require(spec.Policy.Gates.Gate1 != "required_human", str(prior["level"])+" requires an approved plan")
@@ -358,6 +365,9 @@ func (c *client) process(i, p object, actor string, admin bool) {
 		}
 		require(equal(replayWithPolicy(c.events(i), pol), s), "unconfirmed state log")
 		if note := humanNotification(pol, a, obj(e["data"]), prior, s); note != "" {
+			if a == "verify" {
+				note += "\n\n<!-- gate4-" + str(nested(s, "observations", "3")["sha256"]) + " -->"
+			}
 			c.write(n, "POST", "/comments", "body="+note)
 		}
 	default:

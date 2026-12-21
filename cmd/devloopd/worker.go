@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/UniClipboard/devloop/internal/workflow"
 	"io"
 	"net/http"
 	"os"
@@ -112,6 +113,10 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 			switch label.Name {
 			case "blocked:decision", "blocked:visual", "blocked:external", "status:needs-decision", "status:ready-for-test":
 				return "waiting"
+			case "status:in-review", "status:verified":
+				if c.FixtureAPI == "" {
+					return "review"
+				}
 			case "status:planning":
 				planning = true
 			}
@@ -136,15 +141,16 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 }
 
 type Receipt struct {
-	CIRepairs                                  []ciRepair    `json:",omitempty"`
-	Cancellation                               *cancellation `json:",omitempty"`
-	StartBinding                               string        `json:",omitempty"`
-	RecoveryIssue                              string        `json:",omitempty"`
-	WorktreeID                                 string        `json:",omitempty"`
-	WorktreeIdentity                           string        `json:",omitempty"`
-	PromptDigest                               string        `json:",omitempty"`
-	Marker                                     string        `json:",omitempty"`
-	sessionTitle                               string        // Display only. Keep issue text out of persisted receipts.
+	Gate4                                      *workflow.Gate4Review `json:",omitempty"`
+	CIRepairs                                  []ciRepair            `json:",omitempty"`
+	Cancellation                               *cancellation         `json:",omitempty"`
+	StartBinding                               string                `json:",omitempty"`
+	RecoveryIssue                              string                `json:",omitempty"`
+	WorktreeID                                 string                `json:",omitempty"`
+	WorktreeIdentity                           string                `json:",omitempty"`
+	PromptDigest                               string                `json:",omitempty"`
+	Marker                                     string                `json:",omitempty"`
+	sessionTitle                               string                // Display only. Keep issue text out of persisted receipts.
 	gatePromptDigest                           string
 	Mode, Key, Delivery, Phase, Reason, Result string
 	Received                                   int64

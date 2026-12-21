@@ -26,6 +26,7 @@ GitHub workflow bus:
   recover   Request one verified automatic unblock
   enrollment   Check for confirmed App history before local withdrawal
   gate-status  Check the current candidate and worker eligibility
+  gate4        Review a signed candidate or submit a human decision
   ci-status    Inspect required CI failures for signed candidates
   check-escalation  Classify changed files and detect required review
   resource  Discover, reserve and run on private execution hosts
@@ -130,6 +131,11 @@ func run(args []string) (any, error) {
 	cmd, args := args[0], args[1:]
 	help := slices.Contains(args, "--help")
 	switch cmd {
+	case "gate4":
+		if help || len(args) == 0 {
+			return "Usage: devloop gate4 NUMBER [approve|repair HEAD TOKEN]\nReview the signed candidate first. Approval may squash immediately. Use the displayed token and full head as a GitHub administrator.", nil
+		}
+		return workflow.Run(repo, fixture, cmd, args)
 	case "l1":
 		if help || len(args) == 0 {
 			if len(args) > 0 && args[0] == "start" {

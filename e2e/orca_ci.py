@@ -32,6 +32,10 @@ def gh(a):
             print(json.loads(path.removeprefix("request="))["id"], file=f)
         os.environ["DEVLOOP_STATE_PRIVATE_KEY"] = str(root / "key.pem")
         os.environ["DEVLOOP_POLICY_FILE"] = str(root / "policy")
+    if os.getenv("REVIEW_ADMIN") and a[1] == "user":
+        return "admin"
+    if case == "notify-error" and a[1:3] == ["-X", "POST"]:
+        sys.exit(1)
     if a[1] == "user" and case == "owner":
         return "other"
     if path.endswith("devloop.yml?ref=main"):
@@ -50,6 +54,8 @@ def gh(a):
         row = delivery.transport(a)
         p = root / "issue.json"
         issue = json.loads(p.read_text())
+        if "Action required (Gate 4)" in row["body"]:
+            row["user"] = dict(login="worker")
         row["id"] = 7
         issue["history"][-1] = row
         p.write_text(json.dumps(issue))
@@ -65,6 +71,8 @@ def gh(a):
             conclusion="failure",
         )
     v = delivery.transport(a)
+    if a[:2] == ["workflow", "run"] and os.getenv("LOSE_RESPONSE"):
+        sys.exit(1)
     if path.endswith("/issues/1") and (
         case == "hold" or case == "hold-after" and (root / "requests").exists()
     ):
@@ -75,13 +83,17 @@ def gh(a):
         v.update(number=2, state="closed" if case == "closed" else "open", merged=False)
         v["base"].update(sha=os.environ["BASE"], repo=dict(id=9))
         v["head"]["repo"]["id"] = 9
+        if (root / "merged").exists():
+            v.update(merged=True, state="closed", merge_commit_sha="d" * 40)
+        if case == "base":
+            v["base"]["sha"] = "a" * 40
         if case == "stale":
             v["head"]["sha"] = "e" * 40
     if path.endswith("/actions/runs/9"):
         v.update(
             id=9,
             run_attempt=2 if case in ("rerun", "superseded") else 1,
-            conclusion="success" if case == "rerun" else "failure",
+            conclusion="success" if case in ("green", "rerun") else "failure",
         )
     if a[1] == "graphql":
         ctx = v[0]["data"]["repository"]["pullRequest"]["commits"]["nodes"][0][
@@ -213,7 +225,9 @@ def orca(a):
     )
 
 
-def exercise(home, work, env, state, git, cli, *, level="L2", independent=False):
+def exercise(
+    home, work, env, state, git, cli, *, level="L2", independent=False, review=None
+):
     from statelog import gen_rsa_pkcs1, make_policy
 
     gen_rsa_pkcs1(home, "key")
@@ -264,6 +278,18 @@ verification:
         gates:
           gate4: {approve: human, merge: manual}
 """
+        )
+    if review:
+        policy += """
+pr_guards:
+  - id: ui-visual-review
+    match_paths: ["fix.go"]
+    require_pr_media: true
+    require_human_gate4: true
+"""
+        env.update(
+            CASE="green",
+            TEST_PR_BODY="![Preview](https://github.com/user-attachments/assets/abc)",
         )
     (home / "policy").write_text(policy)
     env.update(
@@ -332,6 +358,8 @@ verification:
             outcome="app",
             evidence=obs,
         )
+        if review:
+            assert not cli("gate4", "1")["Status"]
         if independent:
             env["REQUEST"] = json.dumps(
                 dict(
@@ -359,6 +387,8 @@ verification:
         (home / "chat").write_text(json.dumps(chat))
 
     candidate("implement")
+    if review:
+        return review(home, work, env, state, cli)
     first_status = cli("ci-status", "1")
     assert first_status["Level"] == level, first_status
     assert first_status["Failures"] == [dict(Run=9, Attempt=1, Jobs=["build", "lint"])]
@@ -576,6 +606,44 @@ verification:
     poll("restart-uncertain", "send_uncertain", 4, 3)
 
 
+def build_daemon(tmp, daemon):
+    # Only replace the HTTP transport. The sibling CLI uses fake gh.
+    stub = Path(tmp) / "http.go"
+    stub.write_text("""package main
+import ("net/http";"os";"strings";"io")
+type fakeGitHub struct{}
+func(fakeGitHub) RoundTrip(r *http.Request)(*http.Response,error){
+ body:="[]"
+ if strings.HasSuffix(r.URL.Path,"/issues/1"){body=`{"repository_url":"https://api.github.com/repos/example/project","number":1,"state":"open","labels":[{"name":"devloop"}]}`}
+ if os.Getenv("REVIEW_LABEL")!=""{body=strings.ReplaceAll(body,`"name":"devloop"}`,`"name":"devloop"},{"name":"status:in-review"}`)}
+ return &http.Response{StatusCode:200,Body:io.NopCloser(strings.NewReader(body)),Header:http.Header{}},nil
+}
+func init(){client.Transport=fakeGitHub{}}
+""")
+    overlay = Path(tmp) / "overlay.json"
+    overlay.write_text(
+        json.dumps(
+            {
+                "Replace": {
+                    str(Path("cmd/devloopd/fixture_http.go").resolve()): str(stub)
+                }
+            }
+        )
+    )
+    subprocess.run(
+        [
+            "go",
+            "build",
+            "-overlay",
+            overlay,
+            "-o",
+            daemon,
+            "./cmd/devloopd",
+        ],
+        check=True,
+    )
+
+
 if __name__ == "__main__":
     if Path(__file__).name == "gh":
         out = gh(sys.argv[1:])
@@ -595,42 +663,7 @@ if __name__ == "__main__":
                 subprocess.run(
                     ["go", "build", "-o", binary, "./cmd/devloop"], check=True
                 )
-                # Only replace the HTTP transport. The sibling CLI uses fake gh.
-                stub = Path(tmp) / "http.go"
-                stub.write_text("""package main
-import ("net/http";"strings";"io")
-type fakeGitHub struct{}
-func(fakeGitHub) RoundTrip(r *http.Request)(*http.Response,error){
- body:="[]"
- if strings.HasSuffix(r.URL.Path,"/issues/1"){body=`{"repository_url":"https://api.github.com/repos/example/project","number":1,"state":"open","labels":[{"name":"devloop"}]}`}
- return &http.Response{StatusCode:200,Body:io.NopCloser(strings.NewReader(body)),Header:http.Header{}},nil
-}
-func init(){client.Transport=fakeGitHub{}}
-""")
-                overlay = Path(tmp) / "overlay.json"
-                overlay.write_text(
-                    json.dumps(
-                        {
-                            "Replace": {
-                                str(
-                                    Path("cmd/devloopd/fixture_http.go").resolve()
-                                ): str(stub)
-                            }
-                        }
-                    )
-                )
-                subprocess.run(
-                    [
-                        "go",
-                        "build",
-                        "-overlay",
-                        overlay,
-                        "-o",
-                        daemon,
-                        "./cmd/devloopd",
-                    ],
-                    check=True,
-                )
+                build_daemon(tmp, daemon)
                 from functools import partial
 
                 for level, independent in [

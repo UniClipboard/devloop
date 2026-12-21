@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/UniClipboard/devloop/internal/workflow"
 	"net"
 	"net/http"
 	"net/url"
@@ -114,26 +115,27 @@ type UITaskProgress struct {
 }
 
 type UITask struct {
-	ID                int             `json:"id"`
-	ProjectID         string          `json:"projectId"`
-	RepoID            string          `json:"repoId"`
-	Level             string          `json:"level"` // policy tier ID (e.g. "L0".."L4" or custom)
-	Group             string          `json:"group"` // "running" | "attention" | "completed" | "queued"
-	Phase             string          `json:"phase,omitempty"`
-	Title             string          `json:"title"`
-	Subtitle          string          `json:"subtitle"`
-	Session           string          `json:"session"`
-	LodyWorkspaceSlug string          `json:"lodyWorkspaceSlug,omitempty"`
-	LodyWorkspaceID   string          `json:"lodyWorkspaceId,omitempty"`
-	PR                string          `json:"pr"`
-	ExecutionKey      string          `json:"executionKey"`
-	DeliveryGuid      string          `json:"deliveryGuid"`
-	Revisions         int             `json:"revisions"`
-	Tokens            *int            `json:"tokens"`
-	Elapsed           string          `json:"elapsed"`
-	Gate1Approved     bool            `json:"gate1Approved"`
-	RevHistory        []UIRevision    `json:"revHistory"`
-	Progress          *UITaskProgress `json:"progress,omitempty"`
+	Gate4             *workflow.Gate4Review `json:"gate4,omitempty"`
+	ID                int                   `json:"id"`
+	ProjectID         string                `json:"projectId"`
+	RepoID            string                `json:"repoId"`
+	Level             string                `json:"level"` // policy tier ID (e.g. "L0".."L4" or custom)
+	Group             string                `json:"group"` // "running" | "attention" | "completed" | "queued"
+	Phase             string                `json:"phase,omitempty"`
+	Title             string                `json:"title"`
+	Subtitle          string                `json:"subtitle"`
+	Session           string                `json:"session"`
+	LodyWorkspaceSlug string                `json:"lodyWorkspaceSlug,omitempty"`
+	LodyWorkspaceID   string                `json:"lodyWorkspaceId,omitempty"`
+	PR                string                `json:"pr"`
+	ExecutionKey      string                `json:"executionKey"`
+	DeliveryGuid      string                `json:"deliveryGuid"`
+	Revisions         int                   `json:"revisions"`
+	Tokens            *int                  `json:"tokens"`
+	Elapsed           string                `json:"elapsed"`
+	Gate1Approved     bool                  `json:"gate1Approved"`
+	RevHistory        []UIRevision          `json:"revHistory"`
+	Progress          *UITaskProgress       `json:"progress,omitempty"`
 }
 
 type UIDaemonStatus struct {
@@ -539,7 +541,11 @@ func receiptToUITask(
 		}
 	}
 
+	if r.Gate4 != nil {
+		subtitle = "Gate 4 · " + r.Gate4.Status
+	}
 	return UITask{
+		Gate4:         r.Gate4,
 		ID:            issue,
 		ProjectID:     projID,
 		RepoID:        repoID,

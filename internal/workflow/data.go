@@ -160,6 +160,9 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 			c.repo = gh(nil, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
 			require(validRepo(c.repo), "invalid repository")
 		}
+		if cmd == "gate4" {
+			return c.gate4(args)
+		}
 		if cmd == "l1" {
 			return c.lane(args)
 		}

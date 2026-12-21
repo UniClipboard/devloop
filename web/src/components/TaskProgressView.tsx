@@ -1,3 +1,4 @@
+import { Gate4Review } from "./Gate4Review";
 import { useMemo, useState, type ReactNode } from "react";
 import { AgentActivityLog, type ActivityAgent, type ActivityEntry } from "@/components/ui/agent-activity-log";
 import { AgentLoop, type LoopArtifact, type LoopBack, type LoopStep } from "@/components/ui/agent-loop";
@@ -697,6 +698,7 @@ export function TaskProgressView({
       </div>
 
       {/* Row 2: Action / Blocking Alert (full width when present) */}
+      {task.gate4 && <Gate4Review review={task.gate4} key={task.gate4.Key + task.gate4.Token} />}
       {decisionSlot}
       {needsApprovalCard && (
         <div data-testid="task-blocker-card">

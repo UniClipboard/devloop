@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/UniClipboard/devloop/internal/workflow"
 	"os"
 	"strings"
 	"time"
@@ -145,6 +146,31 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 		return nil
 	}
 	state := checkIssue(ctx, c, true)
+	if state == "review" || t.Gate4 != nil && (state == "closed" || state == "open" || state == "waiting") {
+		var review workflow.Gate4Review
+		err := policy(ctx, c, &review, "gate4", fmt.Sprint(c.Issue), "notify", fmt.Sprint(c.Repository))
+		if err != nil || review.Repository != c.Repository || review.Issue != c.Issue {
+			if t.Gate4 != nil {
+				t.Gate4.Token = ""
+				t.Gate4.Blocker = "Cannot refresh signed state. Review unavailable."
+				return t.save(db, path, prev, 0)
+			}
+		} else if review.Status != "" {
+			t.Gate4 = &review
+			t.Phase, t.Reason = "waiting", "gate4_"+review.Status
+			if review.Status == "merged" && state == "closed" {
+				t.Phase = "closed"
+			}
+			return t.save(db, path, prev, 0)
+		} else if t.Gate4 != nil {
+			t.Gate4 = nil
+			t.Phase, t.Reason = "bound", "awaiting_repository_closure"
+			return t.save(db, path, prev, 0)
+		}
+		if state == "review" {
+			state = "open"
+		}
+	}
 	switch state {
 	case "label_removed":
 		if prev == "bound" {
