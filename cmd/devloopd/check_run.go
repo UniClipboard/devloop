@@ -51,11 +51,10 @@ func (c Config) verificationPreflight(ctx context.Context, offer intakeOffer) st
 	review.Agent = c.Verifier
 	if v := c.OrcaVerifier; v != nil {
 		review.Backend, review.CLI, review.Workspace = "orca", []string{v.CLI}, v.Workspace
-		if _, err := os.Stat(c.resourceHome + "/resources.toml"); err != nil || len(v.Commands) == 0 {
-			return "verification_resources_unavailable"
-		}
-		if offer.RequiresVerifier && len(offer.Gate3Profiles) == 0 {
-			return "verification_resources_unavailable"
+		if len(offer.Gate3Profiles) > 0 {
+			if _, err := os.Stat(c.resourceHome + "/resources.toml"); err != nil || len(v.Commands) == 0 {
+				return "verification_resources_unavailable"
+			}
 		}
 		for _, id := range offer.Gate3Profiles {
 			if len(v.Commands[id]) == 0 {

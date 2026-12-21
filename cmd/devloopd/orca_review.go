@@ -104,8 +104,11 @@ func runReviewChecks(ctx context.Context, c Config, v snapshot) (string, error) 
 			}
 		}
 	}
-	if len(profiles) == 0 || len(profiles) != len(v.resourceIDs) {
+	if len(profiles) != len(v.resourceIDs) {
 		return "", errors.New("no authorized Gate 3 resource plan")
+	}
+	if len(profiles) == 0 {
+		return "", nil
 	}
 	dir, err := os.MkdirTemp("", "devloop-review-")
 	if err != nil {
@@ -143,7 +146,7 @@ func orcaReview(ctx context.Context, db *sql.DB, c Config, v snapshot, impl Rece
 			return "", errors.New("missing trusted verification command")
 		}
 	}
-	if len(v.resourceIDs) == 0 || !currentReview(c, v) || impl.SessionID == "" || impl.UserTurnID == "" || c.agentForTier(v.Policy.AgentTier) == c.Verifier || (v.Policy.VerifierTier != "" && c.agentForTier(v.Policy.VerifierTier) != c.Verifier) {
+	if !currentReview(c, v) || impl.SessionID == "" || impl.UserTurnID == "" || c.agentForTier(v.Policy.AgentTier) == c.Verifier || (v.Policy.VerifierTier != "" && c.agentForTier(v.Policy.VerifierTier) != c.Verifier) {
 		return "inspection_required", errors.New("unconfirmed independent review scope")
 	}
 	review := c
@@ -189,9 +192,23 @@ func orcaReview(ctx context.Context, db *sql.DB, c Config, v snapshot, impl Rece
 		}
 	}
 	if report["result"] == "passed" {
-		report["resource_receipt"], err = runReviewChecks(ctx, c, v)
+		receipt, err := runReviewChecks(ctx, c, v)
 		if err != nil {
 			return "", err
+		}
+		if receipt != "" {
+			report["resource_receipt"] = receipt
+		} else {
+			// A policy with no matching Gate 3 profile still requires independent
+			// review and completed required checks on this exact candidate.
+			ci, reason := readCI(ctx, c)
+			if reason != "no_required_failure" || len(ci.Failures) != 0 || ci.Phase != "verifying" ||
+				ci.Owner != s.Owner || ci.Generation != s.Generation || ci.Revision != s.Revision ||
+				ci.CheckRevision != v.CheckRevision || ci.PR != k.PR || ci.Base != k.Base ||
+				ci.Head != k.Head || ci.Gate2 != s.Observations["2"].SHA256 {
+				return "", errors.New("required candidate checks unconfirmed")
+			}
+			report["checks"] += "Required candidate CI confirmed. No Gate 3 resource profile applies.\n"
 		}
 	}
 	if !sameReview(ctx, c, v) {
