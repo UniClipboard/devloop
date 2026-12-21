@@ -1,6 +1,6 @@
 # Human Gate 4 decisions
 
-Use matching CLI, dispatcher, Web UI and App builds. Configure the repository
+Use matching CLI, dispatcher and App builds. Configure the repository
 [state verification key](artifacts.md) and a signed compact log. Use one
 dispatcher for the repository. Sign in to GitHub CLI as the lease owner on
 that machine. The dispatcher needs read access to the policy, PR, checks and
@@ -8,23 +8,23 @@ receipts, plus issue comment access for human notifications.
 
 ## Review a candidate
 
-1. Open the task under Attention. The dispatcher checks tracked issues on
-   startup and subsequent polls. The review label triggers inspection.
-   Signed check and verify events identify the candidate. The default branch
-   policy and matching PR guards decide whether a human must act.
-2. Check the full head, base, policy and receipt digests. Follow the PR link
-   to inspect screenshots or video. Treat PR content as untrusted. A link
-   passing the format check cannot establish visual acceptance.
-3. Defer leaves the request pending. Request changes selects the existing
-   repair transition. Approval can immediately squash the PR. For manual
-   integration, follow the existing manual merge procedure after approval.
-4. Confirm the generated command in a matching trusted clone using your
-   administrator GitHub CLI session. The Web UI login alone cannot authorize
-   GitHub writes. The command publishes approval evidence when applicable.
-   The App rechecks the displayed candidate. An expired lease requires
-   recovery by the owner. Refresh after any revision or policy change.
+1. Run `devloop --repo OWNER/NAME gate4 NUMBER` to inspect the signed
+   candidate without writing. Check `Status`, `Blocker` and `Until`.
+   The dispatcher inspects tracked issues on startup and subsequent polls.
+   The default branch policy and matching PR guards decide whether a human
+   must act.
+2. Review the PR identified by `Repo` and `PR`. Check the full head, base,
+   Gate 2 and Gate 3 digests, checks and required media. Treat PR content as
+   untrusted. A valid media link cannot establish visual acceptance.
+3. To defer, leave the request pending. To act, sign in to GitHub CLI as
+   a repository administrator. Use a trusted matching clone. Substitute the
+   current `Head` and `Token` from step 1 in exactly one command.
 
-Inspect without writing with `devloop --repo OWNER/NAME gate4 NUMBER`.
+   - Request changes with `devloop --repo OWNER/NAME gate4 NUMBER repair HEAD TOKEN`.
+   - Approve with `devloop --repo OWNER/NAME gate4 NUMBER approve HEAD TOKEN`.
+     This publishes approval evidence and can squash immediately. For manual
+     integration, follow the existing manual procedure after approval.
+
 The review token binds the revision, owner, candidate, verification digest,
 policy evaluation and PR description. It conveys no permissions.
 The private dispatcher receipt retains delivery status. The owner checks
@@ -40,7 +40,7 @@ run and refresh the review. The file under `$DEVLOOP_HOME/gate4/TOKEN`
 records the attempted decision. Do not remove it to force a retry. If the
 outcome remains unknown, have an administrator inspect the original run and
 signed state. After a confirmed rejection, correct the cause and obtain a
-fresh revision. The UI reports a confirmed merge only when the App record
+fresh revision. The CLI reports a confirmed merge only when the App record
 matches the GitHub commit, candidate head and target.
 
 ## External merge
@@ -62,18 +62,8 @@ This proposal grants no recovery authority.
 
 ## Offline acceptance
 
-Run from the project root.
-
-```sh
-(cd web && npm ci && npm run build)
-python3 e2e/gate4.py
-```
-
-The replay uses temporary Git repositories, a synthetic GitHub transport,
-signed transitions and two daemon starts. Allow at least one minute for
-lease expiry. Inspect the printed directory for `receipt.json`,
-`pending.json` and, with Web dependencies installed, `review.html`.
-Open the HTML promptly. It exercises the actual card and sets
-`document.body.dataset.result` to `passed` after checking defer and both
-commands. The sample lease expires after 30 minutes. No live agent or
-production issue participates.
+Run `python3 e2e/gate4.py` from the project root. The replay uses temporary
+Git repositories, a synthetic GitHub transport, signed transitions and two
+daemon starts. Allow at least one minute for lease expiry. Inspect
+`receipt.json` and `pending.json` in the printed directory.
+No live agent or production issue participates.

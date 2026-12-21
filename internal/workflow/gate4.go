@@ -150,7 +150,7 @@ func (c *client) notifyGate4(i object, v Gate4Review) string {
 	if c.policy().Repository.StateLog.Notifications != "human_only" {
 		return "silent"
 	}
-	note := fmt.Sprintf("**Action required (Gate 4):** Review PR #%d at `%s` in DevLoop before integration (`%s`).\n\n<!-- gate4-%s -->", v.PR, v.Head, v.Merge, v.Key)
+	note := fmt.Sprintf("**Action required (Gate 4):** Review PR #%d at `%s` before integration (`%s`). Run `devloop --repo %s gate4 %d`.\n\n<!-- gate4-%s -->", v.PR, v.Head, v.Merge, v.Repo, v.Issue, v.Key)
 	_, err := attempt(func() any {
 		login := gh(nil, "api", "user", "--jq", ".login")
 		for _, comment := range rows(i["history"]) {

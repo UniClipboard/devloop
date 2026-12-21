@@ -12,13 +12,6 @@ import (
 	"time"
 )
 
-// Sync writes the requested limit. Dispatch records the limit it has observed.
-const limitSchema = `CREATE TABLE IF NOT EXISTS dispatch_limit (
- id INTEGER PRIMARY KEY CHECK(id=1), device_id TEXT,
- desired INTEGER CHECK(desired>0), applied INTEGER CHECK(applied>0)
-);
-INSERT OR IGNORE INTO dispatch_limit(id) VALUES(1);`
-
 var errReservationChanged = errors.New("reservation changed")
 
 func intakePrompt(repo string, number int, deps []int, managed, orca bool) string {
@@ -79,7 +72,7 @@ func (t *intake) save(db *sql.DB, path, prev string, limit int) error {
 		args = append(args, t.persisted)
 	}
 	if prev == "pending" && t.Phase == "starting" {
-		query += " AND (SELECT count(*) FROM intake WHERE phase IN ('starting','bound')) < (SELECT coalesce(desired, ?) FROM dispatch_limit WHERE id=1)"
+		query += " AND (SELECT count(*) FROM intake WHERE phase IN ('starting','bound')) < ?"
 		args = append(args, limit)
 	}
 	res, err := db.Exec(query, args...)
@@ -314,14 +307,14 @@ func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, li
 // Each free slot takes candidates in queue order until it reserves one.
 // A failed preflight frees that slot immediately, even during a slow create.
 // SQLite still enforces the live limit when the operator changes it mid-scan.
-func admitQueue(ctx context.Context, db *sql.DB, c Config, path string, queue []intake, offers map[int]intakeOffer, free, fallback int) error {
+func admitQueue(ctx context.Context, db *sql.DB, c Config, path string, queue []intake, offers map[int]intakeOffer, free, limit int) error {
 	candidates := make(chan intake, len(queue))
 	for _, t := range queue {
 		if _, ok := offers[t.issue]; ok {
 			candidates <- t
 		} else if t.Reason != "not_offered" {
 			t.Reason = "not_offered"
-			if err := t.save(db, path, "pending", fallback); err != nil {
+			if err := t.save(db, path, "pending", limit); err != nil {
 				return err
 			}
 		}
@@ -335,7 +328,7 @@ func admitQueue(ctx context.Context, db *sql.DB, c Config, path string, queue []
 				if ctx.Err() != nil {
 					break
 				}
-				if err := admit(ctx, db, c, path, &t, fallback); err != nil {
+				if err := admit(ctx, db, c, path, &t, limit); err != nil {
 					done <- err
 					return
 				}
@@ -355,10 +348,10 @@ func admitQueue(ctx context.Context, db *sql.DB, c Config, path string, queue []
 	return failure
 }
 
-func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration, fallback int) int {
+func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration, limit int) int {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
-	_, err := db.Exec(limitSchema + `CREATE TABLE IF NOT EXISTS intake(issue INTEGER PRIMARY KEY, phase TEXT NOT NULL, receipt TEXT NOT NULL);
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS intake(issue INTEGER PRIMARY KEY, phase TEXT NOT NULL, receipt TEXT NOT NULL);
  DROP INDEX IF EXISTS active;`)
 	if err != nil {
 		return 2
@@ -378,18 +371,7 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 	var refresh, scanAt, missedAt time.Time
 	var missedETag string
 	var relayDegraded bool
-	var limit int
 	for ctx.Err() == nil {
-		previous := limit
-		if err := db.QueryRow(`SELECT coalesce(desired, ?) FROM dispatch_limit WHERE id=1`, fallback).Scan(&limit); err != nil {
-			return 2
-		}
-		if previous != limit {
-			if _, err := db.Exec(`UPDATE dispatch_limit SET applied=? WHERE id=1`, limit); err != nil {
-				return 2
-			}
-			scanAt = time.Time{}
-		}
 		added := false
 		if c.Relay != "" {
 			relayHealthy := true
@@ -486,7 +468,7 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 			offers, err := scan(ctx, c)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "policy scan failed", err)
-			} else if err = admitQueue(ctx, db, c, path, queue, offers, limit-active, fallback); err != nil {
+			} else if err = admitQueue(ctx, db, c, path, queue, offers, limit-active, limit); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				return 2
 			}

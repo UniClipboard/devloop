@@ -68,9 +68,8 @@ before acknowledging. An expired relay lease does not revoke a repository claim.
 2. **Self-hosted Go webhook relay (zero Cloudflare).** Run `devloopd relay` with
    SQLite behind any HTTPS reverse proxy for immediate webhook delivery in either
    smoke or dispatch mode, while keeping GitHub reconciliation as a fallback.
-3. **Optional Cloudflare extensions.** Use `cloudflare/relay.js` (Worker + Durable
-   Object) as a hosted webhook inbox, or `cloudflare/sync/` + Pages + Access/Tunnel
-   for remote multi-device observability. None of these are required to run DevLoop.
+3. **Optional Cloudflare relay.** Use `cloudflare/relay.js` (Worker + Durable
+   Object) as a hosted webhook inbox.
 4. **Development.** Exercise the same handlers over loopback using synthetic
    deliveries, a temporary SQLite database and a fake executor process.
 5. **Later.** Add machines only after demonstrating exclusive repository claims,

@@ -2,7 +2,7 @@
 
 ## Problem
 
-DevLoop v1 hardcoded four risk tiers (`L0`, `L1`, `L2`, `L3`) across `internal/policy`, `internal/workflow`, `cmd/devloop`, `cmd/devloopd`, and the web UI. As repositories evolve, two structural limitations emerge:
+DevLoop v1 hardcoded four risk tiers (`L0`, `L1`, `L2`, `L3`) across `internal/policy`, `internal/workflow`, `cmd/devloop`, and `cmd/devloopd`. As repositories evolve, two structural limitations emerge:
 
 1. **Fixed tier cardinality.** Repositories that need to split high-risk work into distinct policies — for example, separating an autonomous-to-PR tier (`L3`: daemon intake, independent Gate 3, human Gate 4 approval, `auto_squash` merge) from an architecture/security tier (`L4`: coordinator intake, required human Gate 1 plan approval, independent Gate 3, human Gate 4 approval, manual merge), or conversely simplifying to 2 tiers (`low`, `high`) — cannot do so without modifying DevLoop binaries.
 2. **Combinatorial tier explosion for cross-cutting PR constraints.** Requiring uploaded UI screenshots/videos and human visual sign-off at Gate 4 applies across multiple risk tiers (`L2` UI fixes, `L3` cross-subsystem UI work, `L4` navigation/security UI changes) without altering Gate 1 planning or Gate 4 merge automation. Encoding this as extra tiers duplicates every tier.

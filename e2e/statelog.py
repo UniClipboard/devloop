@@ -577,7 +577,7 @@ def exercise_state_logs(devloop: Path):
             (config.parent / "worker.json").write_text(json.dumps(profile))
             launch_env = dict(HOME=str(home), PATH=str(bin_dir), DEVLOOP_STATE_PUBLIC_KEY=rsa_pub,
                               DEVLOOP_STATE_PRIVATE_KEY=rsa_priv)
-            args = [devloop, "daemon", "start", "--no-ui", "--no-tunnel",
+            args = [devloop, "daemon", "start",
                     "--devloopd", devloop.with_name("devloopd")]
             for _ in range(2):
                 info = json.loads(run_cmd(args, cwd=work, env=launch_env).stdout)

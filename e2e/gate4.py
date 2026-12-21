@@ -160,12 +160,6 @@ try:
         daemon = Path(tmp) / "devloopd"
         orca_ci.build_daemon(tmp, daemon)
         delivery.exercise(binary, lambda *a: orca_ci.exercise(*a, review=replay))
-        if (Path("web/node_modules/esbuild")).exists():
-            subprocess.run(
-                ["node", "scripts/gate4-evidence.mjs", folder.resolve()],
-                cwd="web",
-                check=True,
-            )
         passed = True
 finally:
     (folder / "receipt.json").write_text(

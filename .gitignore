@@ -6,6 +6,3 @@
 .env.*
 .DS_Store
 __pycache__/
-web/node_modules/
-web/dist/
-*.tsbuildinfo

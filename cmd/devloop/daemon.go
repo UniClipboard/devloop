@@ -5,7 +5,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/UniClipboard/devloop/internal/workflow"
 )
@@ -26,7 +24,7 @@ Commands:
   start [start options...]   Install/update and start DevLoop in the background
   stop [--home DIR]          Stop the background service
   restart [start options...] Restart the background service
-  status [--home DIR]        Show daemon running status, PID and UI health
+  status [--home DIR]        Show daemon running status and PID
   logs [--home DIR] [--lines N]
                              Print recent daemon logs`
 
@@ -161,17 +159,13 @@ func daemonStartPID(selfBin string, startArgs []string, plan startPlan) (any, er
 	_ = os.WriteFile(pidPath, []byte(strconv.Itoa(pid)+"\n"), 0600)
 	_ = cmd.Process.Release()
 
-	uiHealthy := waitUIHealth(plan.Listen, plan.RunUI, 5*time.Second)
 	return map[string]any{
-		"ok":             true,
-		"driver":         "pid",
-		"running":        signalProcessAlive(pid),
-		"pid":            pid,
-		"home":           plan.Home,
-		"ui_listen":      plan.Listen,
-		"ui_healthy":     uiHealthy,
-		"tunnel_enabled": plan.RunTunnel,
-		"log_path":       logPath,
+		"ok":       true,
+		"driver":   "pid",
+		"running":  signalProcessAlive(pid),
+		"pid":      pid,
+		"home":     plan.Home,
+		"log_path": logPath,
 	}, nil
 }
 
@@ -210,32 +204,22 @@ func daemonStartLaunchd(selfBin string, startArgs []string, plan startPlan) (any
 	}
 
 	uid := strconv.Itoa(os.Getuid())
-	// Clean up obsolete standalone devloop-ui plist if present so one unified service runs.
-	if legacyPath, err := launchAgentPath(legacyUILabel); err == nil && fileExists(legacyPath) {
-		_ = exec.Command("launchctl", "bootout", "gui/"+uid+"/"+legacyUILabel).Run()
-		_ = os.Remove(legacyPath)
-	}
-
 	_ = exec.Command("launchctl", "bootout", "gui/"+uid+"/"+launchdLabel).Run()
 	out, err := exec.Command("launchctl", "bootstrap", "gui/"+uid, plistPath).CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("launchctl bootstrap failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 
-	uiHealthy := waitUIHealth(plan.Listen, plan.RunUI, 5*time.Second)
 	pid := readPIDFile(daemonPIDPath(plan.Home))
 	return map[string]any{
-		"ok":             true,
-		"driver":         "launchd",
-		"label":          launchdLabel,
-		"plist":          plistPath,
-		"running":        pid > 0 && signalProcessAlive(pid),
-		"pid":            pid,
-		"home":           plan.Home,
-		"ui_listen":      plan.Listen,
-		"ui_healthy":     uiHealthy,
-		"tunnel_enabled": plan.RunTunnel,
-		"log_path":       logPath,
+		"ok":       true,
+		"driver":   "launchd",
+		"label":    launchdLabel,
+		"plist":    plistPath,
+		"running":  pid > 0 && signalProcessAlive(pid),
+		"pid":      pid,
+		"home":     plan.Home,
+		"log_path": logPath,
 	}, nil
 }
 
@@ -255,7 +239,6 @@ func daemonStop(args []string) (any, error) {
 	if useLaunchdDriver() {
 		uid := strconv.Itoa(os.Getuid())
 		_ = exec.Command("launchctl", "bootout", "gui/"+uid+"/"+launchdLabel).Run()
-		_ = exec.Command("launchctl", "bootout", "gui/"+uid+"/"+legacyUILabel).Run()
 	}
 
 	pidPath := daemonPIDPath(home)
@@ -285,11 +268,6 @@ func daemonStatus(args []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := loadRuntimeConfig(home)
-	if err != nil {
-		return nil, err
-	}
-
 	pid := readPIDFile(daemonPIDPath(home))
 	running := signalProcessAlive(pid)
 	driver := "pid"
@@ -297,22 +275,13 @@ func daemonStatus(args []string) (any, error) {
 		driver = "launchd"
 	}
 
-	creds, enrolled := loadDeviceCreds(home)
 	return map[string]any{
-		"ok":             true,
-		"driver":         driver,
-		"running":        running,
-		"pid":            pid,
-		"home":           home,
-		"auth_provider":  cfg.Auth.Provider,
-		"cloud_enrolled": enrolled,
-		"device_id":      creds.DeviceID,
-		"sync_server":    creds.Server,
-		"ui_listen":      cfg.UI.Listen,
-		"ui_healthy":     probeUIHealth(cfg.UI.Listen),
-		"tunnel_enabled": cfg.Tunnel.Enabled,
-		"tunnel_mode":    cfg.Tunnel.Mode,
-		"log_path":       daemonLogPath(home),
+		"ok":       true,
+		"driver":   driver,
+		"running":  running,
+		"pid":      pid,
+		"home":     home,
+		"log_path": daemonLogPath(home),
 	}, nil
 }
 
@@ -379,33 +348,6 @@ func parseHomeOnly(args []string) (string, bool, error) {
 		}
 	}
 	return homeOverride, false, nil
-}
-
-func probeUIHealth(listenAddr string) bool {
-	if listenAddr == "" {
-		return false
-	}
-	hc := &http.Client{Timeout: 800 * time.Millisecond}
-	resp, err := hc.Get("http://" + listenAddr + "/api/v1/health")
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
-}
-
-func waitUIHealth(listenAddr string, runUI bool, timeout time.Duration) bool {
-	if !runUI {
-		return false
-	}
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if probeUIHealth(listenAddr) {
-			return true
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-	return false
 }
 
 // readExistingPlistEnv parses <key>EnvironmentVariables</key><dict>...</dict> from an existing macOS plist

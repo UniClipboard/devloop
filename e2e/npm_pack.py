@@ -8,12 +8,11 @@ import platform
 import secrets
 import shutil
 import signal
-import socket
+import sqlite3
 import subprocess
 import tarfile
 import tempfile
 import time
-import urllib.request
 
 if not __debug__:
     raise RuntimeError("Assertions required")
@@ -62,12 +61,6 @@ def run_cmd(cmd, cwd=ROOT, env=None, check=True):
             f"Command failed ({proc.returncode}): {cmd}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
         )
     return proc
-
-
-def free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def npm_cmd() -> str:
@@ -352,43 +345,26 @@ def main():
         # 8. Verify sibling devloop <-> devloopd discovery and SIGTERM shutdown through wrapper.
         home_dir = tmp / "devloop-home"
         home_dir.mkdir()
-        port = free_port()
-        listen = f"127.0.0.1:{port}"
+        profile = json.loads((ROOT / "examples/dispatch-direct.json").read_text())
+        profile["CLI"] = [str(home_dir / "missing-executor")]
+        (home_dir / "worker.json").write_text(json.dumps(profile))
+        # Isolate the dispatcher from GitHub and from local credentials.
+        env = dict(PATH=os.environ["PATH"], HOME=str(home_dir), HTTPS_PROXY="http://127.0.0.1:1")
         child = subprocess.Popen(
-            [
-                str(installed_devloop),
-                "start",
-                "--home",
-                str(home_dir),
-                "--ui-only",
-                "--listen",
-                listen,
-                "--auth",
-                "dev-otp",
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
+            [str(installed_devloop), "start", "--home", str(home_dir)],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
-        healthy = False
         try:
+            state = home_dir / "intake.sqlite"
             deadline = time.monotonic() + 10.0
-            while time.monotonic() < deadline:
-                if child.poll() is not None:
-                    break
-                try:
-                    with urllib.request.urlopen(
-                        f"http://{listen}/api/v1/health", timeout=0.5
-                    ) as resp:
-                        if resp.status == 200:
-                            healthy = True
+            while time.monotonic() < deadline and child.poll() is None:
+                if state.exists():
+                    with sqlite3.connect(state) as db:
+                        if db.execute("SELECT 1 FROM sqlite_master WHERE name='intake'").fetchone():
                             break
-                except Exception:
-                    time.sleep(0.1)
-            assert healthy, (
-                f"UI server via npm-installed devloop did not become healthy.\n"
-                f"rc={child.poll()} stderr={child.stderr.read() if child.poll() is not None else ''}"
-            )
+                time.sleep(0.1)
+            else:
+                raise AssertionError(f"dispatcher did not initialize, rc={child.poll()}")
             child.send_signal(signal.SIGTERM)
             stdout_data, stderr_data = child.communicate(timeout=10)
             assert child.returncode == 0, (child.returncode, stdout_data, stderr_data)

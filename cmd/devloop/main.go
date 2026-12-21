@@ -40,12 +40,8 @@ GitHub workflow bus:
   doctor    Inspect local tools and platform
 
 Local runtime:
-  start     Run DevLoop in the foreground (dispatcher + local UI/API, Ctrl+C to stop)
+  start     Run DevLoop in the foreground (dispatcher, Ctrl+C to stop)
   daemon    Manage background service (start | stop | restart | status | logs)
-
-Optional remote / cloud extensions (not required):
-  login     Configure optional remote UI auth (local | cloudflare; OAuth planned)
-  enroll    Enroll this machine into an optional remote sync server
 
 Run devloop COMMAND --help for the next step.
 Use --fixture FILE before a read command to replay an offline issue array.`
@@ -191,16 +187,6 @@ func run(args []string) (any, error) {
 		return nil, errors.New("offline inputs are read only")
 	}
 	switch cmd {
-	case "login":
-		if repo != "" {
-			return nil, errors.New("unexpected global options")
-		}
-		return runLogin(args)
-	case "enroll":
-		if repo != "" {
-			return nil, errors.New("unexpected global options")
-		}
-		return runEnroll(args)
 	case "start":
 		if repo != "" {
 			return nil, errors.New("unexpected global options")

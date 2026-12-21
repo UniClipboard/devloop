@@ -5,9 +5,11 @@ A GitHub-bus workflow orchestrator for development tasks. Lody is the default ex
 **Core principle — GitHub is the workflow bus; Cloudflare is optional.** GitHub
 holds the authoritative state (issues, pull requests, labels, checks, evidence
 branches and serialized App transitions). DevLoop's CLI (`devloop`), GitHub
-Actions workflows, local dispatcher (`devloopd dispatch`) and local UI
-(`devloopd ui`) all run completely without Cloudflare or any third-party cloud
-service.
+Actions workflows and local dispatcher (`devloopd dispatch`) run without
+Cloudflare. Use `devloop start` with a local `worker.json` to run dispatch.
+Set concurrency with `--max-parallel` or `dispatch.max_parallel` in
+`runtime.json`. Regenerate service arguments that used legacy display or
+sync flags before starting an upgraded binary.
 
 **Status — maintainer-triggered dispatch.** The [deployment guide](docs/dispatch.md)
 covers both **direct GitHub-bus polling** (no webhook relay, no Cloudflare) and
@@ -166,10 +168,8 @@ restart and loss of the create response. No code changes, production claims,
 PRs, merges or releases are needed to prove this milestone.
 
 The local daemon initiates outbound connections only. No public workstation port
-and no Cloudflare account are required. Optional Cloudflare components under
-`cloudflare/` (webhook relay Worker, multi-device sync Worker, Pages UI and
-Cloudflare Access/Tunnel) are strictly opt-in extensions for low-latency
-webhooks or remote multi-device access.
+and no Cloudflare account are required. The optional Cloudflare Worker
+in `cloudflare/relay.js` accelerates webhook delivery.
 
 ## Project boundaries
 

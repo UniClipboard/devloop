@@ -219,11 +219,10 @@ enrollment only. Scope, required capabilities and approval rules may still
 need to be established. Implementation requires a confirmed lease. Managed
 implementation also checks current capabilities before starting a worker.
 
-The positive `-max-parallel` limit defaults to four. A saved
-[device limit](web-ui.md#per-device-admission-limits) overrides this fallback
-and persists across offline restarts. Lowering the limit leaves existing
-sessions intact. Admission resumes when the active count falls below the
-limit. Raising it allows queued work to be reconsidered on the next poll.
+The positive `-max-parallel` limit defaults to four. Set it locally with
+`devloop start --max-parallel N` or `dispatch.max_parallel` in `runtime.json`.
+Restart the dispatcher to apply a change. Existing sessions keep their
+slots. Admission resumes when the active count falls below the limit.
 
 Count starting and bound
 issues, including uncertain starts. Reserve capacity atomically before calling

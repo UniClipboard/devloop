@@ -185,13 +185,6 @@ func main() {
 	budget := flag.Duration("budget", 8*time.Hour, "worker wait limit")
 	parallel := flag.Int("max-parallel", 4, "maximum concurrent issue admissions")
 	poll := flag.Duration("poll", 60*time.Second, "worker interval")
-	source := flag.String("source", "sqlite", "ui data source: sqlite or fixture")
-	fixtureFile := flag.String("fixture-file", "", "optional fixture JSON file for ui mode")
-	staticDir := flag.String("static", "", "built web/dist static directory for ui mode")
-	authMode := flag.String("auth", "dev-otp", "ui auth mode: dev-otp or cf-access")
-	allowTestOverride := flag.Bool("allow-test-override", false, "enable loopback /api/v1/__test__/datasource override")
-	deviceFile := flag.String("device", "", "device credentials JSON file for sync mode")
-	syncOnce := flag.Bool("once", false, "run one sync push cycle and exit (sync mode)")
 	stop := flag.Int("stop-issue", 0, "stop one withdrawn dispatch and exit")
 	flag.Parse()
 	flag.Visit(func(f *flag.Flag) {
@@ -205,28 +198,6 @@ func main() {
 	if mode == "orca-role" {
 		if flag.NArg() != 1 || serveRole(*config, *state) != nil {
 			fail("role unavailable")
-		}
-		return
-	}
-	if mode == "sync" {
-		if flag.NArg() != 1 {
-			fail("invalid sync arguments")
-		}
-		syncInterval := *poll
-		if syncInterval == 60*time.Second {
-			syncInterval = 3 * time.Second
-		}
-		if err := runSyncLoop(*deviceFile, *state, *report, *config, *parallel, syncInterval, *syncOnce); err != nil {
-			fail(err.Error())
-		}
-		return
-	}
-	if mode == "ui" {
-		if flag.NArg() != 1 {
-			fail("invalid ui arguments")
-		}
-		if err := runUIServer(*listen, *state, *report, *config, *source, *fixtureFile, *staticDir, *authMode, *allowTestOverride); err != nil {
-			fail(err.Error())
 		}
 		return
 	}
