@@ -44,6 +44,10 @@ elif op == "create":
         else:
             assert message.startswith(f"Begin enrollment for {repo} issue #{number} ")
             assert "devloop --help" in message and "data.dependencies=[]" in message
+            assert "status not_applicable" in message and "no resource receipt" in message
+            assert "missing placement for either gate" in message
+            assert "Reuse valid same-scope grants" in message
+            assert message.count("For missing consent ask once") == 1
         assert name == f"#{number} [Export [CSV] $HOME]"
         assert "$HOME" not in message
         assert "devloop scan" not in message

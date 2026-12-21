@@ -167,6 +167,10 @@ verification:
     status = cli("status", "1")["state"]
     assert status["owner"] == "other" and status["generation"] == 3
     state.write_bytes(initial)
+    send("create", 0, required=["app"], channels=[], capabilities=caps[:-1])
+    send("ready", 1)
+    checks["generic"] = send("claim", 2, paths=["src/main.go"], capabilities=caps[:-1])
+    state.write_bytes(initial)
     inventory.unlink()
     send("create", 0, required=["app"], channels=[], capabilities=caps[:-1])
     send("ready", 1)

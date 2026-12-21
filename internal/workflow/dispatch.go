@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -31,8 +30,7 @@ func (c *client) placement(paths, missing []string) ([]string, bool) {
 	require(err == nil && inMatchingGitRepo(c.repo), "check resource inventory and use the matching clone")
 	require(len(paths) > 0, "supply planned repository-relative data.paths for Gate 2 and 3 resource preflight")
 	for _, file := range paths {
-		require(path.Clean(file) == file && file == strings.TrimSpace(file) && file != "." && file != ".." &&
-			!strings.HasPrefix(file, "../") && !path.IsAbs(file) && !strings.ContainsAny(file, "\\*?"), "expected concrete repository-relative planned files")
+		require(policy.ValidPlannedPath(file), "expected concrete repository-relative planned files")
 	}
 	plan := cfg.Evaluate(policy.EvalInput{Files: paths})
 	if len(plan.VerificationProfiles) == 0 {

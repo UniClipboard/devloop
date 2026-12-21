@@ -61,8 +61,15 @@ func verificationPlan(action string, args []string) ([]string, []byte, error) {
 	if !sha.MatchString(*base) {
 		return nil, nil, errors.New("expected --base SHA")
 	}
-	if action == "preflight" && f.NArg() == 0 {
-		return nil, nil, errors.New("expected -- PATH... for planned changes")
+	if action == "preflight" {
+		for _, file := range f.Args() {
+			if !policy.ValidPlannedPath(file) {
+				return nil, nil, errors.New("expected concrete repository-relative planned files")
+			}
+		}
+		if f.NArg() == 0 {
+			return nil, nil, errors.New("expected -- PATH... for planned changes")
+		}
 	}
 	if action == "verify" && (f.NArg() != 0 || !sha.MatchString(head) || !slices.Contains([]string{"gate2", "gate3"}, gate) || commands == "" || out == "") {
 		return nil, nil, errors.New("expected --base SHA --head SHA --gate gate2|gate3 --commands FILE --out NEW_DIRECTORY")
@@ -90,9 +97,11 @@ func verificationPlan(action string, args []string) ([]string, []byte, error) {
 	profiles := cfg.Evaluate(policy.EvalInput{Files: files}).VerificationProfiles
 	if action == "verify" {
 		profiles = slices.DeleteFunc(profiles, func(p policy.VerificationProfile) bool { return !slices.Contains(p.AppliesTo, gate) })
-	}
-	if len(profiles) == 0 {
-		return nil, nil, errors.New("no matching verification profiles")
+		if len(profiles) == 0 {
+			return nil, nil, errors.New("no matching verification profiles")
+		}
+	} else if len(profiles) == 0 {
+		return run, []byte("[]"), nil
 	}
 	plan, err := json.Marshal(profiles)
 	return run, plan, err

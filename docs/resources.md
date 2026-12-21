@@ -56,6 +56,19 @@ devloop resource preflight --base "$BASE_SHA" -- src/main.go
 devloop resource preflight --base "$BASE_SHA" --node studio --mode run -- src/main.go
 ```
 
+When no profile matches valid planned paths, both modes exit 0 and return
+`{"status":"not_applicable","mode":"verify","profiles":[]}` with the requested
+mode. Skip node selection, transfer consent and resource receipts. Keep
+`data.paths` and all local capability, approval, independent verification
+and visual evidence requirements. Reuse App-confirmed Gate 1 approval for
+the unchanged plan. Recheck the full candidate diff before delivery.
+A new path can require evidence. Explicit `resource verify` fails when
+no profile applies to the requested gate.
+
+For matched profiles, require exit 0, a nonempty profile list and
+`ready: true`. Stop before acquisition on errors or unknown results.
+Report the affected gates privately. Never infer success from error text.
+
 The JSON groups Gate 2 and Gate 3 requirements by profile. Paths select checks.
 They never filter the source archive. Probes send the embedded discovery code
 without an archive or task command. Each profile needs one eligible node.

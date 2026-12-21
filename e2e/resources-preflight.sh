@@ -41,6 +41,7 @@ cat > ../bin/ssh <<'SH'
 set -eu
 while [ "${1#-}" != "$1" ]; do shift; done
 test "$1" = fixture || exit 255
+touch "$HOME/probed"
 if test -f "$HOME/revoke"; then
     rm "$HOME/revoke"
     cp "$HOME/../template" "$DEVLOOP_HOME/resources.toml"
@@ -69,6 +70,14 @@ verification:
       applies_to: [gate3]
       match_paths: [input]
       requires: [go]
+    - id: build-only
+      applies_to: [gate2]
+      match_paths: [build-only]
+      requires: [win32]
+    - id: review-only
+      applies_to: [gate3]
+      match_paths: [review-only]
+      requires: [win32]
     - id: missing
       match_paths: [other]
       requires: [win32]
@@ -80,6 +89,34 @@ git worktree add -q --detach ../linked
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 tail -n +3 "$config" >../template
 cp ../template "$config"
+rm -f "$HOME/probed"
+python3 - "$base" "$evidence" <<'PY'
+import json, pathlib, subprocess, sys
+base, evidence = sys.argv[1:]
+events = pathlib.Path(evidence) / "selection.jsonl"
+def observe(*args):
+    cmd = ["devloop", "resource", *args]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    with events.open("a") as log:
+        print(json.dumps(dict(command=cmd, exit=result.returncode, stdout=result.stdout,
+                              stderr=result.stderr)), file=log)
+    return result
+
+generic = ["docs/contract.md", "src/main.go"]
+for mode in ("verify", "run"):
+    result = observe("preflight", "--base", base, "--mode", mode, "--", *generic)
+    assert result.returncode == 0 and not result.stderr, result
+    assert json.loads(result.stdout) == dict(status="not_applicable", mode=mode, profiles=[])
+for args in ([], ["--", ""], ["--", "../escape"], ["--", "*.go"],
+             ["--", "input", "/absolute"], ["--mode", "bad", "--", *generic]):
+    result = observe("preflight", "--base", base, *args)
+    assert result.returncode and not result.stdout, result
+result = observe("preflight", "--base", "0"*40, "--", *generic)
+assert result.returncode and not result.stdout, result
+result = observe("verify", "--base", base, "--head", base, "--commands", "../commands", "--out", "../result")
+assert result.returncode and "no matching verification profiles" in result.stderr, result
+PY
+test ! -e "$HOME/probed"
 check_plan() {
     code=0
     devloop resource preflight --base "$base" --node lab --mode "$1" -- "${3:-input}" > ../plan || code=$?
@@ -107,6 +144,24 @@ test ! -e ../dispatches
 grant verify 2000-01-01T00:00:00Z
 check_plan verify expired
 grant verify 2099-01-01T00:00:00Z
+python3 - "$base" "$evidence" <<'PY'
+import json, pathlib, subprocess, sys
+for gate, path in (("gate2", "build-only"), ("gate3", "review-only")):
+    paths = ["src/main.go", path]
+    cmd = ["devloop", "resource", "preflight", "--base", sys.argv[1], "--", *paths]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    with (pathlib.Path(sys.argv[2]) / "selection.jsonl").open("a") as log:
+        print(json.dumps(dict(command=cmd, exit=result.returncode, stdout=result.stdout,
+                              stderr=result.stderr)), file=log)
+    assert result.returncode == 75, result
+    profile, = json.loads(result.stdout)["profiles"]
+    assert profile["gates"] == [gate] and profile["nodes"]["lab"]["reason"] == "capability_missing"
+    claim = json.loads(pathlib.Path("../claim").read_text())
+    claim["data"]["paths"] = paths
+    pathlib.Path("../blocked").write_text(json.dumps(claim))
+    assert subprocess.run(["devloop", "request", "42", "../blocked"]).returncode
+    assert not pathlib.Path("../dispatches").exists()
+PY
 check_plan verify ready
 devloop request 42 ../claim
 test "$(cat ../dispatches)" = sent

@@ -7,6 +7,12 @@ import (
 	"strings"
 )
 
+// ValidPlannedPath checks concrete repository-relative files before profile selection.
+func ValidPlannedPath(file string) bool {
+	return path.Clean(file) == file && file == strings.TrimSpace(file) && file != "." && file != ".." &&
+		!strings.HasPrefix(file, "../") && !path.IsAbs(file) && !strings.ContainsAny(file, "\\*?")
+}
+
 // EvalInput supplies the facts used to classify a change against a repository policy.
 type EvalInput struct {
 	Files        []string

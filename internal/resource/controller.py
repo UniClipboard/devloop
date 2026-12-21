@@ -516,7 +516,10 @@ def main():
         )
     args = parser.parse_args()
     if args.action in ("verify", "match", "preflight"):
-        profiles = json.loads(os.environ.get("DEVLOOP_RESOURCE_PLAN") or "[]")
+        profiles = json.loads(os.environ.get("DEVLOOP_RESOURCE_PLAN") or "null")
+        if profiles == [] and args.action == "preflight" and not args.claim:
+            print(json.dumps(dict(status="not_applicable", mode=args.mode, profiles=[])))
+            return 0
         if not profiles:
             parser.error("No verification plan")
         if args.action == "verify":

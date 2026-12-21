@@ -248,7 +248,7 @@ verification:
             + "]\n"
         )
 
-    def preflight(clone, authorized):
+    def preflight(clone, authorized, path="sample.txt"):
         check = subprocess.run(
             [
                 run / "devloop",
@@ -257,15 +257,20 @@ verification:
                 "--base",
                 env["BASE"],
                 "--",
-                "sample.txt",
+                path,
             ],
             cwd=clone,
             env=env,
             text=True,
             capture_output=True,
         )
-        assert check.returncode == (0 if authorized else 75), check.stderr
         plan = json.loads(check.stdout)
+        if path != "sample.txt":
+            assert check.returncode == 0 and plan == dict(
+                status="not_applicable", mode="verify", profiles=[]
+            )
+            return
+        assert check.returncode == (0 if authorized else 75), check.stderr
         assert len(plan["profiles"]) == 1 and set(plan["profiles"][0]["gates"]) == {
             "gate2",
             "gate3",
@@ -412,6 +417,8 @@ exec sh -c "$2"
     )
     if dual:
         git("-C", impl, "fetch", "--no-tags", work, env["BASE"])
+        preflight(work, False, "docs/contract.md")
+        log("generic-path-without-clone-grant")
         scope = preflight(impl, True)
         assert preflight(work, False) != scope
         log("both-gates-before-claim")
