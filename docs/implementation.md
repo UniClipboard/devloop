@@ -18,13 +18,17 @@ completion require separate evidence. No existing schedule was modified.
 
 Read [Gate 3](gate3.md) for the local trust model and upgrade steps.
 Direct Orca dispatch binds a confirmed candidate to the saved intake.
-A fresh chat on a clean worktree reviews the whole change. The App checks
+A fresh chat on a clean child worktree reviews the whole change. The daemon
+returns the outcome to the original Orca chat. Inspect the private
+[`Gate3` delivery records](gate3.md#returning-an-orca-review) before
+recovering a missing reply. The App checks
 the GitHub actor, lease, PR, CI and report scope. Managed review needs no
 dedicated keys. State signing and human decision rules still apply.
 Retired role profiles and session imports stop at startup.
 
-Run `python3 e2e/independent.py` for same-workspace Orca dispatch,
-unavailable implementation history, restart, CI changes and human review.
+Run `python3 e2e/independent.py` for same-workspace Orca dispatch and
+single-issue gates. Check the receipt for child identity, all four outcomes,
+delivery after restart, lost responses, CI changes and human review.
 Run `python3 e2e/gates.py` for Lody, repair, blocked retry and Check Runs.
 Run `python3 e2e/orca_ci.py` and `python3 e2e/gate4.py` for CI repair and
 human decisions. Inspect the JSON receipts under `artifacts/e2e`.

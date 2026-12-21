@@ -31,21 +31,21 @@ type Scope struct {
 }
 
 type Config struct {
-	Roles            json.RawMessage      `json:",omitempty"`
-	OrcaVerifier     *orcaVerifierProfile `json:",omitempty"`
-	profileID        string
-	checkoutHead     string
-	checkoutDir      string
-	implementationID string
-	Backend          string `json:",omitempty"`
-	checkpoint       func(string) bool
-	resourceHome     string
-	checkApp         int64
-	Verifier         string                 `json:",omitempty"`
-	Agents           map[string]string      `json:",omitempty"`
-	Provides         []string               `json:",omitempty"`
-	Probes           map[string]ProbeConfig `json:",omitempty"`
-	EventID          int64                  `json:",omitempty"`
+	Roles          json.RawMessage      `json:",omitempty"`
+	OrcaVerifier   *orcaVerifierProfile `json:",omitempty"`
+	profileID      string
+	checkoutHead   string
+	checkoutDir    string
+	implementation *Receipt
+	Backend        string `json:",omitempty"`
+	checkpoint     func(string) bool
+	resourceHome   string
+	checkApp       int64
+	Verifier       string                 `json:",omitempty"`
+	Agents         map[string]string      `json:",omitempty"`
+	Provides       []string               `json:",omitempty"`
+	Probes         map[string]ProbeConfig `json:",omitempty"`
+	EventID        int64                  `json:",omitempty"`
 	Scope
 	Relay, Workspace, Machine, Agent string
 	CLI                              []string

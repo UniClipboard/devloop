@@ -637,6 +637,7 @@ func(fakeGitHub) RoundTrip(r *http.Request)(*http.Response,error){
  if strings.HasSuffix(r.URL.Path,"/issues/1"){body=`{"repository_url":"https://api.github.com/repos/example/project","number":1,"state":"open","labels":[{"name":"devloop"}]}`}
  if strings.HasSuffix(r.URL.Path,"/issues/1/events"){body=`[{"id":3,"event":"labeled","label":{"name":"devloop"},"actor":{"type":"User","id":1},"created_at":"2026-12-16T02:00:00Z"}]`}
  if os.Getenv("REVIEW_LABEL")!=""{body=strings.ReplaceAll(body,`"name":"devloop"}`,`"name":"devloop"},{"name":"status:in-review"}`)}
+ if os.Getenv("CLOSED_ISSUE")!=""{body=strings.ReplaceAll(body,`"state":"open"`,`"state":"closed"`)}
  return &http.Response{StatusCode:200,Body:io.NopCloser(strings.NewReader(body)),Header:http.Header{}},nil
 }
 func init(){client.Transport=fakeGitHub{}}

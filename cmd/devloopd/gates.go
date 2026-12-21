@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ type snapshot struct {
 	Number              int
 	Title, Body         string
 	Gate2Results        json.RawMessage `json:"gate2_results"`
+	Gate3Requests       map[int]string  `json:"gate3_requests"`
 	RequiredChecks      []string        `json:"required_checks"`
 	MissingCapabilities []string        `json:"missing_capabilities"`
 	resourceIDs         []string
@@ -55,27 +57,57 @@ type snapshot struct {
 
 func fingerprint(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
 
+func (v snapshot) binding(impl Receipt) gate2Binding {
+	s, k := v.State, v.State.Candidate
+	return gate2Binding{
+		Owner: s.Owner, Base: k.Base, Head: k.Head, SHA256: s.Observations["2"].SHA256,
+		Generation: s.Generation, CheckRevision: v.CheckRevision, PR: k.PR,
+		SessionID: impl.SessionID, RequestID: impl.requestID(),
+	}
+}
+
 func gateLoop(db *sql.DB, c Config, path string, budget, poll time.Duration) int {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
-	for ctx.Err() == nil {
-		phase, err := gateStep(ctx, db, c, nil)
+	r := Receipt{Mode: "gates", Key: fmt.Sprintf("%d:%d", c.Repository, c.Issue), Result: "unknown"}
+	var queue *reviewQueue
+	if c.Backend == "orca" {
+		save, err := gateRecord(db, &r, true)
 		if err != nil {
-			if ctx.Err() != nil {
-				return 4
-			}
-			fmt.Fprintln(os.Stderr, err)
-			phase = "inspection_required"
+			return 2
 		}
-		r := Receipt{Mode: "gates", Key: fmt.Sprintf("%d:%d", c.Repository, c.Issue), Phase: phase, Result: "unknown"}
+		queue = &reviewQueue{&r, save}
+	}
+	var terminal bool
+	for ctx.Err() == nil {
+		if err := queue.resume(ctx, db, c); err != nil {
+			return 2
+		}
+		// After the last gate step, poll only the outbox until delivery
+		// or the original deadline. Never run the review again to send it.
+		if !terminal {
+			phase, err := gateStep(ctx, db, c, queue)
+			if err != nil {
+				if errors.Is(err, errDeliveryStore) || errors.Is(err, errReservationChanged) {
+					fmt.Fprintln(os.Stderr, err)
+					return 2
+				}
+				if ctx.Err() != nil {
+					return 4
+				}
+				fmt.Fprintln(os.Stderr, err)
+				phase = "inspection_required"
+			}
+			r.Phase = phase
+			terminal = phase != "implementing" && phase != "verifying" && phase != "repair"
+		}
 		if writeReport(path, r) != nil {
 			return 2
 		}
-		switch phase {
-		case "in-review":
-			return 0
-		case "implementing", "verifying", "repair":
-		default:
+		if terminal && !slices.ContainsFunc(r.Gate3, reviewDelivery.canSend) {
+			if r.Phase == "in-review" && !slices.ContainsFunc(r.Gate3, func(d reviewDelivery) bool { return d.Stage != "accepted" }) {
+				return 0
+			}
 			return 3
 		}
 		select {
@@ -125,13 +157,13 @@ func gateSession(ctx context.Context, db *sql.DB, c Config, key, subject, msg, r
 	return r, err
 }
 
-func gateStep(ctx context.Context, db *sql.DB, c Config, assignment *Receipt) (string, error) {
+func gateStep(ctx context.Context, db *sql.DB, c Config, queue *reviewQueue) (string, error) {
 	if (c.OrcaVerifier != nil || c.checkApp != 0) && !authorizedReview(ctx, c) {
-		return "", errors.New("unconfirmed repository or Check Runs configuration")
+		return "review_unavailable", errors.New("unconfirmed repository or Check Runs configuration")
 	}
 	var view snapshot
 	if err := policy(ctx, c, &view, "gate-status", strconv.Itoa(c.Issue)); err != nil {
-		return "", err
+		return "review_unavailable", err
 	}
 	s := view.State
 	if view.Changed {
@@ -154,6 +186,22 @@ func gateStep(ctx context.Context, db *sql.DB, c Config, assignment *Receipt) (s
 	}
 	task := fmt.Sprintf("%s issue #%d generation %d", c.Name, c.Issue, s.Generation)
 	key := fmt.Sprintf("%d:%d:%d:implement:%d", c.Repository, c.Issue, s.Generation, view.Attempt)
+	if c.Operator == 0 && queue != nil {
+		c.Agent = c.agentForTier(view.Policy.AgentTier)
+		// A confirmed repair is a new turn in the original implementation
+		// chat. Do not create another implementation reservation.
+		for _, d := range queue.Gate3 {
+			if d.Result == "failed" && d.Revision+1 == view.Attempt && d.Generation == s.Generation {
+				if s.Phase == "in-progress" {
+					return "implementing", nil
+				}
+				if d.Stage != "accepted" || !(orcaBackend{c}).finishedRequest(ctx, Receipt{SessionID: d.SessionID}, d.RequestID) {
+					return "repair_unconfirmed", nil
+				}
+				key = d.TargetKey
+			}
+		}
+	}
 	if s.Phase == "in-progress" {
 		if c.Operator != 0 && c.Backend == "orca" {
 			return "awaiting_implementation", nil
@@ -176,16 +224,11 @@ func gateStep(ctx context.Context, db *sql.DB, c Config, assignment *Receipt) (s
 	digest := s.Observations["2"].SHA256
 	var impl Receipt
 	if c.Backend == "orca" && c.Operator != 0 {
-		if assignment == nil || assignment.Gate2 == nil {
+		if queue == nil || queue.Gate2 == nil {
 			return "repair_required", nil
 		}
-		impl = *assignment
-		expected := gate2Binding{
-			Owner: s.Owner, Base: k.Base, Head: k.Head, SHA256: digest,
-			Generation: s.Generation, CheckRevision: view.CheckRevision, PR: k.PR,
-			SessionID: impl.SessionID, RequestID: impl.requestID(),
-		}
-		if *impl.Gate2 != expected {
+		impl = *queue.Receipt
+		if *impl.Gate2 != view.binding(impl) {
 			return "repair_required", nil
 		}
 	} else {
@@ -211,12 +254,11 @@ func gateStep(ctx context.Context, db *sql.DB, c Config, assignment *Receipt) (s
 		attempt = s.Revision
 	}
 	key = fmt.Sprintf("%d:%d:%d:verify", c.Repository, c.Issue, attempt)
+	if c.OrcaVerifier != nil && (view.Policy.Gate3Mode != "ci_only" || s.Independent) {
+		return queue.review(ctx, db, c, view, impl, key, task)
+	}
 	var started bool
-	if c.OrcaVerifier != nil {
-		if (view.Policy.Gate3Mode != "ci_only" || s.Independent) && !currentReview(c, view) {
-			return "inspection_required", errors.New("unconfirmed independent review scope")
-		}
-	} else if len(view.Policy.Profiles) > 0 {
+	if c.OrcaVerifier == nil && len(view.Policy.Profiles) > 0 {
 		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM gate_sessions WHERE job=?)", key).Scan(&started); err != nil {
 			return "", err
 		}
@@ -230,9 +272,6 @@ func gateStep(ctx context.Context, db *sql.DB, c Config, assignment *Receipt) (s
 			return "", errors.New("resource-backed Gate 3 requires independent verification")
 		}
 		return submitCIOnlyVerify(ctx, c, view)
-	}
-	if c.OrcaVerifier != nil {
-		return orcaReview(ctx, db, c, view, impl, key, task)
 	}
 	verifierTier := view.Policy.VerifierTier
 	if verifierTier == "" {
@@ -268,7 +307,7 @@ func gateStep(ctx context.Context, db *sql.DB, c Config, assignment *Receipt) (s
 	if verifier.Updated.Before(view.CheckedAt) || verifier.Updated.After(time.Now().Add(time.Minute)) {
 		return "", errors.New("stale verifier turn")
 	}
-	return submitVerdict(ctx, c, view, impl, verifier, reply)
+	return submitVerdict(ctx, c, view, impl, verifier, reply, nil)
 }
 
 func implementationMessage(view snapshot, task string) string {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -29,12 +30,19 @@ func (r Receipt) assignedTo(c Config) bool {
 }
 
 func (r Receipt) requestID() string {
+	id, rev := r.UserTurnID, 0
 	for i := len(r.CIRepairs) - 1; i >= 0; i-- {
 		if r.CIRepairs[i].Stage == "accepted" {
-			return r.CIRepairs[i].RequestID
+			id, rev = r.CIRepairs[i].RequestID, r.CIRepairs[i].Candidate.Revision
+			break
 		}
 	}
-	return r.UserTurnID
+	for _, d := range r.Gate3 {
+		if d.Stage == "accepted" && d.Result == "failed" && d.Phase == "in-progress" && d.Revision > rev {
+			id, rev = d.RequestID, d.Revision
+		}
+	}
+	return id
 }
 
 // Persist the entire sequence in the existing compare-and-swap intake receipt.
@@ -44,7 +52,7 @@ type ciRepair struct {
 	ID, Stage, RequestID string
 }
 
-func (b orcaBackend) finishedCIRequest(ctx context.Context, r Receipt, id string) bool {
+func (b orcaBackend) finishedRequest(ctx context.Context, r Receipt, id string) bool {
 	w := b.waitFor(ctx, r, id, "2")
 	return w.Status == "done" && w.Turn == "own" && w.Outcome == "success"
 }
@@ -103,14 +111,22 @@ func (t *intake) watchCI(ctx context.Context, db *sql.DB, c Config, path string)
 	if !t.assignedTo(c) {
 		return stop("binding_mismatch")
 	}
+	// A pending repair has no attributable implementation turn yet. Never
+	// bind a later check to the earlier, already reviewed request.
+	for _, d := range t.Gate3 {
+		if d.Result == "failed" && d.Phase == "in-progress" && d.Stage != "accepted" &&
+			t.Gate2 != nil && t.Gate2.CheckRevision == d.CheckRevision && t.Gate2.Generation == d.Generation {
+			return stop("review_delivery_pending")
+		}
+	}
+	if id := t.requestID(); id != t.UserTurnID && (t.Gate2 == nil || t.Gate2.RequestID != id) && !b.finishedRequest(ctx, t.Receipt, id) {
+		return stop("turn_unconfirmed")
+	}
 	var pending *ciRepair
 	if n := len(t.CIRepairs); n > 0 {
 		last := &t.CIRepairs[n-1]
 		switch last.Stage {
 		case "accepted":
-			if (t.Gate2 == nil || t.Gate2.RequestID != last.RequestID) && !b.finishedCIRequest(ctx, t.Receipt, last.RequestID) {
-				return stop("turn_unconfirmed")
-			}
 		case "request_uncertain":
 			pending = last
 		default:
@@ -118,6 +134,15 @@ func (t *intake) watchCI(ctx context.Context, db *sql.DB, c Config, path string)
 		}
 	}
 	v, reason := readCI(ctx, c)
+	if reason == "repair_unconfirmed" && v.Phase == "in-progress" && t.Gate2 != nil &&
+		t.Gate2.Owner == v.Owner && t.Gate2.Generation == v.Generation && t.Gate2.PR == v.PR &&
+		t.Gate2.Base == v.Base && t.Gate2.Head == v.Head && t.Gate2.CheckRevision == v.CheckRevision {
+		for _, d := range t.Gate3 {
+			if d.Result == "failed" && d.Phase == "in-progress" && d.Stage == "accepted" && d.Revision+1 == v.Revision && d.RequestID == t.requestID() {
+				return stop("awaiting_implementation")
+			}
+		}
+	}
 	if v.Gate2 != "" && v.Phase != "in-progress" {
 		next := gate2Binding{
 			Owner: v.Owner, Base: v.Base, Head: v.Head, SHA256: v.Gate2,
@@ -142,13 +167,34 @@ func (t *intake) watchCI(ctx context.Context, db *sql.DB, c Config, path string)
 		}
 	}
 	if pending == nil && reason == "no_required_failure" && v.Phase == "verifying" && c.OrcaVerifier != nil {
+		queue := t.reviewQueue(db, path)
 		c.checkoutDir = b.repositoryDir(ctx)
+		var phase string
+		var err error
 		if c.checkoutDir == "" {
-			return stop("repository_unavailable")
+			phase, err = "review_unavailable", errors.New("repository checkout unavailable")
+		} else {
+			phase, err = gateStep(ctx, db, c, queue)
 		}
-		phase, err := gateStep(ctx, db, c, &t.Receipt)
 		if err != nil {
+			if errors.Is(err, errDeliveryStore) || errors.Is(err, errReservationChanged) {
+				return err
+			}
 			fmt.Fprintln(os.Stderr, "gate", c.Issue, err)
+			// These failures precede the review launch. The confirmed CI
+			// snapshot still identifies the assigned candidate and session.
+			if phase == "review_unavailable" && v.Independent && ctx.Err() == nil {
+				key := fmt.Sprintf("%d:%d:%d:verify", c.Repository, c.Issue, v.CheckRevision)
+				if err := queue.recordError(deliveryFor(c, t.Receipt, *t.Gate2, v.Revision, key, "error"), err); err != nil {
+					return err
+				}
+				if err := queue.send(ctx, db, c); err != nil {
+					return err
+				}
+			}
+			if c.checkoutDir == "" {
+				return stop("repository_unavailable")
+			}
 			phase = "inspection_required"
 		}
 		if phase == t.Reason {
@@ -226,13 +272,8 @@ func (t *intake) watchCI(ctx context.Context, db *sql.DB, c Config, path string)
 		return err
 	}
 	sent := t.Receipt
-	if !b.sendChat(ctx, &sent, msg) || sent.UserTurnID == t.UserTurnID {
+	if !b.sendChat(ctx, &sent, msg) || t.requestUsed(sent.UserTurnID) {
 		return stop("send_uncertain")
-	}
-	for _, past := range t.CIRepairs {
-		if sent.UserTurnID == past.RequestID {
-			return stop("send_uncertain")
-		}
 	}
 	pending.RequestID, pending.Stage = sent.UserTurnID, "accepted"
 	return save("accepted")

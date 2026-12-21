@@ -29,7 +29,7 @@ func stageJSON(value any) (string, error) {
 	return f.Name(), nil
 }
 
-func submitVerdict(ctx context.Context, c Config, view snapshot, impl, v Receipt, raw string) (string, error) {
+func submitVerdict(ctx context.Context, c Config, view snapshot, impl, v Receipt, raw string, queue *reviewQueue) (string, error) {
 	s := view.State
 	k := s.Candidate
 	var report map[string]string
@@ -107,19 +107,33 @@ func submitVerdict(ctx context.Context, c Config, view snapshot, impl, v Receipt
 		return "", err
 	}
 	defer os.Remove(path)
-	var confirmation struct{ Status, Phase string }
-	if err = policy(ctx, c, &confirmation, "request", n, path, "--wait"); err != nil {
-		return "", err
+	var notice *reviewDelivery
+	if queue != nil {
+		notice, err = queue.prepare(c, view, impl, v.Key, report, gate3Digest, req)
+		if err != nil {
+			return "", err
+		}
 	}
-	if confirmation.Status != "confirmed" {
-		return "", errors.New("unconfirmed gate request")
+	var confirmation struct{ Status, Phase, ID string }
+	err = policy(ctx, c, &confirmation, "request", n, path, "--wait")
+	if err != nil || confirmation.Status != "confirmed" || confirmation.ID != req["id"] {
+		if notice == nil || !notice.recoverApp(ctx, c) {
+			return "", errors.New("unconfirmed gate request")
+		}
+		confirmation.Phase = notice.Phase
 	}
 	if phase == "repair" && confirmation.Phase == "planning" {
-		return "planning", nil
-	}
-	expected := map[string]string{"in-review": "in-review", "repair": "in-progress", "blocked": "verifying"}
-	if confirmation.Phase != expected[phase] {
+		phase = "planning"
+	} else if confirmation.Phase != map[string]string{"in-review": "in-review", "repair": "in-progress", "blocked": "verifying"}[phase] {
 		return "", errors.New("unexpected confirmed phase")
+	}
+	if notice != nil {
+		if notice.Stage == "app_pending" {
+			notice.confirm(confirmation.Phase)
+		}
+		if err = queue.checkpoint(); err != nil {
+			return "", err
+		}
 	}
 	return phase, nil
 }

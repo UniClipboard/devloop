@@ -17,6 +17,17 @@ type orcaBackend struct{ Config }
 // The local CLI discovers the running app via HOME. Never inherit a parent
 // session, pairing code, provider credentials or GitHub environment.
 func (b orcaBackend) call(ctx context.Context, out any, args ...string) bool {
+	return b.callWithReceipt(ctx, out, nil, args...)
+}
+
+type orcaSend struct {
+	requestID         string
+	started, accepted bool
+}
+
+// Only an explicit mutation request ID can be used for a receipt replay.
+// The outer JSON envelope ID identifies a CLI call, not a chat submission.
+func (b orcaBackend) callWithReceipt(ctx context.Context, out any, send *orcaSend, args ...string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, b.CLI[0], append(args, "--environment", "local", "--json")...)
@@ -27,11 +38,30 @@ func (b orcaBackend) call(ctx context.Context, out any, args ...string) bool {
 	var envelope struct {
 		OK     bool
 		Result json.RawMessage
+		Error  struct {
+			RequestID string
+			Details   struct{ RequestID string }
+		}
 	}
 	err := cmd.Run()
+	if send != nil {
+		send.started = cmd.Process != nil
+	}
 	// Only an explicit wait timeout has usable nonzero command output.
 	timedOut := len(args) >= 2 && args[0] == "agent" && args[1] == "wait" && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 2
-	if (err != nil && !timedOut) || buf.overflow || json.Unmarshal(buf.data.Bytes(), &envelope) != nil || !envelope.OK || string(envelope.Result) == "null" || json.Unmarshal(envelope.Result, out) != nil {
+	if buf.overflow || json.Unmarshal(buf.data.Bytes(), &envelope) != nil {
+		return false
+	}
+	if !envelope.OK {
+		if send != nil {
+			send.requestID = envelope.Error.Details.RequestID
+			if send.requestID == "" {
+				send.requestID = envelope.Error.RequestID
+			}
+		}
+		return false
+	}
+	if (err != nil && !timedOut) || string(envelope.Result) == "null" || json.Unmarshal(envelope.Result, out) != nil {
 		return false
 	}
 	if timedOut {
@@ -43,6 +73,7 @@ func (b orcaBackend) call(ctx context.Context, out any, args ...string) bool {
 
 type orcaTree struct {
 	ID, RepoID, HostID, ProjectID, DisplayName, Head, Path string
+	ParentWorktreeID                                       string
 	IsMainWorktree                                         bool
 	Identity                                               struct{ Key string }
 }
@@ -101,7 +132,8 @@ func (b orcaBackend) matches(ctx context.Context, r Receipt) (int, bool) {
 	n := 0
 	for _, t := range trees {
 		if filepath.Base(t.Path) == treeName(r) || t.DisplayName == treeName(r) {
-			if !b.validTree(t, r) || r.WorktreeID != "" && (t.ID != r.WorktreeID || t.Identity.Key != r.WorktreeIdentity) {
+			if !b.validTree(t, r) || r.WorktreeID != "" && (t.ID != r.WorktreeID || t.Identity.Key != r.WorktreeIdentity ||
+				r.ParentWorktreeID != "" && t.ParentWorktreeID != r.ParentWorktreeID) {
 				return 0, false
 			}
 			if b.checkoutHead != "" {
@@ -197,11 +229,27 @@ func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bo
 			Worktree                  orcaTree
 			Lineage, WorkspaceLineage json.RawMessage
 		}
-		args := []string{"worktree", "create", "--repo", "id:" + b.Workspace, "--name", treeName(*r), "--no-parent", "--setup", "skip"}
+		args := []string{"worktree", "create", "--repo", "id:" + b.Workspace, "--name", treeName(*r), "--setup", "skip"}
+		if r.ParentWorktreeIdentity != "" {
+			args = append(args, "--parent-worktree", "identity:"+r.ParentWorktreeIdentity)
+		} else {
+			args = append(args, "--no-parent")
+		}
 		if b.checkoutHead != "" {
 			args = append(args, "--base-branch", b.checkoutHead)
 		}
-		if !b.call(ctx, &created, args...) || !b.validTree(created.Worktree, *r) || string(created.Lineage) != "null" || string(created.WorkspaceLineage) != "null" {
+		if !b.call(ctx, &created, args...) || !b.validTree(created.Worktree, *r) {
+			return false
+		}
+		// Read back parentWorktreeId in matches before launching or sending.
+		// A top-level creation must still prove it inherited no context.
+		if r.ParentWorktreeIdentity == "" && (string(created.Lineage) != "null" || string(created.WorkspaceLineage) != "null") {
+			return false
+		}
+		if created.Worktree.ParentWorktreeID != "" && created.Worktree.ParentWorktreeID != r.ParentWorktreeID {
+			return false
+		}
+		if created.Worktree.ID == r.ParentWorktreeID || created.Worktree.Identity.Key == r.ParentWorktreeIdentity {
 			return false
 		}
 		r.WorktreeID, r.WorktreeIdentity = created.Worktree.ID, created.Worktree.Identity.Key
@@ -239,7 +287,7 @@ func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bo
 			return false
 		}
 	}
-	if r.Reason != "chat_ready" || r.SessionID == "" || r.SessionID == b.implementationID || r.StartBinding != r.chatBinding() || !b.unique(ctx, *r, true) {
+	if r.Reason != "chat_ready" || r.SessionID == "" || b.implementation != nil && r.SessionID == b.implementation.SessionID || r.StartBinding != r.chatBinding() || !b.unique(ctx, *r, true) {
 		return false
 	}
 	if h, ok := b.read(ctx, *r, "1"); !ok || *h.Limited || len(h.Entries) != 0 || h.State != "" || !b.checkpoint("send_uncertain") {
@@ -252,6 +300,14 @@ func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bo
 }
 
 func (b orcaBackend) sendChat(ctx context.Context, r *Receipt, msg string) bool {
+	send := b.sendMessage(ctx, r.SessionID, msg, "")
+	if send.accepted {
+		r.UserTurnID = send.requestID
+	}
+	return send.accepted
+}
+
+func (b orcaBackend) sendMessage(ctx context.Context, session, msg, replay string) orcaSend {
 	var sent struct {
 		Status  string
 		Receipt struct {
@@ -260,21 +316,30 @@ func (b orcaBackend) sendChat(ctx context.Context, r *Receipt, msg string) bool 
 		}
 		Mutation struct{ RequestID string }
 	}
-	if !b.call(ctx, &sent, "agent", "send", "orca_session_id:"+r.SessionID, msg) {
-		return false
+	args := []string{"agent", "send", "orca_session_id:" + session, msg}
+	if replay != "" {
+		args = append(args, "--retry-request", replay)
+	}
+	var send orcaSend
+	if !b.callWithReceipt(ctx, &sent, &send, args...) {
+		return send
 	}
 	s := sent.Receipt
-	if sent.Status != "accepted" || s.Kind != "chat" || s.OrcaSessionID != r.SessionID || s.Chat.SessionID != r.SessionID || s.RequestID == "" || s.RequestID != sent.Mutation.RequestID || s.Delivery != "admitted_submitted" {
-		return false
+	if sent.Status != "accepted" || s.Kind != "chat" || s.OrcaSessionID != session || s.Chat.SessionID != session || s.RequestID == "" || s.RequestID != sent.Mutation.RequestID || s.Delivery != "admitted_submitted" || replay != "" && s.RequestID != replay {
+		return send
 	}
-	r.UserTurnID = s.RequestID
-	return true
+	send.requestID, send.accepted = s.RequestID, true
+	return send
 }
 
 // Bind the persisted launch evidence to this exact blank session. Orca does
 // not list a blank chat, so a substituted session ID cannot be checked there.
 func (r Receipt) chatBinding() string {
-	data, _ := json.Marshal([]string{r.Key, r.WorktreeID, r.WorktreeIdentity, r.SessionID, r.PromptDigest})
+	fields := []string{r.Key, r.WorktreeID, r.WorktreeIdentity, r.SessionID, r.PromptDigest}
+	if r.ParentWorktreeIdentity != "" {
+		fields = append(fields, r.ParentWorktreeID, r.ParentWorktreeIdentity)
+	}
+	data, _ := json.Marshal(fields)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 

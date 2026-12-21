@@ -142,6 +142,7 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 
 type Receipt struct {
 	Gate2                                      *gate2Binding         `json:",omitempty"`
+	Gate3                                      []reviewDelivery      `json:",omitempty"`
 	Gate4                                      *workflow.Gate4Review `json:",omitempty"`
 	CIRepairs                                  []ciRepair            `json:",omitempty"`
 	Cancellation                               *cancellation         `json:",omitempty"`
@@ -149,6 +150,8 @@ type Receipt struct {
 	RecoveryIssue                              string                `json:",omitempty"`
 	WorktreeID                                 string                `json:",omitempty"`
 	WorktreeIdentity                           string                `json:",omitempty"`
+	ParentWorktreeID                           string                `json:",omitempty"`
+	ParentWorktreeIdentity                     string                `json:",omitempty"`
 	PromptDigest                               string                `json:",omitempty"`
 	Marker                                     string                `json:",omitempty"`
 	sessionTitle                               string                // Display only. Keep issue text out of persisted receipts.

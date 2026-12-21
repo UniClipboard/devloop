@@ -52,8 +52,9 @@ placement or consent. A successful resource preflight with `not_applicable`
 and empty profiles allows normal checks without a resource receipt. Obtain
 required transfer consent before sending source. Leave independent Gate 3
 verification to DevLoop even after local review. For independent verification,
-end the implementation turn when the App confirms Gate 2. Do not wait inside
-the chat for review.
+end the implementation turn when the App confirms Gate 2. The daemon
+returns the review or execution error to this chat. Follow the
+[delivery and recovery rules](gate3.md#returning-an-orca-review).
 
 Run `go test -count=1 -v ./cmd/devloopd -run '^TestOrcaDispatchPrompt$'`
 to check these instructions with a local GitHub CLI substitute and a
@@ -62,8 +63,9 @@ message offline. Live agent decisions require separate observation.
 
 New issue worktrees display `#<number> <title>` in Orca. The display name is optional metadata. The directory, branch and recovery identity remain unchanged.
 
-The daemon reserves capacity before creating an independent worktree with
-setup skipped. It records the worktree ID and instance identity, then starts
+The daemon reserves capacity before creating a top-level implementation
+worktree. Each independent review gets a child worktree at the confirmed
+head. Setup is skipped. The daemon records the worktree ID and instance identity, then starts
 a blank chat. A blank chat may be absent from the agent catalog. The launch
 receipt must bind the chat to the new worktree, the catalog must contain no
 conflicting agents and the addressed chat must have empty history. The daemon
@@ -72,7 +74,7 @@ request ID in `UserTurnID`. An interrupted start retains its reservation during 
 
 The daemon checks the saved launch binding and the accepted request through
 `agent wait`. The implementation chat can leave the catalog after completion.
-The daemon checks the live chat before sending a repair. A completed
+The daemon checks the live chat before sending a result or repair. A completed
 turn alone grants no lease and cannot prove delivery. For review, the
 daemon reads only the last assistant message with `agent read --limit 1`.
 Resume a bound wait using the same profile and database. The daemon never
@@ -199,8 +201,9 @@ python3 e2e/orca_gates.py --workspace "$TEST_REPO_ID" --repo devloop-fixture/dem
 The controller publishes a synthetic PR and Gate 2 after checking the sample
 commit. A simulated GitHub transport exercises the real writer. A failed resource command must leave the task unchanged. The
 retry uses the same review session. The script checks the published blob,
-App event and restart, then removes only the recorded clean worktrees and
-test branches. After a failure, inspect the original worktrees before
+App event and restart. The two-session rehearsal also checks the parent,
+waits for the error and pass turns in the original chat and removes the
+clean review child before the implementation worktree. After a failure, inspect the original worktrees before
 trying again. Inspect `artifacts/e2e/orca-gates-*/receipt.json` for hashed
 session IDs and results. Hosted permissions need separate verification.
 

@@ -54,7 +54,9 @@ daemon links its assignment to the App-confirmed Gate 2 candidate. It checks
 the PR, CI and required resource receipts. The GitHub App authenticates
 the lease owner through the workflow and records the result. No dedicated
 Gate 3 keys are required. The operator trusts the daemon and local account
-to keep the sessions separate.
+to keep the sessions separate. With Orca on both sides, the reviewer uses
+a child of the implementation worktree. The daemon returns the result or
+execution error to the original implementation chat and tracks delivery.
 
 Run `python3 e2e/independent.py` and `python3 e2e/gates.py` offline.
 

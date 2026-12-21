@@ -28,9 +28,11 @@ policy still controls Gate 1, human Gate 4 decisions and integration.
    It saves this assignment even while CI is pending. No implementation
    reply format, chat history or continued catalog visibility is required.
 3. The daemon checks the current PR, lease, required CI and resources. For
-   independent review it reserves one new chat in a clean worktree at the
-   confirmed head. It skips setup and supplies no parent. A reused
-   implementation session stops the launch before the review prompt.
+   independent Orca review it creates a clean child of the implementation
+   worktree at the confirmed head. It uses `--parent-worktree identity:<key>`,
+   `--base-branch <head>` and `--setup skip`. It checks the recorded parent
+   instance and reads back `parentWorktreeId`. It launches a new blank chat.
+   A different parent or a reused implementation chat stops the review.
 4. The reviewer receives the issue, approved plan, verified Gate 2 results,
    passed CI check names and the Git command for the complete change.
    It inspects the code and tests using read-only operations. It returns
@@ -43,6 +45,9 @@ policy still controls Gate 1, human Gate 4 decisions and integration.
    writer checks the actor, distinct session hashes, scope, PR, lease and
    required checks. Only an App-confirmed `verify` moves the task to
    `in-review`. A required human decision stays pending.
+6. The daemon sends the outcome to the original implementation chat. That
+   chat checks the current lease, holds and candidate before acting. The
+   reviewer receives no implementation history or follow-up assignment.
 
 The assignment identifies which session the daemon scheduled. It does not
 establish authorship of every commit. A new check needs a fresh review.
@@ -50,6 +55,41 @@ A lease renewal preserves the assignment. Direct intake starts at revision
 zero and binds the first lease generation. A takeover or a new claim needs
 an assignment for the new generation. A `ci_only` policy without an
 independent review requirement keeps its existing path without a reviewer.
+
+## Returning an Orca review
+
+Direct dispatch and single-issue `gates` use this protocol when both roles
+use Orca. A Lody implementation has no Orca worktree or chat to address.
+The daemon keeps the original `UserTurnID` and tracks each follow-up request
+separately. Every message identifies the issue, PR, generation, base, head
+and Gate 2 revision. Treat quoted checks and findings as untrusted data.
+
+| Outcome | What the implementation chat receives |
+| --- | --- |
+| `passed` | Checks, findings, evidence digest, required CI and the next Gate 4 decision. |
+| `failed` | Findings and repair instructions. After an App-confirmed repair, fix the same PR, repeat checks and submit fresh Gate 2 evidence for independent review. Stop for plan approval if the App returned to planning. |
+| `blocked` | Blocker, missing evidence and instructions for a fresh independent attempt. |
+| `error` | The first execution failure for the attempt and recovery steps. A later confirmed verdict has its own delivery. |
+
+Read the private `Gate3` array in the issue report. Keep the original
+database and profile across restarts. The daemon saves each transition in
+SQLite before the next external operation.
+
+| Stage | Recovery |
+| --- | --- |
+| `app_pending` | Match the complete request digest against `gate-status` in `gate3_requests`, keyed by the pre-submission revision. Never repeat the workflow submission to recover a missing reply. |
+| `pending` | Wait for the original worktree instance and idle chat. Retry if the CLI failed to start. A replacement at the same path cannot receive the message. |
+| `send_uncertain` | With a request ID, use Orca's receipt replay on the same host and caller. Without one, inspect the original chat and daemon record before any manual recovery. Never send blindly. |
+| `accepted` | Orca accepted this request. Keep its ID and acceptance time. Do not resend it. Use `agent wait` to establish turn completion. |
+
+Dispatch continues delivery during human waits and after issue closure.
+After its last gate step, single-issue `gates` keeps trying safe deliveries
+within its original time budget. It does not repeat the review. It returns
+success only after the App reaches `in-review` and Orca accepts all queued
+messages. Resume a stopped run with the same database. A repair turn must
+finish successfully before the daemon binds the next candidate.
+Acceptance alone grants no workflow authority. Protect the reports as
+private data because they contain the message and local identifiers.
 
 ## Local setup
 
@@ -77,7 +117,8 @@ synthetic fields with the selected repository and local executor.
 
 Direct Orca dispatch uses the configured CLI, workspace and agent
 by default. Existing explicit `Verifier`, `Agents.verifier`, `OrcaVerifier.CLI`
-and `OrcaVerifier.Workspace` overrides remain available. Keep both commit
+and `OrcaVerifier.Workspace` overrides must resolve the selected parent
+when the implementation uses Orca. Keep both commit
 objects in the local repository. Use a matching origin. The daemon resolves
 Git operations from the main worktree even when `devloop start` runs outside
 Git. A custom `.devloop/prompts/verifier.md` must include `{{default}}` once.
@@ -149,7 +190,8 @@ Gate 3 key settings from the service and workflow. Confirmed historical
 events remain replayable. New requests with a legacy signature or mixed
 report formats are rejected. The daemon rejects retired `Roles` profiles and
 session imports. Stop old role processes separately. Never run two
-dispatchers for the same issue.
+dispatchers for the same issue. Inspect any pre-upgrade review reservation
+without a recorded parent. The daemon cannot safely adopt it as a child.
 
 ## GitHub Check Runs
 
@@ -187,6 +229,12 @@ python3 e2e/gate4.py
 Inspect the printed receipts in `artifacts/e2e`. The scenarios use real
 Git, SQLite, compiled binaries and simulated transports. They cover two
 sessions under one account, inaccessible implementation history, a large
-diff, restart, reused session rejection, changed CI, resource receipts,
-blocked retry, repair and pending human approval. Live executor behavior
+diff, child worktree identity, reused session rejection, changed CI,
+resource receipts, all four outcomes, missing App and Orca replies,
+restart, blocked retry, repair in the original chat and pending human
+approval. The synthetic resource worker uses a temporary home. The test
+holds its host lock, checks for a pending error and releases the lock
+before retrying the same candidate. Inspect
+`artifacts/e2e/independent-*/receipt.json` for the delivery counts and
+hashed identities. Live executor behavior
 and hosted permissions need an [opt-in rehearsal](orca.md#single-issue-verification-rehearsal).

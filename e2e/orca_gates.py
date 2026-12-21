@@ -163,7 +163,9 @@ verification:
             "Create sample.txt containing exactly hello and one LF. Verify it locally. "
             "Commit only sample.txt with git -c user.name=Fixture "
             "-c user.email=fixture@example.invalid commit -m sample. "
-            "The controller publishes the synthetic PR and Gate 2. Stop after the commit."
+            "The controller publishes the synthetic PR and Gate 2. Stop after the commit. "
+            "For any later Gate 3 messages in this rehearsal, reply only RECEIVED. "
+            "The controller handles all follow-up. Never use tools on those turns."
         )
     issue = json.loads(state.read_text())
     issue.update(
@@ -374,6 +376,23 @@ verification:
     def read():
         return record("verify")
 
+    def feedback(expected):
+        notes = json.loads((work / "report.json").read_text())["Gate3"]
+        assert [note["Result"] for note in notes] == expected
+        note = notes[-1]
+        assert note["Stage"] == "accepted" and note["SessionID"] == origin["SessionID"]
+        assert note["RequestID"] not in (origin["UserTurnID"], r["UserTurnID"])
+        done = orca("agent", "wait", note["RequestID"], "--timeout", "120")
+        assert done["requestId"] == note["RequestID"]
+        assert done["orcaSessionId"] == origin["SessionID"]
+        assert (
+            done["status"] == "done"
+            and done["turn"] == "own"
+            and done["outcome"] == "success"
+        )
+        log("received-" + expected[-1])
+        return notes
+
     (home / "pattern").write_text("^wrong$\n")
     (work / "receipt.json").write_text(json.dumps(dict(result="passed", head=head)))
     before = state.read_bytes()
@@ -388,6 +407,11 @@ verification:
         assert all(
             origin[k] != r[k] for k in ("WorktreeIdentity", "SessionID", "UserTurnID")
         )
+        assert r["ParentWorktreeIdentity"] == origin["WorktreeIdentity"]
+        assert (
+            entry["parentWorktreeId"] == r["ParentWorktreeID"] == origin["WorktreeID"]
+        )
+        feedback(["error"])
         proof.update(
             implementer=hashlib.sha256(origin["SessionID"].encode()).hexdigest(),
             gate2=obs["sha256"],
@@ -402,6 +426,8 @@ verification:
     (home / "pattern").write_text("^hello$\n")
     daemon(0)
     assert read() == r
+    if dual:
+        notes = feedback(["error", "passed"])
     event = json.loads(
         json.loads(state.read_text())["history"][-1]["body"].split(
             "<!-- unic-devloop: "
@@ -440,12 +466,16 @@ verification:
     accepted = state.read_bytes()
     daemon(0)
     assert state.read_bytes() == accepted and read() == r
+    if dual:
+        assert json.loads((work / "report.json").read_text())["Gate3"] == notes
     log("restart-no-replay")
     # Only remove the exact clean worktrees recorded by this rehearsal.
     assigned = {r["WorktreeIdentity"]}
     if dual:
         assigned.add(origin["WorktreeIdentity"])
-    for t in tree():
+    for t in sorted(
+        tree(), key=lambda t: t["identity"]["key"] != r["WorktreeIdentity"]
+    ):
         identity = t["identity"]["key"]
         if identity not in assigned or identity in old:
             continue

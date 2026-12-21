@@ -42,6 +42,19 @@ func (c *client) verifySession(n int, prior, e object) {
 // Derive an attempt from confirmed history. Lease renewals do not create workers.
 func (c *client) gateStatus(n int, r object) object {
 	s := obj(r["state"])
+	events := c.events(c.read(n))
+	// A lost --wait reply must be recoverable even if repair cleared the
+	// observations or escalated to planning. Match the entire original request.
+	requests := make(map[int]string)
+	for _, e := range events {
+		if obj(e["data"])["session_proof"] != nil {
+			req := object{"v": e["v"], "id": e["id"], "action": e["action"], "revision": e["revision"], "data": e["data"]}
+			requests[num(e["revision"])] = sha256Hex(encode(req))
+		}
+	}
+	if len(requests) > 0 {
+		r["gate3_requests"] = requests
+	}
 	if !one(str(s["phase"]), "in-progress", "verifying", "in-review") {
 		return r
 	}
@@ -49,7 +62,7 @@ func (c *client) gateStatus(n int, r object) object {
 	if c.policy().Repository.Evidence.Store != "artifact" {
 		c.origin()
 	}
-	for _, e := range c.events(c.read(n)) {
+	for _, e := range events {
 		switch e["action"] {
 		case "claim", "takeover", "resume", "repair":
 			r["attempt"] = num(e["revision"]) + 1

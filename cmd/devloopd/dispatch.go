@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/UniClipboard/devloop/internal/workflow"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -30,7 +31,7 @@ Continue authorized steps autonomously. Do not ask about routine implementation 
 - Renew only the current App-confirmed owner's lease for the same generation as needed without further approval. Confirm renewal with the App.
 Wait for missing required human approval. Wait for required source transfer consent before transferring source. Stop if required ownership, placement or consent cannot be verified, or if no authorized recovery remains.
 For every risk tier, use the standard check request before waiting for PR CI when Gate 2 permits it.
-Leave independent Gate 3 verification to DevLoop. If independent verification is required, report the implementation evidence and end this turn after the App confirms Gate 2. Do not wait for the reviewer or submit an independent verdict. A read-only review cannot satisfy this gate.
+Leave independent Gate 3 verification to DevLoop. If independent verification is required, report the implementation evidence and end this turn after the App confirms Gate 2. DevLoop returns the result to this session for follow-up. Do not wait for the reviewer or submit an independent verdict. A read-only review cannot satisfy this gate.
 Never self-approve, bypass repository gates, merge manually, publish releases or change schedules.`
 	}
 	if managed {
@@ -138,8 +139,12 @@ func receive(ctx context.Context, db *sql.DB, c Config, path string) (bool, bool
 	return true, true, t.save(db, path, "pending", 0)
 }
 
+func (t *intake) reviewQueue(db *sql.DB, path string) *reviewQueue {
+	return &reviewQueue{&t.Receipt, func() error { return t.save(db, path, t.Phase, 0) }}
+}
+
 func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake) error {
-	prev := t.Phase
+	prev, prevReason := t.Phase, t.Reason
 	profile := c
 	c.Issue = t.issue
 	if t.Cancellation != nil {
@@ -147,6 +152,13 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 			fmt.Fprintln(os.Stderr, "cancellation", t.issue, err)
 		}
 		return nil
+	}
+	// Result delivery survives transitions out of verifying, including the
+	// separate Gate 4 and human-wait paths below.
+	if c.Backend == "orca" && t.Mode == "dispatch" && len(t.Gate3) > 0 {
+		if err := t.reviewQueue(db, path).resume(ctx, db, c); err != nil {
+			return err
+		}
 	}
 	state := checkIssue(ctx, c, true)
 	if state == "review" || t.Gate4 != nil && (state == "closed" || state == "open" || state == "waiting") {
@@ -161,7 +173,7 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 		} else if review.Status != "" {
 			t.Gate4 = &review
 			t.Phase, t.Reason = "waiting", "gate4_"+review.Status
-			if review.Status == "merged" && state == "closed" {
+			if review.Status == "merged" && state == "closed" && !slices.ContainsFunc(t.Gate3, reviewDelivery.needsDelivery) {
 				t.Phase = "closed"
 			}
 			return t.save(db, path, prev, 0)
@@ -184,6 +196,9 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 		return nil
 	case "closed":
 		t.Phase, t.Reason = "closed", "closure_observed_integration_unverified"
+		if slices.ContainsFunc(t.Gate3, reviewDelivery.needsDelivery) {
+			t.Phase, t.Reason = "waiting", "gate3_delivery_pending"
+		}
 	case "waiting":
 		t.Phase, t.Reason = "waiting", "human_decision"
 	case "planning":
@@ -239,7 +254,7 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 	default:
 		return nil
 	}
-	if t.Phase == prev {
+	if t.Phase == prev && t.Reason == prevReason {
 		return nil
 	}
 	return t.save(db, path, prev, 0)
