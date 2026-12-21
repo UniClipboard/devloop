@@ -16,6 +16,11 @@ var files embed.FS
 // Run materializes only trusted, embedded code. The working directory remains
 // the caller's checkout and interactive reservations retain the terminal.
 func Run(ctx context.Context, home string, args []string, plan []byte) error {
+	return RunAt(ctx, home, "", args, plan)
+}
+
+// RunAt scopes a daemon invocation to one repository without a process-wide chdir.
+func RunAt(ctx context.Context, home, checkout string, args []string, plan []byte) error {
 	dir, err := os.MkdirTemp("", "devloop-resource-")
 	if err != nil {
 		return err
@@ -31,6 +36,7 @@ func Run(ctx context.Context, home string, args []string, plan []byte) error {
 		}
 	}
 	cmd := exec.CommandContext(ctx, "python3", append([]string{"-I", filepath.Join(dir, "controller.py")}, args...)...)
+	cmd.Dir = checkout
 	cmd.Env = append(os.Environ(), "DEVLOOP_HOME="+home, "DEVLOOP_RESOURCE_PLAN="+string(plan))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {

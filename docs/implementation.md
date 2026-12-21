@@ -16,18 +16,22 @@ completion require separate evidence. No existing schedule was modified.
 
 ## Independent session handoff
 
-Read [Gate 3](gate3.md) before selecting a reporting identity or adopting a candidate.
-Run `python3 e2e/independent.py` for direct Orca handoff with Check Runs
-and the protected state branch. The offline fixture starts from a saved
-dispatch receipt, checks preflight failures separately, verifies two diff
-ranges and requires an actionable pending human decision. The next live
-step is a rehearsal in a selected test repository with isolated workspaces.
-No target repository is upgraded by these changes.
-Run `python3 e2e/gates.py` alongside the existing acceptance commands.
-The release build runs all service suites (`e2e/run.py`, `e2e/gates.py`,
-`e2e/policy.py`, `e2e/artifacts.py`, and `e2e/statelog.py`). Changes to `internal/attestation`
-and `internal/policy` also trigger release builds. Hosted workflow and live
-Lody acceptance remain separate deployment steps.
+Read [Gate 3](gate3.md) for the local trust model and upgrade steps.
+Direct Orca dispatch binds a confirmed candidate to the saved intake.
+A fresh chat on a clean worktree reviews the whole change. The App checks
+the GitHub actor, lease, PR, CI and report scope. Managed review needs no
+dedicated keys. State signing and human decision rules still apply.
+Retired role profiles and session imports stop at startup.
+
+Run `python3 e2e/independent.py` for same-workspace Orca dispatch,
+unavailable implementation history, restart, CI changes and human review.
+Run `python3 e2e/gates.py` for Lody, repair, blocked retry and Check Runs.
+Run `python3 e2e/orca_ci.py` and `python3 e2e/gate4.py` for CI repair and
+human decisions. Inspect the JSON receipts under `artifacts/e2e`.
+These scenarios use simulated transports. The next live step requires an
+[explicit test repository and workspace](orca.md#single-issue-verification-rehearsal).
+Upgrade the trusted writer and both local binaries together. Confirm the
+existing state history before resuming the dispatcher.
 
 ## GitHub Artifacts evidence store and compact state log handoff
 
@@ -55,7 +59,7 @@ live Lody agent runs) confirmed:
   and `generic`).
 - Real GitHub App installation token (`pull-requests: read`, `issues: write`)
   verified Gate 1 Issue Artifact, Gate 2 PR Artifact + `embedded_html` visual
-  diff attachment, and Gate 3 PR Artifact + Ed25519 `session_proof` across 8
+  diff attachment, and Gate 3 PR Artifact + the former Ed25519 `session_proof` across 8
   hosted transitions with zero `evidence/*` Git branches and zero machine state
   comments (`issue_artifact` + `human_only`).
 - `single_comment` + `human_only` confirmed 5 hosted transitions (`batch` +

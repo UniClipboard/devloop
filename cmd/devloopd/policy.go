@@ -88,6 +88,7 @@ func policy(ctx context.Context, c Config, result any, args ...string) error {
 		name += ".exe"
 	}
 	cmd := exec.CommandContext(ctx, filepath.Join(filepath.Dir(exe), name), append([]string{"--repo", c.Name}, args...)...)
+	cmd.Dir = c.checkoutDir
 	cmd.WaitDelay = time.Second
 	cmd.Env = policyEnv()
 	if home := os.Getenv("DEVLOOP_HOME"); home != "" {

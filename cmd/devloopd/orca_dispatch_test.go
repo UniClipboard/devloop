@@ -47,7 +47,7 @@ echo '{"type":"file","encoding":"base64","content":"` + template + `"}'
 			}
 		})
 	}
-	for _, required := range []string{"required_human Gate 1 plan approval", "Never implement before the App confirms the lease", "Do not launch Lody, another implementation worker or a competing session", "Never self-approve", "DEVLOOP_IMPLEMENTED OWNER GENERATION PR HEAD SHA256", "Review example-org/demo#23"} {
+	for _, required := range []string{"required_human Gate 1 plan approval", "Never implement before the App confirms the lease", "Do not launch Lody, another implementation worker or a competing session", "Never self-approve", "standard check request before waiting for PR CI", "Review example-org/demo#23"} {
 		if strings.Count(msg, required) != 1 {
 			t.Errorf("expected exactly one %q", required)
 		}

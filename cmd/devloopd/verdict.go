@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -83,7 +81,7 @@ func submitVerdict(ctx context.Context, c Config, view snapshot, impl, v Receipt
 		return "", errors.New("missing published observation digest")
 	}
 	if c.OrcaVerifier != nil && !sameReview(ctx, c, view) {
-		return "", errors.New("review scope changed before signing")
+		return "", errors.New("review scope changed before submission")
 	}
 	proof := attestation.Scope{
 		Repository: c.Name, Issue: c.Issue, Revision: s.Revision, Generation: s.Generation,
@@ -93,13 +91,13 @@ func submitVerdict(ctx context.Context, c Config, view snapshot, impl, v Receipt
 	}
 	binding := map[string]any{"implementer": proof.Implementer, "verifier": proof.Verifier, "turn": proof.Turn}
 	if c.checkApp != 0 {
-		id, err := c.publishCheck(ctx, attestation.CheckName, k.Head, proof.CheckID())
+		id, err := c.publishCheck(ctx, attestation.CheckName, k.Head, proof.Digest())
 		if err != nil {
 			return "", err
 		}
 		binding["check_run"] = id
 	} else {
-		binding["signature"] = hex.EncodeToString(ed25519.Sign(c.gateKey, proof.Message()))
+		binding["scope"] = proof.Digest()
 	}
 	data["session_proof"] = binding
 	data["evidence"] = batch[0]

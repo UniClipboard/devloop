@@ -48,12 +48,14 @@ do not require an issue, an agent or a running dispatcher.
 
 ## Independent verification
 
-[Gate 3](docs/gate3.md) supports separate Lody implementation and
-verification sessions under one GitHub account. The opt-in signer also
-supports existing candidates with confirmed implementation provenance.
-For a single human account without DevLoop signing keys, use
-[Check Runs](docs/gate3.md#github-check-runs) and the
-[protected state branch](docs/artifacts.md#protected-state-branch).
+[Gate 3](docs/gate3.md) uses a fresh review session. Both sessions can
+share one GitHub login, OS account, Orca installation and model. The local
+daemon links its assignment to the App-confirmed Gate 2 candidate. It checks
+the PR, CI and required resource receipts. The GitHub App authenticates
+the lease owner through the workflow and records the result. No dedicated
+Gate 3 keys are required. The operator trusts the daemon and local account
+to keep the sessions separate.
+
 Run `python3 e2e/independent.py` and `python3 e2e/gates.py` offline.
 
 See [Human Gate 4 decisions](docs/gate4.md) for review, repair and external merge recovery.

@@ -448,21 +448,9 @@ if __name__ == "__main__":
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
 
-def sign_scope(priv_pem: Path, scope: dict) -> str:
+def scope_digest(scope: dict) -> str:
     msg = b"devloop/gate3/v1\x00" + json.dumps(scope, separators=(",", ":")).encode()
-    with tempfile.NamedTemporaryFile(delete=False) as mf, tempfile.NamedTemporaryFile(delete=False) as sf:
-        mf.write(msg)
-        msg_path, sig_path = Path(mf.name), Path(sf.name)
-    try:
-        subprocess.run(
-            ["openssl", "pkeyutl", "-sign", "-inkey", str(priv_pem), "-rawin", "-in", str(msg_path), "-out", str(sig_path)],
-            check=True,
-            capture_output=True,
-        )
-        return sig_path.read_bytes().hex()
-    finally:
-        msg_path.unlink(missing_ok=True)
-        sig_path.unlink(missing_ok=True)
+    return hashlib.sha256(msg).hexdigest()
 
 
 def exercise_artifacts(devloop: Path):
@@ -473,12 +461,6 @@ def exercise_artifacts(devloop: Path):
         bin_dir = home / "bin"
         bin_dir.mkdir()
         write_fake_gh(bin_dir / "gh")
-
-        # Generate Ed25519 keypair for Gate 3 session_proof testing.
-        priv_pem = home / "gate.pem"
-        pub_pem = home / "public.pem"
-        subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(priv_pem)], check=True, capture_output=True)
-        subprocess.run(["openssl", "pkey", "-in", str(priv_pem), "-pubout", "-out", str(pub_pem)], check=True, capture_output=True)
 
         head_sha = "1" * 40
         base_sha = "2" * 40
@@ -563,7 +545,6 @@ ci:
             DEVLOOP_BOT_LOGIN="example-devloop[bot]",
             DEVLOOP_BOT_ID="9001",
             DEVLOOP_APP_ID="8001",
-            DEVLOOP_GATE_PUBLIC_KEY=pub_pem.read_text(),
             ISSUE="17",
             GITHUB_ACTOR="worker",
             FAKE_ACTOR="worker",
@@ -633,7 +614,7 @@ ci:
         gs = cli("gate-status", "17")
         assert gs["state"]["phase"] == "verifying"
 
-        # 4. Gate 3 Verify with Ed25519 session_proof + PR Artifact
+        # 4. Gate 3 verification with a local session report + PR Artifact
         g3_file = work / "gate3.json"
         g3_file.write_text(json.dumps({
             "issue": 17, "gate": 3, "pr": 42, "head": head_sha, "base": base_sha,
@@ -647,7 +628,7 @@ ci:
         impl_fp = hashlib.sha256(b"impl-session").hexdigest()
         ver_fp = hashlib.sha256(b"verifier-session").hexdigest()
         turn_fp = hashlib.sha256(b"verifier-turn").hexdigest()
-        sig = sign_scope(priv_pem, {
+        scope = scope_digest({
             "Repository": repo,
             "Issue": 17,
             "Revision": 5,
@@ -662,7 +643,7 @@ ci:
             "Verifier": ver_fp,
             "Turn": turn_fp,
         })
-        proof = {"implementer": impl_fp, "verifier": ver_fp, "turn": turn_fp, "signature": sig}
+        proof = {"implementer": impl_fp, "verifier": ver_fp, "turn": turn_fp, "scope": scope}
 
         # --- Failure matrix checks BEFORE confirming Gate 3 ---
         failure_cases = []

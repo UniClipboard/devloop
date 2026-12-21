@@ -16,9 +16,10 @@ per-issue `evidence/<N>` Git branches.
   events referencing Git `blob` SHAs continue to replay unmodified. `gate-status`
   and `release` re-verify already confirmed legacy `blob` observations even
   after a repository switches to `store: artifact`.
-- **Gate 3 attestation unchanged:** `internal/attestation.Scope` binds the
-  top-level 64-hex `sha256` digest of Gate 2 and Gate 3 receipts, so Ed25519
-  signatures work identically across `branch` and `artifact` stores.
+- **Gate 3 receipts** use the same review scope in both stores.
+  `internal/attestation.Scope` includes the SHA-256 digests of the Gate 2
+  and Gate 3 receipts. The writer validates the [report](gate3.md) and the
+  stored receipt before it records the event.
 
 ## Policy configuration (`.github/devloop.yml`)
 
@@ -179,7 +180,7 @@ authentication:
 
 1. Keep dispatch paused during cutover. Install matching builds of `devloopd`
    and its sibling `devloop` in a trusted directory. Upgrade standalone CLI
-   readers and any separately installed gate or Orca role services too.
+   readers and any standalone gate daemons too.
 2. Use a dedicated state key pair. Pin the matching public key independently
    of the target checkout. Put its public PEM in the private DevLoop directory.
    Add a case-insensitive repository entry to `~/.config/devloop/config.toml`.

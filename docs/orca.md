@@ -33,8 +33,11 @@ Start from [the direct profile](../examples/dispatch-direct.json). Set
 repository ID, `Agent` to the chat agent ID and `CLI` to an array containing
 the absolute CLI executable path. Use a separate state file. The GitHub
 repository name, numeric ID, operator, dispatch label, App lease and human
-approval rules remain in effect. In dispatch mode, managed verifier profiles, remote relays and
-terminal fallback are unsupported. Omit `Backend` for existing Lody profiles.
+approval rules remain in effect. For [managed Gate 3](gate3.md), the
+reviewer inherits this execution profile by default. Keep the same GitHub
+login for the lease owner, Gate 2 submission and workflow request.
+Orca dispatch supports direct polling and structured chats. Omit `Backend`
+for existing Lody profiles.
 
 The built-in enrollment prompt keeps issue ownership and implementation in
 the assigned Orca session and worktree. Within the approved scope, continue
@@ -48,7 +51,9 @@ Stop on rejected or unconfirmed transitions or unverifiable ownership,
 placement or consent. A successful resource preflight with `not_applicable`
 and empty profiles allows normal checks without a resource receipt. Obtain
 required transfer consent before sending source. Leave independent Gate 3
-verification to DevLoop even after local review.
+verification to DevLoop even after local review. For independent verification,
+end the implementation turn when the App confirms Gate 2. Do not wait inside
+the chat for review.
 
 Run `go test -count=1 -v ./cmd/devloopd -run '^TestOrcaDispatchPrompt$'`
 to check these instructions with a local GitHub CLI substitute and a
@@ -65,12 +70,13 @@ conflicting agents and the addressed chat must have empty history. The daemon
 records the session and prompt digest before sending. It stores the accepted
 request ID in `UserTurnID`. An interrupted start retains its reservation during recovery.
 
-A successful observation requires the original request, an exclusive successful
-turn, a unique matching local chat and complete history with the original prompt
-and a final reply. Ambiguous, truncated or unavailable evidence cannot establish
-completion. Resume a bound wait using the same profile and database. The
-daemon never resends on a timeout. A reply alone grants no lease and cannot
-prove delivery. The repository workflow still controls closure and release.
+The daemon checks the saved launch binding and the accepted request through
+`agent wait`. The implementation chat can leave the catalog after completion.
+The daemon checks the live chat before sending a repair. A completed
+turn alone grants no lease and cannot prove delivery. For review, the
+daemon reads only the last assistant message with `agent read --limit 1`.
+Resume a bound wait using the same profile and database. The daemon never
+resends a request on timeout.
 
 ## Recover interrupted starts
 
@@ -167,232 +173,36 @@ that changing the issue with the same database fails profile validation.
 
 ## Single-issue verification rehearsal
 
-See [managed Orca verification](gate3.md#managed-orca-verification) for the
-separate `gates` profile and deployment restrictions. The rehearsal below
-incurs a real chat turn. Select a disposable local Orca Git repository.
-It imports synthetic Git objects without updating the default branch, creates
-a worktree, then removes the worktree and test branch. Unreferenced objects
-remain until Git garbage collection.
+Use the [Gate 3 runbook](gate3.md) for deployment. Run
+`python3 e2e/independent.py` for offline acceptance first.
+
+**The following commands incur live agent calls.** Select a disposable
+local Orca repository explicitly. The first command uses a simulated Lody
+implementation and one real Orca reviewer. It imports synthetic Git objects
+without changing the default branch.
 
 ```sh
-python3 e2e/orca_gates.py --workspace "$TEST_REPO_ID" --repo example/project \
+python3 e2e/orca_gates.py --workspace "$TEST_REPO_ID" --repo example-org/demo \
   --cli "$ORCA_CLI_COMMAND" --agent codex
 ```
 
-The test uses temporary Ed25519 keys, simulated GitHub and Lody transports,
-the Go transition writer, a real Orca chat and a local static resource check.
-It rejects wrong keys, legacy IDs, wrong generations and stale candidates.
-It forces a resource failure before retrying with the same turn. It checks
-the published Git blob, App transition, restart and cleanup. Inspect
-`artifacts/e2e/orca-gates-*/receipt.json` for the binary hash, session and
-turn hashes, resource digest and outcome. This test does not establish
-production account isolation, hosted App authorization or native UI coverage.
-
-### Two real Orca roles on macOS
-
-Use two new disposable Git repositories. Both agents need chat support.
-The implementation agent needs local Git and the installed DevLoop CLI.
-This exercise costs two real turns. Use a synthetic origin and disable pushes.
+To run two real Orca sessions, select a disposable `devloop-fixture`
+repository with one empty seed commit on `main`, a clean working tree and
+no other worktrees. Use its registered project name and workspace ID.
+The same agent can fill both roles.
 
 ```sh
-pair=$(mktemp -d /tmp/devloop-dual.XXXXXX)
-repo="devloop-fixture/$(basename "$pair" | tr A-Z a-z)"
-for role in impl review; do
-  git init -qb main "$pair/$role"
-  git -C "$pair/$role" -c user.name=Fixture -c user.email=test@example.invalid commit --allow-empty -qm seed
-  git -C "$pair/$role" remote add origin "https://github.com/$repo.git"
-  git -C "$pair/$role" config remote.origin.pushurl /dev/null
-  orca repo add --path "$pair/$role" --json > "$pair/$role.json"
-done
-python3 e2e/orca_gates.py --repo "$repo" --cli "$ORCA_CLI_COMMAND" \
-  --implementation-workspace "$(jq -r .result.repo.id "$pair/impl.json")" \
-  --workspace "$(jq -r .result.repo.id "$pair/review.json")" \
-  --implementer codex --agent opencode
+python3 e2e/orca_gates.py --workspace "$TEST_REPO_ID" --repo devloop-fixture/demo \
+  --cli "$ORCA_CLI_COMMAND" --agent codex --implementer codex
 ```
 
-The implementation commits a sample file. The fixture checks its bytes and
-parent, publishes Gate 2 through the isolated writer and returns confirmation
-to that turn. The service validates its exact response. The verifier runs in
-the other clone at the same commit. A forwarding launcher applies macOS user
-immutable flags before chat launch and tests that append and creation fail.
-The file owner can clear these flags. Production requires separate protected
-accounts and signing infrastructure. Neither rehearsal uses a hosted PR.
-
-The script checks expired leases before both roles, refuses legacy pins and
-an empty service database, then checks both session hashes, the verification
-turn and the Gate 3 blob. After success, verify both repositories have only
-their main worktree, hide both disposable registrations with
-`orca repo hide --repo id:ID` and discard the temporary clones. On interruption
-inspect the exact test identities before clearing any flags or branches.
-
-The dual rehearsal uses a local SSH stand-in. Before claim it evaluates
-both gates for the planned path. Gate 2 reuses the implementation clone
-grant in a linked worktree. Managed Gate 3 exports from the service clone.
-Without its own grant, the service reports `capability_unavailable` and
-prints placement details before creating a verifier. The fixture grants
-only that additional source and compares the two archive digests. The
-read-only review checkout remains unauthorized for transfers.
-
-### Restricted local role services
-
-Use this optional transport for managed Orca gates only. The signer runs
-`gates` and connects out to two Unix sockets. It exposes no signing socket.
-Each `orca-role` service admits only the configured signer UID. The signer
-checks the server UID before sending data. Darwin uses LOCAL_PEERCRED and
-Linux uses SO_PEERCRED. Other platforms reject the connection.
-
-A request contains exactly `open` or `read`, a space, the hexadecimal SHA-256
-of the job key, NUL and expected prompt, then LF and EOF. Each role checks
-the numeric repository and name through gh, reads App state independently
-and derives the operation locally. The caller cannot select a command,
-path, prompt, session, environment or signed payload. Each role keeps its
-own SQLite reservation. A read cannot create a missing session. Preserve
-all three databases across restarts. Stop and investigate a lost database
-or uncertain send before allowing another start.
-
-#### Administrator staging and rollback
-
-1. Authenticate locally through the OS. Provision three distinct standard
-   accounts and separate private homes for signer, implementation broker
-   and review broker. Restrict each socket directory to its broker and a
-   group containing the signer. Give the broker write access and the signer
-   search access. Use that group for the socket (0660). Keep databases and
-   credentials outside those directories in private storage.
-2. Install a reviewed, versioned devloop/devloopd pair, approved launchers
-   and profiles under a new root-owned directory. Use absolute canonical
-   paths. The service checks root ownership and rejects symlinks and group
-   or world writes throughout these paths. Also audit ACLs, dependencies,
-   Git configuration, resource plans, PATH and launchd definitions. Use
-   separate trusted control clones and a fixed working directory for each
-   service. Never execute candidate code on the signer.
-3. Give each broker independent repository read access and its own Orca
-   runtime and model login. Disable pairing. Restrict the verifier to a
-   read-only checkout. Isolate agent processes from broker state, sockets
-   and credentials with OS enforcement. A UID identifies every process
-   running under it. A shell with broker privileges can impersonate that
-   broker. Block deployment if agents can acquire those privileges.
-4. Add the following synthetic field to all three managed Orca profiles.
-   Pin the repository ID, name, issue, agents and distinct catalog IDs in
-   the existing profile. Set the exact attempt from gate-status.
-
-```json
-{"Roles":{"Owner":"worker","Generation":1,"Attempt":4,
- "Implementation":{"Socket":"/var/run/example-impl/job","UID":1201},
- "Review":{"Socket":"/var/run/example-review/job","UID":1202}}}
-```
-
-5. Add top-level `SignerUID` (for example 1200) and `Role` (`implement`
-   or `review`) only to the respective broker profiles. Omit signing
-   secrets and resource commands from broker profiles. Start each broker
-   under its own service account with the fixed argument vector
-   `devloopd -config /absolute/role.json -state /private/state.db orca-role`.
-   After Gate 2, stop the brokers and pin `PR`, `CheckRevision`, `Head`,
-   `Base` and `Gate2` (receipt SHA-256) inside Roles in all three profiles.
-   Restart with the same databases. Inspect stale sockets before removal.
-6. Rehearse with synthetic trust first. Verify cross-account key and state
-   denial, denied checkout writes, wrong UID rejection and exact evidence.
-   Only after isolation passes, generate a fresh key on the protected
-   signer. Give only that service the key and independent repository
-   credentials for variable reads, evidence publication and dispatch.
-   Verify the public fingerprint and App wiring before enabling trust.
-   Run the existing one-issue gates command under that service account.
-7. To roll back, stop the signer first, then both brokers. Confirm agent
-   status separately. Revoke job grants and temporary credentials. Restore
-   the prior service definitions and binaries. Preserve databases and
-   audit receipts. Remove only sockets and empty directories owned by
-   this deployment. Do not switch a live job to a different transport.
-
-#### Reproduction
-
-Add `--roles` to the two-repository exercise above. It uses an explicit Go
-build overlay replacing the installation check for a same-UID rehearsal.
-Never install this binary. The receipt records `same_uid_overlay`. The
-real chats and Unix requests use synthetic GitHub, SSH and trust. The
-exercise rejects mismatched Gate 2 pins and checks restart without replay.
-
-Run the separate Linux peer check with a stock build. Match GOARCH to
-the local image. Use only the disposable container shown below.
-
-```sh
-out=$(mktemp -d)
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$out/devloopd" ./cmd/devloopd
-docker run --rm --network none -v "$out:/input:ro" -i golang:1.27.4-bookworm sh -s <e2e/role_peer.sh
-```
-
-This check uses real UIDs with equal socket group access. Only the signer
-reaches the stub App lookup, which deliberately fails. It tests neither
-macOS account isolation nor a production signature.
-
-### Run providers under separate local identities
-
-The optional `cmd/devloop-provider` executable separates the Orca provider
-process from its broker. Use five different non-administrator accounts with
-private homes under `/Users`. These names are fixed.
-
-| Account | Purpose |
-| --- | --- |
-| devloopsigner | Gate service, protected key, evidence and dispatch |
-| devloopimpl | Implementation broker and its private Orca runtime |
-| devloopreview | Review broker and its private Orca runtime |
-| devloopcode | Codex provider and its own model login |
-| devloopcheck | OpenCode provider and its own model login |
-
-Install the same compiled binary as `runner`, `bin/codex` and `bin/opencode`
-beneath `/Library/DevLoopProviders`. Install reviewed native provider binaries
-under `providers/codex` and `providers/opencode` in that directory. Use
-root ownership and mode 0755 throughout. Check signatures, hashes, ACLs,
-parent directories and group memberships. Keep the homes private. Confirm
-that neither provider can use any broker group, SSH agent, Docker daemon,
-privileged helper or shared credential store.
-
-Run `visudo -cf examples/devloop-providers.sudoers`. Install the reviewed
-fragment as root, mode 0440, under the system sudoers include directory as
-`devloop-providers`. Refuse an existing file. Validate the combined policy
-with `visudo -c` and inspect effective grants for all five accounts. The
-only transitions are from each broker to its corresponding provider, for
-a version probe or the fixed protocol. No rule targets root.
-
-Restrict each Orca runtime to the protected bin directory and system PATH.
-Disable pairing, custom commands, terminal fallback, automatic setup,
-project hooks and any alternative provider installation. Inspect actual
-process identities after a synthetic launch. Block trust if Orca bypasses
-the launcher or starts tools under the broker UID. Keep the runtime and
-control clone private. Give the provider only the task checkout and its
-own model credentials. Require OS-enforced read-only review access.
-Keep untrusted Git configuration out of broker processes. Use isolated
-job-scoped credentials for any required implementation publication.
-
-The launcher recognizes Codex app-server and OpenCode ACP. It discards
-the host hook configuration emitted by Orca 1.4.314. It rebuilds argv and
-environment, changes to the target home and relays only stdin and stdout.
-Provider output remains untrusted. This boundary does not inspect protocol
-messages or enforce isolation of commands launched by Orca itself. Check
-for forwarded secrets, tools, MCP servers and control access separately
-before enabling any real job. No other provider mode has been verified.
-
-Stop both runtimes and the signer before rollback. Remove the exact
-hash-matched sudoers fragment first and validate the remaining policy.
-Check for live provider processes. Remove only the five verified files
-and empty directories. Preserve unrelated policies and service state.
-
-#### Reproduce the identity test
-
-Build the image in an empty directory before the offline run.
-
-```sh
-d=$(mktemp -d)
-printf '%s\n' 'FROM golang:1.27.4-bookworm' \
- 'RUN apt-get update && apt-get install -y --no-install-recommends sudo' >"$d/Dockerfile"
-docker build -t devloop-runner-fixture:local "$d"
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$d/runner" ./cmd/devloop-provider
-cp examples/devloop-providers.sudoers "$d/policy"
-docker run --rm --network none -v "$d:/input:ro" -i devloop-runner-fixture:local sh -s <e2e/provider.sh
-```
-
-Match GOARCH to the image. The test runs real sudo with five Linux UIDs.
-Fixture providers check state access, socket denial, environment, inherited
-descriptors and checkout permissions. The last JSON line records the
-result. This does not prove macOS service isolation or provider login.
+The controller publishes a synthetic PR and Gate 2 after checking the sample
+commit. A simulated GitHub transport exercises the real writer. A failed resource command must leave the task unchanged. The
+retry uses the same review session. The script checks the published blob,
+App event and restart, then removes only the recorded clean worktrees and
+test branches. After a failure, inspect the original worktrees before
+trying again. Inspect `artifacts/e2e/orca-gates-*/receipt.json` for hashed
+session IDs and results. Hosted permissions need separate verification.
 
 ## Required CI failures in direct dispatch
 
@@ -416,7 +226,7 @@ change the polling interval. It uses the sibling CLI and the configured
 `devloop --repo example-org/demo ci-status 42`. Use a GitHub CLI login that
 matches the implementation owner. The policy must be readable from the
 current default branch. The Gate 2 check and any repair must be signed App
-events in a compact comment or issue artifact.
+events in a compact comment, issue artifact or protected state branch.
 
 All repository risk tiers are eligible, including custom tiers, batch-capable
 levels and changes requiring independent or resource-backed verification.
@@ -438,19 +248,11 @@ automatic repair. A CI-only Gate 3 receipt cannot satisfy GitHub checks.
 Approval and integration still require the applicable Gate 4 checks and
 human decisions.
 
-The default coordinator prompt asks the implementing chat to end its reply
-with the following line after App confirmation. Custom coordinator prompts
-that replace the default must retain this instruction to enable repair.
-
-```text
-DEVLOOP_IMPLEMENTED OWNER GENERATION PR HEAD SHA256
-```
-
-Use the lease login, generation, PR number, full candidate SHA and Gate 2
-digest. The line alone grants no authority. The daemon checks the original
-launch binding, exclusive prompt history, successful request, unique idle
-chat and worktree instance. Legacy chats without this evidence, additional
-user turns and truncated histories require operator inspection.
+The daemon uses the original intake assignment and the App-confirmed
+Gate 2 record. The implementation chat can contain extra user turns or
+truncated history. It needs no closing token. Before sending a repair,
+the daemon checks the same idle session and worktree instance. A repair
+cannot switch owner, generation or PR.
 
 The private intake receipt retains the first observed failure for each
 reservation in `CIRepairs`. A conditional SQLite write precedes each external

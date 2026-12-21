@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
 	"flag"
@@ -32,19 +31,21 @@ type Scope struct {
 }
 
 type Config struct {
-	Roles        *rolePolicy          `json:",omitempty"`
-	OrcaVerifier *orcaVerifierProfile `json:",omitempty"`
-	checkoutHead string
-	Backend      string `json:",omitempty"`
-	checkpoint   func(string) bool
-	resourceHome string
-	gateKey      ed25519.PrivateKey
-	checkApp     int64
-	Verifier     string                 `json:",omitempty"`
-	Agents       map[string]string      `json:",omitempty"`
-	Provides     []string               `json:",omitempty"`
-	Probes       map[string]ProbeConfig `json:",omitempty"`
-	EventID      int64                  `json:",omitempty"`
+	Roles            json.RawMessage      `json:",omitempty"`
+	OrcaVerifier     *orcaVerifierProfile `json:",omitempty"`
+	profileID        string
+	checkoutHead     string
+	checkoutDir      string
+	implementationID string
+	Backend          string `json:",omitempty"`
+	checkpoint       func(string) bool
+	resourceHome     string
+	checkApp         int64
+	Verifier         string                 `json:",omitempty"`
+	Agents           map[string]string      `json:",omitempty"`
+	Provides         []string               `json:",omitempty"`
+	Probes           map[string]ProbeConfig `json:",omitempty"`
+	EventID          int64                  `json:",omitempty"`
 	Scope
 	Relay, Workspace, Machine, Agent string
 	CLI                              []string
@@ -58,6 +59,26 @@ func local(host string) bool { return net.ParseIP(host).IsLoopback() }
 func validEndpoint(raw string, fixture bool) bool {
 	u, e := url.Parse(raw)
 	return e == nil && u.Hostname() != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" && ((local(u.Hostname()) && u.Scheme == "http") || (!fixture && u.Scheme == "https"))
+}
+
+func (c *Config) setReviewDefaults(mode string) {
+	if c.Backend != "orca" || mode != "gates" && mode != "dispatch" {
+		return
+	}
+	var v orcaVerifierProfile
+	if c.OrcaVerifier != nil {
+		v = *c.OrcaVerifier
+	}
+	if v.CLI == "" && len(c.CLI) == 1 {
+		v.CLI = c.CLI[0]
+	}
+	if v.Workspace == "" {
+		v.Workspace = c.Workspace
+	}
+	c.OrcaVerifier = &v
+	if c.Verifier == "" {
+		c.Verifier = c.agentForTier("verifier")
+	}
 }
 
 func validateConfig(mode string, c Config, state, report string, budget, poll time.Duration, parallel int, listen string) string {
@@ -76,13 +97,16 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 		return "unknown execution backend"
 	}
 	liveFixture := mode == "dispatch-fixture" && c.Backend == "orca" && os.Getenv("DEVLOOP_ORCA_CANCEL_SMOKE") == "1" && c.Relay == "" && validEndpoint(c.FixtureAPI, true)
-	if c.Roles != nil && (!gates || c.Backend != "orca" || c.OrcaVerifier == nil || !c.Roles.configured()) {
-		return "invalid role policy"
+	if c.Roles != nil {
+		return "role services are retired. Select a local profile without Roles"
+	}
+	if (gates || c.Verifier != "") && (os.Getenv("DEVLOOP_LEGACY_SESSION") != "" || os.Getenv("DEVLOOP_LEGACY_TURN") != "") {
+		return "session imports are unsupported. Use the original daemon database"
 	}
 	if c.OrcaVerifier != nil {
 		v := c.OrcaVerifier
-		if (!gates && (mode != "dispatch" || c.Backend != "orca")) || !filepath.IsAbs(v.CLI) || v.Workspace == "" || v.Workspace == c.Workspace || c.Verifier == "" || c.Verifier == c.Agent || c.agentForTier("verifier") != c.Verifier || os.Getenv("DEVLOOP_LEGACY_SESSION") != "" || os.Getenv("DEVLOOP_LEGACY_TURN") != "" {
-			return "invalid isolated Orca verifier"
+		if (!gates && (mode != "dispatch" || c.Backend != "orca")) || !filepath.IsAbs(v.CLI) || v.Workspace == "" || c.Verifier == "" || c.agentForTier("verifier") != c.Verifier {
+			return "invalid Orca verifier"
 		}
 	}
 	if c.Backend == "orca" {
@@ -120,13 +144,8 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 	}
 	if gates || c.Verifier != "" {
 		verifier := c.agentForTier("verifier")
-		if (!gates && mode != "dispatch") || verifier == "" || verifier == c.Agent || c.FixtureAPI != "" || (os.Getenv("DEVLOOP_GATE_KEY") == "" && os.Getenv("DEVLOOP_CHECK_APP_ID") == "") {
-			return "select a distinct read-only verifier and reporting authority"
-		}
-		for tier, id := range c.Agents {
-			if tier != "verifier" && id == verifier {
-				return "select a distinct read-only verifier and reporting authority"
-			}
+		if (!gates && mode != "dispatch") || verifier == "" || c.FixtureAPI != "" {
+			return "select a verifier for managed gates"
 		}
 	}
 	for name, probe := range c.Probes {
@@ -196,12 +215,6 @@ func main() {
 	})
 	fail := func(reason string) { fmt.Fprintln(os.Stderr, reason); os.Exit(2) }
 	mode := flag.Arg(0)
-	if mode == "orca-role" {
-		if flag.NArg() != 1 || serveRole(*config, *state) != nil {
-			fail("role unavailable")
-		}
-		return
-	}
 	raw, err := os.ReadFile(*config)
 	gates := mode == "gates"
 	dispatch := mode == "dispatch" || mode == "dispatch-fixture"
@@ -209,14 +222,17 @@ func main() {
 	if err != nil || json.Unmarshal(raw, &c) != nil || flag.NArg() != 1 {
 		fail("invalid scope, state, mode or consumer credential")
 	}
-	if c.Roles != nil && !c.Roles.installed(*config, os.Geteuid()) {
-		fail("unprotected role deployment")
-	}
+	// Resolve defaults after binding the stored profile. Existing dispatch and
+	// cancellation records must survive the switch to automatic local review.
+	profile := c
+	identity, _ := json.Marshal([]any{mode, profile})
+	c.profileID = string(identity)
+	c.setReviewDefaults(mode)
 	if reason := validateConfig(mode, c, *state, *report, *budget, *poll, *parallel, *listen); reason != "" {
 		fail(reason)
 	}
 	if gates || c.Verifier != "" {
-		if err := c.loadKey(); err != nil {
+		if err := c.configureCheckRuns(); err != nil {
 			fail(err.Error())
 		}
 	}
@@ -257,15 +273,6 @@ func main() {
 		fail("storage unavailable")
 	}
 	db.SetMaxOpenConns(1)
-	profile := c
-	if c.Roles != nil {
-		// The candidate becomes known only after Gate 2. Bind it separately
-		// once the App confirms the exact review scope.
-		roles := *c.Roles
-		roles.PR, roles.CheckRevision, roles.Head, roles.Base, roles.Gate2 = 0, 0, "", "", ""
-		profile.Roles = &roles
-	}
-	identity, _ := json.Marshal([]any{mode, profile})
 	_, err = db.Exec("CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY, identity TEXT); INSERT OR IGNORE INTO profile VALUES(1,?)", string(identity))
 	var saved string
 	if err != nil || db.QueryRow("SELECT identity FROM profile WHERE id=1").Scan(&saved) != nil {
@@ -274,7 +281,7 @@ func main() {
 	if saved != string(identity) {
 		migrated := false
 		if dispatch && c.Label == "devloop" {
-			legacy := c
+			legacy := profile
 			legacy.Label = "devloop-dispatch"
 			legacyID, _ := json.Marshal([]any{mode, legacy})
 			if saved == string(legacyID) {

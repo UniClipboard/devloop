@@ -127,7 +127,7 @@ func (b lodyBackend) launch(ctx context.Context, r *Receipt, msg string, repo bo
 	if repo {
 		args = append(args, "--repo", b.Name)
 	}
-	if b.Agent == b.Verifier {
+	if strings.HasSuffix(r.Key, ":verify") {
 		args = append(args, "--mcp-server-ids", "[]")
 	}
 	args = append(args, "--prompt", msg)
@@ -161,15 +161,27 @@ func (b lodyBackend) completed(ctx context.Context, r *Receipt, expected string,
 		Total                  int
 		Entries                []struct{ ID, Role, Text, CompletedAt string }
 	}
-	if !cli(ctx, b.Config, &h, "history", r.SessionID, "--limit", "3") || !h.OK || h.SessionID != r.SessionID || h.WorkspaceID != b.Workspace {
+	limit := "3"
+	if reply != nil {
+		limit = "1"
+	}
+	if !cli(ctx, b.Config, &h, "history", r.SessionID, "--limit", limit) || !h.OK || h.SessionID != r.SessionID || h.WorkspaceID != b.Workspace {
 		return "unknown", "history_unavailable"
 	}
-	// A repair or an operator-selected prior implementation can have earlier turns.
-	if reply != nil && b.Agent != b.Verifier && len(h.Entries) >= 2 && h.Total >= len(h.Entries) {
-		h.Entries = h.Entries[len(h.Entries)-2:]
-		h.HasMore = false
-		h.Total = 2
+	if reply != nil {
+		// Status above binds the latest completed user turn. Only its
+		// final answer is needed for Gate 3.
+		if len(h.Entries) != 1 || h.Entries[0].Role != "assistant" {
+			return "unknown", "answer_unavailable"
+		}
+		r.Updated, _ = time.Parse(time.RFC3339Nano, h.Entries[0].CompletedAt)
+		if r.Updated.IsZero() {
+			return "blocked", "invalid completion time"
+		}
+		*reply = strings.TrimSpace(h.Entries[0].Text)
+		return "passed", ""
 	}
+	// The standalone visibility test still expects one exact exchange.
 	if h.HasMore || h.Total > 2 || len(h.Entries) > 2 {
 		return "blocked", "ambiguous_history"
 	}
@@ -177,20 +189,8 @@ func (b lodyBackend) completed(ctx context.Context, r *Receipt, expected string,
 		return "unknown", "incomplete_history"
 	}
 	u, a := h.Entries[0], h.Entries[1]
-	matchesPrompt := expected == "" || u.Text == expected
-	if r.gatePromptDigest != "" {
-		matchesPrompt = fingerprint(expected+"\x00"+u.Text) == r.gatePromptDigest
-	}
-	if u.ID != r.UserTurnID || u.Role != "user" || !matchesPrompt || a.Role != "assistant" {
+	if u.ID != r.UserTurnID || u.Role != "user" || u.Text != expected || a.Role != "assistant" {
 		return "blocked", "history_mismatch"
-	}
-	if reply != nil {
-		r.Updated, _ = time.Parse(time.RFC3339Nano, a.CompletedAt)
-		if r.Updated.IsZero() {
-			return "blocked", "invalid completion time"
-		}
-		*reply = strings.TrimSpace(a.Text)
-		return "passed", ""
 	}
 	if strings.TrimSpace(a.Text) != "DEVLOOP_OK" {
 		return "failed", "wrong_reply"
@@ -214,8 +214,7 @@ func (b lodyBackend) completed(ctx context.Context, r *Receipt, expected string,
 }
 
 func (b lodyBackend) resumeImplementation(ctx context.Context, previous Receipt, r *Receipt, msg string) bool {
-	var reply string
-	if status, _ := b.completed(ctx, &previous, "", &reply); status != "passed" {
+	if status, ok := b.status(ctx, previous); !ok || !status.finished() || status.LatestUserMsgID != previous.UserTurnID {
 		return false
 	}
 	var next struct {

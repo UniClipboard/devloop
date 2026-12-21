@@ -46,7 +46,7 @@ func (c Config) admitVerification(ctx context.Context, view *snapshot, starting 
 		// its own checkout, where its grant must be checked separately.
 		args = []string{"preflight", "--claim"}
 	}
-	if err != nil || (starting && resource.Run(ctx, home, args, plan) != nil) {
+	if err != nil || (starting && resource.RunAt(ctx, home, c.checkoutDir, args, plan) != nil) {
 		return false
 	}
 	for _, p := range profiles {

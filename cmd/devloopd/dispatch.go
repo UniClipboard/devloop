@@ -29,8 +29,9 @@ Continue authorized steps autonomously. Do not ask about routine implementation 
 - Continue local validation, documentation updates, commits, pushes, PR creation and CI repairs within the approved scope without further confirmation.
 - Renew only the current App-confirmed owner's lease for the same generation as needed without further approval. Confirm renewal with the App.
 Wait for missing required human approval. Wait for required source transfer consent before transferring source. Stop if required ownership, placement or consent cannot be verified, or if no authorized recovery remains.
-Leave independent Gate 3 verification to DevLoop. When required, return the implementation evidence and wait for DevLoop to assign the verifier. A read-only review cannot satisfy this gate.
-Never self-approve, bypass repository gates, merge manually, publish releases or change schedules.` + implementationProof
+For every risk tier, use the standard check request before waiting for PR CI when Gate 2 permits it.
+Leave independent Gate 3 verification to DevLoop. If independent verification is required, report the implementation evidence and end this turn after the App confirms Gate 2. Do not wait for the reviewer or submit an independent verdict. A read-only review cannot satisfy this gate.
+Never self-approve, bypass repository gates, merge manually, publish releases or change schedules.`
 	}
 	if managed {
 		return intro + "After confirming the lease stop. The daemon owns implementation and verification. Never delegate, merge or release."
@@ -200,6 +201,10 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 			t.Phase, t.Reason = "bound", "planning"
 		}
 	case "open":
+		if c.Backend == "orca" && prev == "waiting" {
+			t.Phase, t.Reason = "bound", "awaiting_repository_closure"
+			return t.save(db, path, prev, 0)
+		}
 		if c.Backend == "orca" && t.Mode == "dispatch" && t.Reply && prev == "bound" {
 			return t.watchCI(ctx, db, c, path)
 		}
@@ -215,7 +220,7 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 			return t.save(db, path, prev, 0)
 		}
 		if c.Verifier != "" {
-			reason, err := gateStep(ctx, db, c)
+			reason, err := gateStep(ctx, db, c, nil)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "gate", t.issue, err)
 				return nil

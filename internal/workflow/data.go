@@ -219,7 +219,7 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 		switch cmd {
 		case "gate-status":
 			require(!c.offline, "live repository required")
-			r["title"] = issue["title"]
+			r["title"], r["body"] = issue["title"], issue["body"]
 			return c.gateStatus(n, r)
 		case "status":
 			return r

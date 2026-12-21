@@ -26,51 +26,41 @@ execution profile. Never spend model tokens to check an empty queue.
 
 ## Decision for single-account verification
 
-One human account can use [GitHub Check Runs](gate3.md) and a
-[protected state branch](artifacts.md#protected-state-branch). New issues on
-this path need no DevLoop signing keys. Existing deployments retain their
-current protocols. GitHub authentication and webhook authentication remain
-unchanged.
+The desktop operator trusts one local daemon. It separates the two AI
+contexts and retains their assignment. The same user, Orca installation,
+workspace and model can run both sessions. This assumes trusted local
+processes. A malicious process running as that user can alter the records.
 
 ### Failure cases
 
-- Two requests from one GitHub user carry different session IDs. GitHub
-  authenticates the user. Only the executor and daemon can establish which
-  sessions ran and whether their resources were isolated.
-- A worker can access the daemon's credentials or execution records. A
-  read-only prompt alone cannot prevent self-approval.
-- A candidate changes during verification, a diff segment goes unread,
-  or a previous result arrives after a repair.
-- A status comment is edited or removed. A reader sees a plausible older
-  state after restart. A content digest alone cannot establish freshness.
+- A missing or conflicting assignment could let a session review its own PR.
+- A resumed chat may have new user messages or truncated history.
+- A candidate, lease or required check may change while a review runs.
+- A lost response may cause a second launch or a duplicate transition.
+- Edited history may make stale evidence look current.
 
 ### Authority and evidence
 
-Keep the daemon as the sole scheduler. Before claiming work, check the
-repository policy, available isolated verifier, evidence destination and
-authenticated reporting path. Record a specific blocker before launching
-the implementation if a required capability is missing. Repeat checks
-that depend on the actual candidate when Gate 2 is confirmed.
+Use the daemon as the sole scheduler. Preflight the reporting authority,
+workspace and required resources. Reserve a launch in SQLite before calling
+the executor. Preserve uncertain starts for inspection. Match the saved
+assignment with the confirmed owner, generation, PR, base, head, check
+revision and Gate 2 receipt digest. The assignment identifies the scheduled
+session without attributing individual commits or reading its messages.
 
-Use the persisted launch and completed turn for ordinary dispatch. Match
-repository, issue, generation, revision, PR, base, head and Gate 2 digest.
-Other sessions in the worktree do not invalidate a unique binding. Stop
-on missing or conflicting provenance. Give the new verifier an isolated
-checkout and scratch space. Keep service credentials and records outside
-both workers' access.
+For independent Gate 3, reserve one new reviewer per attempt. Use a fresh
+context and a clean worktree at the candidate head. Give the reviewer the
+issue, plan, verified test results and access to the complete diff. Require
+a scoped result. The daemon checks the final answer, runs authorized
+resource checks and rechecks CI. The App confirms the workflow actor,
+lease owner, Gate 2 actor and report scope before it writes the transition.
+The existing state store protects the confirmed event. The scope digest
+detects a mismatched report. It cannot authenticate a process. Keep human
+visual approval at Gate 4.
+Existing [Check Runs](gate3.md#github-check-runs) deployments remain supported.
 
-For large changes, enumerate the full diff at the pinned commits. Record
-each reviewed range and its digest. Require complete coverage and explicit
-handling of binary changes. Gate 3 checks behavior and evidence for UI
-changes. Gate 4 retains required human visual approval.
-
-The App writer owns transitions. A separate verifier App publishes
-neutral checks. The writer fetches the exact check by ID, validates the
-producer against its own configuration and reconstructs the expected
-scope digest from the request and confirmed history.
-
-A protected branch stores the authoritative history. A fresh reader
-checks the active rules, resolves the branch head, reads the pinned tree
+With the protected branch store, the branch holds the authoritative history.
+A fresh reader checks the active rules, resolves the branch head, reads the pinned tree
 and verifies the event count. A writer supplies the previous blob ID for
 updates. Existing signed prefixes must still verify against their original
 keys. Branch protection and isolation of the writer are deployment
@@ -84,9 +74,9 @@ Run `python3 e2e/independent.py`, `python3 e2e/gates.py` and
 | Scenario | Required observation |
 |---|---|
 | Missing verifier or reporting authority | Zero claims and zero worker launches |
-| Ordinary dispatch, one user, multiple sessions in one worktree | One bound implementation and one fresh isolated verification |
-| UI diff above 48 KiB | Full review recorded and human visual decision pending |
-| Missing range, reused session, wrong producer or moved head | Zero approvals |
+| Same account, model, installation and workspace | One implementation and one new review session |
+| Large text diff with a visual guard | One complete diff and a pending human decision |
+| Reused session, wrong owner, changed CI or moved head | Zero approvals |
 | Duplicate report after restart | Exactly one transition in total |
 | Edited history, missing final event or invalid legacy signature | Fresh reader stops before dispatch |
 

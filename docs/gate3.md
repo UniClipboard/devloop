@@ -1,49 +1,167 @@
-# Independent Gate 3 sessions
+# Independent verification
 
-## Failure cases
+## Trust model
 
-- A second login may be unavailable. A claimed session ID, PR approval or
-  successful CLI launch cannot establish an independent verification.
-- A reply may belong to another machine, profile, turn, task or commit.
-  Lost launch responses and restarts must not duplicate a worker.
-- A stale PR, edited receipt, missing key, wrong signature, replayed revision
-  or failed check must never advance the candidate.
-- An existing verification may have an expired lease and no local worker
-  record. Do not impersonate the original worker or silently accept its work.
+DevLoop trusts the local daemon and its private scheduling database. The goal
+is to give the reviewer fresh context and prevent the implementation session
+from approving its own change. Both sessions can use the same GitHub login,
+OS account, Orca installation, repository and model. A process with access
+to that account can change local state or read files. This design offers
+no security boundary against a malicious local process.
+
+GitHub authenticates the workflow actor. The GitHub App checks the actor's
+current write permission, lease and Gate 2 submission. It records the review in
+the existing workflow history. The App cannot identify which local process
+used the account. Protect the login and the scheduling database. Repository
+policy still controls Gate 1, human Gate 4 decisions and integration.
+
+## Managed Orca verification
+
+1. Use [direct dispatch](orca.md#direct-dispatch). The daemon reserves one
+   issue slot and records the implementation worktree, session and accepted
+   request. The implementation session follows the approved plan, publishes
+   the PR and submits the standard Gate 2 `check` request with `--wait`.
+   It ends the turn after App confirmation.
+2. The daemon observes the completed request and reads the App's confirmed
+   Gate 2 event. It binds the owner, lease generation, PR, base, head,
+   check revision and receipt digest to the saved session and request.
+   It saves this assignment even while CI is pending. No implementation
+   reply format, chat history or continued catalog visibility is required.
+3. The daemon checks the current PR, lease, required CI and resources. For
+   independent review it reserves one new chat in a clean worktree at the
+   confirmed head. It skips setup and supplies no parent. A reused
+   implementation session stops the launch before the review prompt.
+4. The reviewer receives the issue, approved plan, verified Gate 2 results,
+   passed CI check names and the Git command for the complete change.
+   It inspects the code and tests using read-only operations. It returns
+   one JSON object with string fields `head`, `base`, `result`, `checks`
+   and `findings`. It must report incomplete coverage as `blocked`.
+   The daemon checks the accepted request, worktree identity, clean Git
+   status and final answer. Earlier messages can be truncated.
+5. For a pass, the daemon executes the required Gate 3 resource commands on
+   fresh snapshots. It rechecks the candidate and CI before submission. The
+   writer checks the actor, distinct session hashes, scope, PR, lease and
+   required checks. Only an App-confirmed `verify` moves the task to
+   `in-review`. A required human decision stays pending.
+
+The assignment identifies which session the daemon scheduled. It does not
+establish authorship of every commit. A new check needs a fresh review.
+A lease renewal preserves the assignment. Direct intake starts at revision
+zero and binds the first lease generation. A takeover or a new claim needs
+an assignment for the new generation. A `ci_only` policy without an
+independent review requirement keeps its existing path without a reviewer.
+
+## Local setup
+
+Use the same authenticated GitHub CLI account for implementation and
+submission. The trusted [writer workflow](../examples/workflows/devloop.yml)
+uses its existing GitHub App. Direct Orca dispatch needs no extra account,
+signing service or Gate 3 key pair.
+
+Use a profile like this in the private DevLoop directory. Replace the
+synthetic fields with the selected repository and local executor.
+
+```json
+{
+  "Backend": "orca",
+  "Repository": 202,
+  "Name": "example-org/demo",
+  "Operator": 123,
+  "Label": "devloop",
+  "Machine": "local",
+  "Workspace": "local-repo-id",
+  "Agent": "codex",
+  "CLI": ["/opt/example/bin/orca"]
+}
+```
+
+Direct Orca dispatch uses the configured CLI, workspace and agent
+by default. Existing explicit `Verifier`, `Agents.verifier`, `OrcaVerifier.CLI`
+and `OrcaVerifier.Workspace` overrides remain available. Keep both commit
+objects in the local repository. Use a matching origin. The daemon resolves
+Git operations from the main worktree even when `devloop start` runs outside
+Git. A custom `.devloop/prompts/verifier.md` must include `{{default}}` once.
+Keep the rendered prompt below 128 KiB. The patch stays in the repository.
+The daemon streams the patch into a SHA-256 digest for the receipt.
+
+For a matching Gate 3 resource profile, supply `resources.toml` next to the
+worker profile. Add trusted argument arrays under `OrcaVerifier.Commands`.
+For example, a synthetic profile named `sample` could use this fragment.
+
+```json
+{"OrcaVerifier":{"Commands":{"sample":["/usr/bin/grep","-q","^hello$","sample.txt"]}}}
+```
+
+The daemon checks placement and source transfer permission for the actual
+clone. Unmatched profiles need no commands or resource receipt. Keep the
+[workflow state keys](artifacts.md#deploy-signed-state-readers) in place.
+Direct Orca dispatch reads a signed compact log or the
+[protected state branch](artifacts.md#protected-state-branch).
+
+## Single-issue mode and Lody
+
+For a single issue, set `Issue` and omit `Operator`, relay, hook and
+installation fields. Use the same database from implementation through
+verification. Start from a matching checkout. A Lody profile omits
+`Backend` and uses its installed CLI, workspace and machine. Lody dispatch
+uses `Verifier` to select managed gates. The verifier may use the same agent
+configuration. Its session receives no parent or MCP servers.
+
+**These commands can start billable sessions and publish evidence.** Select
+a test workspace and repository before running them.
+
+```sh
+PRIVATE_DIR="${DEVLOOP_HOME:-$HOME/.config/devloop}"
+devloop --repo example-org/demo gate-status 17
+devloopd -config "$PRIVATE_DIR/issue.json" -state "$PRIVATE_DIR/issue.sqlite" \
+  -report "$PRIVATE_DIR/issue-report.json" gates
+```
+
+Single-issue mode exits 0 at `in-review`, 3 on other stops, 4 at the polling
+deadline and 2 on configuration or report errors. For `ci_unresolved`, read
+`gate-status` and check `ci_blocker`. A null `required_checks` means that
+CI has not passed. An empty array means no required checks apply. Resume with
+the same database when CI passes.
+
+## Evidence and recovery
+
+The `session_proof` report contains the hashes of the implementation
+session, review session and review request. Its `scope` digest covers those
+hashes, repository, issue, revision, lease generation, PR, base, head,
+both receipt digests and result. Anyone with those values can calculate
+the digest. GitHub supplies the authenticated actor. Only a confirmed App
+event counts. Never publish transcripts or the private database.
+
+| Observation | Action |
+| --- | --- |
+| Pending or failed required CI | Wait for the final result or use the existing [repair path](orca.md#required-ci-failures-in-direct-dispatch). |
+| Expired lease | Renew with the current owner and confirm the generation. |
+| Missing assignment or conflicting Gate 2 | Inspect the original database and App event. Repair and submit fresh evidence if needed. Do not import session IDs from chat. |
+| Moved head or base | Check the new candidate and submit fresh Gate 2 evidence. |
+| Interrupted launch | Reuse the original reservation. Inspect uncertain mutations before any retry. |
+| Failed review | Record the failed receipt with `repair`. Preserve `first_failure` and the approved plan. |
+| Blocked review | Record non-passing evidence. Resolve the blocker. Set `DEVLOOP_RETRY_REVISION=ISSUE:REVISION` for one fresh attempt, then clear it. |
+| Unconfirmed submission | Read App history and the original request ID before retrying. |
+
+Back up the database and upgrade the trusted writer and local binaries
+together. Keep the original worker profile and database. Remove obsolete
+Gate 3 key settings from the service and workflow. Confirmed historical
+events remain replayable. New requests with a legacy signature or mixed
+report formats are rejected. The daemon rejects retired `Roles` profiles and
+session imports. Stop old role processes separately. Never run two
+dispatchers for the same issue.
 
 ## GitHub Check Runs
 
-Use a dedicated GitHub App with Checks write access to the selected
-repository. Reserve it for the daemon. Keep the transition App and its
-credentials separate. A user token, the default Actions token and a
-shared CI App are unsuitable. Never expose the installation token, its
-file or the service database to either agent or to candidate commands.
-
-1. Set the repository variable `DEVLOOP_CHECK_APP_ID` to the verifier
-   App's numeric ID. Pass the variable to the writer as shown in
-   `examples/workflows/devloop.yml`. Give the writer Checks read access.
-2. Set the same ID in the daemon environment. Set
-   `DEVLOOP_CHECK_TOKEN_FILE` to an absolute private file containing a
-   short-lived installation token. Use the installation's credential
-   manager to rotate the token before expiry. The daemon reopens the
-   file for each publication. Leave `DEVLOOP_GATE_KEY` unset.
-3. Configure the isolated profiles below. Run from a trusted service
-   clone. Give the daemon's normal GitHub CLI identity access to repository
-   metadata, Actions variables, evidence and workflow dispatch. For new
-   issues without state signing keys, select the
-   [protected state branch](artifacts.md#protected-state-branch).
-4. On managed admission, expect a neutral availability check on the
-   default branch. A missing verifier catalog, resource configuration
-   or publication authority stops admission. Recheck clone grants and
-   resource placement against the planned paths before acquisition.
-5. The service publishes a neutral evidence check on the candidate head.
-   Its external ID binds the versioned scope from the evidence section.
-   The writer fetches the check independently. Only a confirmed App
-   transition advances the issue. A neutral check never grants approval.
-
-Declare the neutral report as an advisory check in the repository policy.
-Replace the synthetic slug with the verifier App slug. Keep all required
-build and test checks in the branch rules.
+Existing deployments can keep the optional Check Runs reporting path.
+Set `DEVLOOP_CHECK_APP_ID` in the repository and daemon. Set
+`DEVLOOP_CHECK_TOKEN_FILE` to a private, rotating installation token file
+for the local daemon. The verifier App needs Checks write. When the writer
+has a configured verifier App, a managed report requires its Check Run.
+The workflow App needs Checks read and must have a different App ID.
+A neutral availability check verifies publication access before admission.
+The writer fetches the evidence check by ID and validates its producer,
+head and scope digest. Keep these checks advisory.
 
 ```yaml
 ci:
@@ -54,187 +172,21 @@ ci:
       app_slug: example-verifier
 ```
 
-Run `python3 e2e/independent.py` for offline acceptance. Inspect the
-receipt for preflight blockers, byte coverage and the human decision.
-The fixture uses real Git worktrees and synthetic GitHub and Orca CLIs.
+## Offline acceptance
 
-## Legacy signing deployment
+Run the following commands from the repository root with Go, Python, Git
+and OpenSSL with Ed25519 support.
 
-This is opt-in. Keep the account-based path for repositories without a
-signer. Use the reviewed Go writer, CLI and daemon together. The original
-repository launcher and its workflow require a separate integration and
-hosted rehearsal. Never run two dispatchers on the same issue.
-
-1. Use a trusted service account and a dedicated clean Git clone of the
-   selected repository as the service working directory. Configure Git
-   identity, origin, the actual DEFAULT_BRANCH and the App identity from
-   [Actions](actions.md). The service needs read access, evidence branch
-   push and workflow dispatch as a repository writer. It needs no App key
-   or merge credential. Keep the clone, SQLite file and key inaccessible
-   to the execution agents. Never run PR code on the signer.
-2. Generate one Ed25519 key per repository outside the checkout. Keep the
-   private PKCS8 file on the service host. Set the repository Actions
-   variable DEVLOOP_GATE_PUBLIC_KEY to the entire public PEM including
-   line breaks, and pass `DEVLOOP_GATE_PUBLIC_KEY: ${{ vars.DEVLOOP_GATE_PUBLIC_KEY }}`
-   in the transition workflow `env` (GitHub composite actions cannot evaluate
-   the `vars` context directly). Pin the reviewed action on the trusted
-   default branch.
-
-   ```sh
-   umask 077
-   openssl genpkey -algorithm ED25519 -out "$PRIVATE_DIR/gate.pem"
-   openssl pkey -in "$PRIVATE_DIR/gate.pem" -pubout -out "$PRIVATE_DIR/public.pem"
-   export DEVLOOP_GATE_KEY="$PRIVATE_DIR/gate.pem"
-   ```
-
-3. Select a dedicated Lody workspace, machine and agent configurations.
-   Set Agent to the implementation profile. Set Verifier to a different
-   profile with enforced read-only access to source, isolated scratch space
-   for builds and no repository write credentials. The verifier receives
-   no parent and no MCP servers. Provision access to the exact PR head in
-   an isolated checkout. Check this isolation in a live rehearsal before
-   enabling automation. A profile ID cannot prove filesystem permissions.
-4. For new dispatches add Verifier to a fresh [dispatch](dispatch.md)
-   profile. Drain existing admissions before changing profiles. The
-   coordinator handles planning, required approval and claim. It stops
-   after the confirmed lease. The service launches the implementation,
-   checks its completed turn against the confirmed Gate 2 digest and
-   launches a fresh verifier for each new check. A repair reuses the
-   managed implementation session within the same generation.
-5. For one existing issue, select a separate service profile as below.
-   Omit relay, operator, installation and hook fields. Set CLI to the
-   absolute executable and any fixed arguments. Run outside Lody.
-   This command can start billable agents and write evidence and requests.
-
-   ```json
-   {"Repository":42,"Name":"example/project","Issue":17,"Label":"devloop",
-    "Workspace":"test-workspace","Machine":"test-machine","Agent":"implementer",
-    "Verifier":"read-only","CLI":["/opt/bin/lody"]}
-   ```
-
-   ```sh
-   devloop --repo example/project gate-status 17
-   devloopd -config "$PRIVATE_DIR/issue.json" -state "$PRIVATE_DIR/issue.sqlite" \
-     -report "$PRIVATE_DIR/issue-report.json" gates
-   ```
-
-## Existing verifying tasks
-
-Read the confirmed history and current PR first. When the candidate still
-matches, the daemon checks the stored Gate 2 blob and digest. An expired
-lease alone does not require a takeover for verify. An implementation
-launch requires a current lease and the owner's GitHub identity.
-
-For a missing local record, the operator may pin DEVLOOP_LEGACY_SESSION
-and DEVLOOP_LEGACY_TURN to a known implementation session and its latest
-handled user turn in single-issue mode. The service checks Lody identity,
-completion and the historical assistant reply. The reply must predate or
-coincide with the App check and contain the repository, issue reference,
-full head and Gate 2 SHA-256. A newly requested reply is ineligible.
-Keep these pins private. Never import IDs from a PR or issue comment.
-
-If the source is missing, ambiguous or mismatched, or the PR head or base
-has moved, inspect the repair_required report. No pass is recorded.
-Use the existing repair action at the latest revision and generation.
-For example, after confirming those values and the reason, save this
-request and run `devloop --repo example/project request 17 repair.json --wait`.
-
-```json
-{"v":1,"id":"restore-source-12","revision":12,"action":"repair",
- "data":{"generation":2,"problem":"Unconfirmed implementation provenance"}}
+```sh
+python3 e2e/independent.py
+python3 e2e/gates.py
+python3 e2e/orca_ci.py
+python3 e2e/gate4.py
 ```
 
-Clear legacy pins and run gates again after confirming ownership. Renew
-an expired lease through the existing owner procedure. Repair retains
-Gate 1 and marks later observations stale. Repeated repairs can escalate
-to planning under the existing policy. Never edit App history.
-
-## Evidence and recovery
-
-The legacy service signs the versioned repository, issue, revision, generation,
-PR, base, head, Gate 2 and Gate 3 digests, verdict and hashed session and
-verifier turn IDs. Only the writer validates new signatures. Confirmed
-App history replays without the current public key. Key rotation affects
-new admissions. Protect the writer, agent profiles and signer separately.
-
-- Passed verification submits verify and waits for App confirmation.
-  Gate 4 remains separate. L3 still requires manual integration.
-- Failed verification submits repair with the failed receipt in one
-  transition. Inspect first_failure and the evidence branch.
-- Blocked verification records non-passing evidence and stays verifying.
-  Resolve the cause, then set DEVLOOP_RETRY_REVISION to ISSUE:REVISION
-  for one fresh attempt. Clear it afterwards.
-- Inspect uncertain starts in the private SQLite gate_sessions table and
-  Lody before recovery. Preserve the database across restarts. Inspect
-  workflow history before retrying an unconfirmed submission.
-- Single-issue mode exits 0 at in-review, 3 on other stops, 4 at the
-  polling deadline and 2 on configuration or report errors.
-
-## Acceptance
-
-Run `python3 e2e/gates.py` with Go, Python, Git and OpenSSL supporting
-Ed25519. Inspect the printed receipt and binary hashes. The scenario
-uses real Git, the compiled service, CLI, writer and integration commands
-with simulated GitHub and Lody transports. It exercises a same-account
-L2 merge, rejection paths, blocked retry, repair, restart and a historical
-L3 candidate with an expired lease. No live session or hosted workflow
-is exercised. Next, rehearse in an explicitly selected test repository
-and workspace. Verify actual source isolation, session completion, the
-App event and manual L3 integration separately.
-
-## Managed Orca verification
-
-Use direct Orca dispatch or a single issue in `gates` mode. Keep the service
-profile, reporting credential, resource policy and state outside agent
-checkouts. Use the Check Run configuration above or the legacy signer.
-Read the repository ID and the corresponding Actions variable through
-`gh api`. A mismatch stops verification.
-
-Add these fields to the dispatch or single-issue profile. The command is an example
-for a synthetic text fixture. Supply trusted commands for each required Gate 3
-profile and a service-owned `resources.toml` beside the profile.
-
-```json
-{
-  "Verifier": "codex",
-  "OrcaVerifier": {
-    "CLI": "/opt/bin/orca",
-    "Workspace": "isolated-verifier-repository-id",
-    "Commands": {"sample": ["/usr/bin/grep", "-q", "^hello$", "sample.txt"]}
-  }
-}
-```
-
-Use a dedicated local Orca installation with an isolated read-only verifier
-profile. Provision the exact candidate object in its repository and both
-commits in the service clone. The service creates a fresh worktree at the
-candidate, skips setup and checks the catalog, Git status, role, session,
-request and complete two-message history. The agent reviews the plan and
-text diff without tools. Each range contains at most 48,000 bytes. Each
-range has a fresh session, a digest and a durable reservation. A custom
-verifier prompt must include `{{default}}`. All ranges must pass. Binary or
-invalid UTF-8 diffs and missing plans for matched resource profiles stop verification. For UI
-changes requiring media, configure human Gate 4 approval. The repository
-checks the uploaded media and the human evaluates visual quality.
-Keep the standard implementation settings for Lody. For Orca implementation
-use a separate local repository ID and agent with the Orca backend.
-
-The operator must enforce OS isolation. A local CLI and different chat IDs
-cannot prove credential or filesystem separation. Do not enable this profile
-if either agent can read the key, alter service state or control the other
-agent. Run candidate code only on isolated authorized resources. Keep the
-signer free of candidate code execution. Protect the resource controller,
-command dependencies and repository grants from candidate writes.
-
-The Orca path requires an active lease, matching owner and candidate author,
-a completed implementation turn for the current generation and a matching
-Gate 2 digest. Direct dispatch uses the bound intake record in the same
-SQLite database after required CI checks pass. The final line must match
-`DEVLOOP_IMPLEMENTED OWNER GENERATION PR HEAD SHA256`. The daemon checks
-the worktree, session, request and full prompt history again before
-publication. It rejects legacy pins, duplicate IDs and unrelated turns. Follow the authorized repair path if provenance is missing. A pass
-requires a fresh controller run for every matched Gate 3 profile. With no matching Gate 3 profile, the service requires completed required CI on the same candidate and independent review of every range. It omits the resource receipt. The service checks
-both turns again and rechecks the App snapshot before publication. A failed
-resource run leaves the candidate unverified. Restart with the same state
-to reuse the managed turn and run fresh checks. Inspect ambiguous launches
-manually. Never change the database to manufacture a binding.
+Inspect the printed receipts in `artifacts/e2e`. The scenarios use real
+Git, SQLite, compiled binaries and simulated transports. They cover two
+sessions under one account, inaccessible implementation history, a large
+diff, restart, reused session rejection, changed CI, resource receipts,
+blocked retry, repair and pending human approval. Live executor behavior
+and hosted permissions need an [opt-in rehearsal](orca.md#single-issue-verification-rehearsal).

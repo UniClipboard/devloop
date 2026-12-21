@@ -14,6 +14,19 @@ import (
 	"github.com/UniClipboard/devloop/internal/attestation"
 )
 
+func (c *Config) configureCheckRuns() error {
+	id, token := os.Getenv("DEVLOOP_CHECK_APP_ID"), os.Getenv("DEVLOOP_CHECK_TOKEN_FILE")
+	if id == "" && token == "" {
+		return nil
+	}
+	app, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || app <= 0 || id == os.Getenv("DEVLOOP_APP_ID") || token == "" {
+		return errors.New("invalid verifier App configuration")
+	}
+	c.checkApp = app
+	return nil
+}
+
 // Only gh publishing a service check receives the installation token.
 // Reopen the operator-managed file on every call to support token rotation.
 func (c Config) publishCheck(ctx context.Context, name, head, scope string) (int64, error) {
@@ -39,12 +52,12 @@ func (c Config) publishCheck(ctx context.Context, name, head, scope string) (int
 func (c Config) checkAuthority(ctx context.Context) bool {
 	var variable struct{ Value string }
 	raw, err := exec.CommandContext(ctx, "gh", "api", "repos/"+c.Name+"/actions/variables/DEVLOOP_CHECK_APP_ID").Output()
-	return err == nil && json.Unmarshal(raw, &variable) == nil && variable.Value == strconv.FormatInt(c.checkApp, 10) && repositoryAccess(ctx, c, false)
+	return err == nil && json.Unmarshal(raw, &variable) == nil && variable.Value == strconv.FormatInt(c.checkApp, 10) && repositoryAccess(ctx, c)
 }
 
 // Only managed intake runs this probe. A neutral check has no gate authority.
 func (c Config) verificationPreflight(ctx context.Context, offer intakeOffer) string {
-	if !authorizedReview(ctx, c) || c.checkApp == 0 && !trustedReviewKey(c) {
+	if !authorizedReview(ctx, c) {
 		return "reporting_authority_unavailable"
 	}
 	review := c

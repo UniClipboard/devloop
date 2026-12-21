@@ -144,18 +144,29 @@ func checkName(row object) string {
 	return str(row["context"])
 }
 func (c *client) required(checks []object) {
+	_, problem := c.requiredCheckStatus(checks)
+	require(problem == "", problem)
+}
+func (c *client) requiredCheckStatus(checks []object) ([]string, string) {
+	names := []string{}
 	seen := map[string]bool{}
 	for _, r := range checks {
 		if r["isRequired"] == false {
 			continue
 		}
 		name := checkName(r)
-		require(r["isRequired"] == true && name != "" && !seen[name] && passed(r), "checks unresolved")
+		if r["isRequired"] != true || name == "" || seen[name] || !passed(r) {
+			return nil, "checks unresolved"
+		}
 		seen[name] = true
+		names = append(names, name)
 	}
 	for _, name := range c.requiredNames() {
-		require(seen[name], "required checks missing")
+		if !seen[name] {
+			return nil, "required checks missing"
+		}
 	}
+	return sorted(names), ""
 }
 func (c *client) evaluateCandidate(s object) (policy.EvalResult, object) {
 	k := obj(s["candidate"])

@@ -25,6 +25,8 @@ def sha(s):
 
 
 def gh(a):
+    # The mock API serves repository blobs even when the launcher runs outside Git.
+    os.chdir(root / "source")
     path = a[-1]
     case = os.getenv("CASE")
     if a[:2] == ["workflow", "run"]:
@@ -80,6 +82,8 @@ def gh(a):
         v.update(locked=True)
     if path == f"repos/{repo}":
         v.update(archived=False)
+        if case == "wrong-repository":
+            v["id"] = 10
     if path.endswith("/pulls/2"):
         v.update(number=2, state="closed" if case == "closed" else "open", merged=False)
         v["base"].update(sha=os.environ["BASE"], repo=dict(id=9))
@@ -117,7 +121,7 @@ def gh(a):
         if case in ("green", "absent-green", "duplicate-green"):
             for job in jobs:
                 job["conclusion"] = "SUCCESS"
-        if case == "pending":
+        if case == "pending" or (root / "ci-regression").exists():
             jobs[1].update(status="QUEUED", conclusion=None)
         if case == "cancelled":
             jobs[1]["conclusion"] = "CANCELLED"
@@ -138,20 +142,8 @@ def orca(a):
     case = (root / "case").read_text()
     op = a[1]
     if op == "read":
-        assert a[2] == "orca_session_id:" + sid
-        if case == "planner":
-            chat["entries"][-1]["text"] = "Plan only"
-        if case == "missing-session":
-            sys.exit(1)
-        return dict(
-            orcaSessionId=sid,
-            agent="codex",
-            kind="chat",
-            source="chat",
-            state="running" if case == "busy" else "done",
-            limited=False,
-            entries=chat["entries"],
-        )
+        (root / "history-read").touch()
+        raise AssertionError("CI must use the saved assignment")
     if a[0] == "worktree":
         return dict(
             totalCount=1,
@@ -170,6 +162,8 @@ def orca(a):
             ],
         )
     if op == "list":
+        if case == "missing-session":
+            sys.exit(1)
         return dict(
             truncated=False,
             agents=[dict(orcaSessionId="unrelated", agent="codex",kind="chat", hostId="local",worktreeId=tree,state="done"),
@@ -179,7 +173,7 @@ def orca(a):
                     kind="chat",
                     hostId="local",
                     worktreeId=tree,
-                    state="done",
+                    state="working" if case == "busy" else "done",
                 )
             ],
         )
@@ -195,6 +189,7 @@ def orca(a):
         )
     assert op == "send" and a[2] == "orca_session_id:" + sid
     msg = a[3]
+    assert "DEVLOOP_IMPLEMENTED" not in msg
     assert (
         all(
             x in msg
@@ -229,7 +224,8 @@ def orca(a):
 
 
 def exercise(
-    home, work, env, state, git, cli, *, level="L2", independent=False, review=None
+    home, work, env, state, git, cli, *, level="L2", independent=False, review=None,
+    profile_match=True,
 ):
     from statelog import gen_rsa_pkcs1, make_policy
 
@@ -252,6 +248,7 @@ def exercise(
     )
     if independent:
         policy = policy.replace("mode: ci_only", "mode: independent")
+    if independent and profile_match:
         policy += """
 verification:
   profiles:
@@ -318,7 +315,7 @@ ci:
     for f in ["gh", "fake-orca"]:
         shutil.copyfile(__file__, home / f)
         (home / f).chmod(0o700)
-    state.write_text(json.dumps(dict(json.loads(state.read_text()), locked=False)))
+    state.write_text(json.dumps(dict(json.loads(state.read_text()), locked=False, body="Export every selected row.")))
 
     def event(action, **data):
         nonlocal rev
@@ -341,6 +338,7 @@ ci:
                     environment="fixture",
                     execution="cli",
                     harness="git",
+                    checks="CSV round-trip passed",
                 )
             )
         )
@@ -400,13 +398,14 @@ ci:
                 dict(
                     role="assistant",
                     kind="message",
-                    text=f"DEVLOOP_IMPLEMENTED worker 1 2 {chat['head']} {obs['sha256']}",
+                    text="Finished. Private implementation notes.",
                 ),
             ]
         )
         (home / "chat").write_text(json.dumps(chat))
 
     candidate("implement")
+    initial_head = chat["head"]
     if review:
         return review(home, work, env, state, cli)
     first_status = cli("ci-status", "1")
@@ -570,6 +569,7 @@ ci:
             )
         )
         print(case, trace[-1]["reason"], flush=True)
+        assert not (home / "history-read").exists()
         assert len(lines("requests")) == requests and len(lines("sends")) == sends
         return current
 
@@ -593,12 +593,11 @@ ci:
         closed="pr_closed",
         stale="candidate_changed",
         hold="held_or_inconsistent",
-        planner="implementer_unconfirmed",
-        busy="session_busy",
+        busy="identity_unconfirmed",
         tree="identity_unconfirmed",
     ).items():
         poll(case, reason, 0, 0)
-    poll("missing-session", "session_unconfirmed", 0, 0)
+    poll("missing-session", "identity_unconfirmed", 0, 0)
     before = state.read_text()
     poll("hold-after", "held_or_inconsistent", 1, 0)
     for j in range(1, 4):
@@ -617,7 +616,7 @@ ci:
     db.execute("update intake set receipt=?", (json.dumps(receipt),))
     db.commit()
     first = chat["entries"][:2]
-    chat.update(head=first[1]["text"].split()[-2], entries=first)
+    chat.update(head=initial_head, entries=first)
     env["HEAD_SHA"] = chat["head"]
     (home / "chat").write_text(json.dumps(chat))
     time.sleep(max(0, expires - time.time() + 1))
@@ -634,6 +633,7 @@ import ("net/http";"os";"strings";"io")
 type fakeGitHub struct{}
 func(fakeGitHub) RoundTrip(r *http.Request)(*http.Response,error){
  body:="[]"
+ if strings.HasSuffix(r.URL.Path,"/repos/example/project"){body=`{"id":9,"full_name":"example/project","archived":false}`}
  if strings.HasSuffix(r.URL.Path,"/issues/1"){body=`{"repository_url":"https://api.github.com/repos/example/project","number":1,"state":"open","labels":[{"name":"devloop"}]}`}
  if strings.HasSuffix(r.URL.Path,"/issues/1/events"){body=`[{"id":3,"event":"labeled","label":{"name":"devloop"},"actor":{"type":"User","id":1},"created_at":"2026-12-16T02:00:00Z"}]`}
  if os.Getenv("REVIEW_LABEL")!=""{body=strings.ReplaceAll(body,`"name":"devloop"}`,`"name":"devloop"},{"name":"status:in-review"}`)}

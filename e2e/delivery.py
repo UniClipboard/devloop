@@ -31,9 +31,6 @@ def transport(a):
 
         if (directory / "check-app").exists():
             env["DEVLOOP_CHECK_APP_ID"] = "77"
-        public = directory / "public.pem"
-        if public.exists():
-            env["DEVLOOP_GATE_PUBLIC_KEY"] = public.read_text()
 
         def action(name):
             return json.loads(
@@ -197,8 +194,6 @@ def transport(a):
     path = a[-1]
     if path == f"repos/{repo}":
         return dict(default_branch="main", id=9, full_name=repo)
-    if path == f"repos/{repo}/actions/variables/DEVLOOP_GATE_PUBLIC_KEY":
-        return dict(value=(directory / "public.pem").read_text())
     if path.startswith(f"repos/{repo}/contents/.devloop/prompts/"):
         role = directory / Path(path).name
         if not role.exists():

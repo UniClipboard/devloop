@@ -22,13 +22,14 @@
 
 ## Deployment contract
 
-Run one daemon per repository. Give each its own scope, secrets,
-service directory, database, reports and configured Lody target. The capacity
-limit applies per process. Size the combined limits for the host.
-For [managed Gate 3](gate3.md), the service takes over worker launches
-after claim and uses a dedicated evidence clone. The coordinator-only
-instructions below apply when Verifier is unset.
-The repository owns claim,
+Run one daemon per repository. Give each its own scope, secrets, directory,
+database and reports. The capacity limit applies per process. Size the
+combined limits for the host. See [managed Gate 3](gate3.md) for setup.
+Orca dispatch keeps implementation in the assigned session and launches a
+new reviewer when Gate 3 requires an independent review. The reviewer
+inherits the local Orca profile. The writer authenticates the lease owner's
+GitHub login. In managed Lody dispatch, the coordinator stops
+after claim and the daemon schedules both sessions. The repository owns
 planning, implementation, verification, merge and release policy.
 
 **GitHub is the workflow bus; a webhook relay (and Cloudflare) is optional.**
@@ -143,13 +144,11 @@ Work on {{repo}}#{{issue}}.
 Run the repository's end-to-end scenario and attach its receipt to the PR.
 ```
 
-Each nonblank file replaces the entire prompt for its role. DevLoop preserves
-whitespace and adds no instructions. Include `{{default}}` once if you want
-the built-in instructions at that position. The daemon still checks gate
-responses, so specify the required response format in a custom prompt or
-refer to the repository's instructions. Only `{{repo}}`, `{{issue}}` and
-`{{default}}` expand. The daemon performs a single literal substitution pass.
-An independently delegated worker outside daemon control receives instructions
+A nonblank template replaces the role prompt. Include `{{default}}` once to
+preserve the built-in instructions. An Orca verifier template must include
+it so the reviewer receives the complete scope and output format. Only
+`{{repo}}`, `{{issue}}` and `{{default}}` expand. The daemon uses one literal
+substitution pass. A worker outside daemon control receives instructions
 from its coordinator.
 
 The daemon uses `gh api` with the GitHub Contents API and no ref override.
@@ -158,11 +157,9 @@ for that role. GitHub can also return 404 for inaccessible private content.
 Other read errors, invalid UTF-8, NUL bytes, repeated `{{default}}` markers and
 files over 16 KiB stop launch before reservation. Check `prompt_unavailable`
 for dispatch or `inspection_required` for standalone gates. Correct the file
-or access and retry. For customized Lody gate turns the local database
-retains a digest of the built-in and sent prompts so history checks survive
-template edits and restarts. Orca rechecks the rendered prompt against its
-reservation. Keep templates stable during managed Orca attempts and start
-recovery. A changed prompt can block the attempt until it matches again.
+or access and retry. An existing implementation assignment survives template
+changes. Orca checks the rendered review prompt against its reservation
+during recovery. Keep review templates stable until the attempt completes.
 
 Run `python3 e2e/run.py` to check full replacement and default fallback.
 Run `python3 e2e/gates.py` to check invalid input, role selection, restart,
@@ -318,7 +315,7 @@ state and report paths as the dispatcher with matching sibling binaries.
 devloopd -config worker.json -state intake.sqlite -report status.json -stop-issue 42 dispatch
 ```
 
-The SQLite UI stop action uses the same checks. Success records a local
+A successful command records a local
 `stopped` / `cancelled` receipt and retains the deduplication key. Lody sends
 no interrupt. [Orca cancellation](orca.md#cancel-a-withdrawn-enrollment)
 can steer a verified running chat and waits for completion evidence.
@@ -327,4 +324,4 @@ original receipt. Remote observations and the local commit are separate.
 Repeat the command to regenerate the issue report after a report write failure.
 
 Run `python3 e2e/cancel.py` and inspect `artifacts/e2e/cancel-*/receipt.json`
-for restart, duplicate requests, contention and rejected withdrawals.
+for restart, duplicate requests, profile changes, contention and rejected withdrawals.

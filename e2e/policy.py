@@ -609,20 +609,6 @@ ci:
                 )
             )
         )
-        # Generate Ed25519 key for devloopd gates
-        key = home / "gate.pem"
-        subprocess.run(
-            ["openssl", "genpkey", "-algorithm", "ED25519", "-out", key],
-            check=True,
-            capture_output=True,
-        )
-        subprocess.run(
-            ["openssl", "pkey", "-in", key, "-pubout", "-out", home / "public.pem"],
-            check=True,
-            capture_output=True,
-        )
-        env["DEVLOOP_GATE_KEY"] = str(key)
-        env["DEVLOOP_GATE_PUBLIC_KEY"] = (home / "public.pem").read_text()
         env.pop("LODY_SESSION_ID", None)
 
         # Copy fake Lody helper supporting custom tier agent IDs (flash-agent / readonly)
@@ -647,9 +633,9 @@ resp = dict(ok=True, sessionId=sid, userTurnId=turn, agentConfigId=agent, worksp
 if op == "status":
     resp.update(workspace=dict(id="workspace"), agent=dict(agentConfigId=agent), latestUserMsgId=turn, lastHandledUserMsgId=turn)
 if op == "history":
-    reply = Path("resource.reply" if agent == "readonly" else "impl.reply").read_text()
-    resp.update(total=2, entries=[
-        dict(role="user", id=turn, text=Path(sid + ".prompt").read_text()),
+    assert agent == "readonly" and args[args.index("--limit") + 1] == "1"
+    reply = Path("resource.reply").read_text()
+    resp.update(total=2, hasMore=True, entries=[
         dict(role="assistant", text=reply, completedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())),
     ])
 print(json.dumps(resp))
@@ -703,7 +689,6 @@ print(json.dumps(resp))
         )))
         obs2 = cli("receipts", "1", str(g2file))[0]
         req("chk3", 3, "check", dict(generation=1, outcome="docs", pr=2, head=env["HEAD_SHA"], base=env["BASE"], evidence=obs2))
-        (work / "impl.reply").write_text(f"example/project issue #1 generation 1 {env['HEAD_SHA']} {obs2['sha256']}")
 
         # Step 2: verifying -> L0 has gate3.mode=ci_only -> advances straight to in-review with 0 Verifier launches!
         p2 = subprocess.run(
@@ -747,7 +732,6 @@ print(json.dumps(resp))
         )
         assert launch.returncode == 4, (launch.returncode, launch.stderr)
         req("mchk3", 3, "check", dict(generation=1, outcome="ios", pr=2, head=env["HEAD_SHA"], base=env["BASE"], evidence=obs2))
-        (work / "impl.reply").write_text(f"example/project issue #1 generation 1 {env['HEAD_SHA']} {obs2['sha256']}")
 
         # Verifying with failing ios-simulator probe -> must stop with capability_unavailable and 0 readonly launches!
         p3 = subprocess.run(

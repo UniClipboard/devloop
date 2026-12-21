@@ -22,7 +22,8 @@ def fake(args):
             "--parent" not in args
             and args[args.index("--repo") + 1] == os.environ["GITHUB_REPOSITORY"]
         )
-        assert args[args.index("--title") + 1] == "#1 [Export [CSV] $HOME]"
+        title = json.loads((Path.cwd().parent / "issue.json").read_text())["title"]
+        assert args[args.index("--title") + 1] == f"#1 [{title}]"
         agent = args[args.index("--agent-config") + 1]
         if agent == "readonly":
             assert args[args.index("--mcp-server-ids") + 1] == "[]"
@@ -53,24 +54,17 @@ def fake(args):
             lastHandledUserMsgId=turn,
         )
     if op == "history":
-        reply = Path(agent + ".reply").read_text()
+        assert agent == "readonly", "the daemon must not read implementation history"
+        assert args[args.index("--limit") + 1] == "1"
         response.update(
-            total=2,
+            total=120,
+            hasMore=True,
             entries=[
                 dict(
-                    role="user",
-                    id=turn,
-                    text=Path(
-                        "resumed" if turn.startswith("resumed-") else sid + ".prompt"
-                    ).read_text(),
-                ),
-                dict(
                     role="assistant",
-                    text=reply,
-                    completedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-                    if agent == "readonly"
-                    else "2025-12-16T01:05:00Z",
-                ),
+                    text=Path(agent + ".reply").read_text(),
+                    completedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                )
             ],
         )
     print(json.dumps(response))
@@ -173,14 +167,6 @@ def post_merge(home, work, env, state, cli, prior, receipt):
 
 
 def scenario(home, work, env, state, git, cli):
-    key = home / "key"
-    subprocess.run(
-        ["openssl", "genpkey", "-algorithm", "ED25519", "-out", key], check=True
-    )
-    subprocess.run(
-        ["openssl", "pkey", "-in", key, "-pubout", "-out", home / "public.pem"],
-        check=True,
-    )
     for name in list(env):
         if (
             name.startswith("LODY_")
@@ -188,8 +174,6 @@ def scenario(home, work, env, state, git, cli):
             and name not in ("DEVLOOP_BOT_ID", "DEVLOOP_APP_ID", "DEVLOOP_BOT_LOGIN")
         ):
             del env[name]
-    env["DEVLOOP_GATE_KEY"] = str(key)
-    env["DEVLOOP_GATE_PUBLIC_KEY"] = (home / "public.pem").read_text()
     config = dict(
         Name="example/project",
         Repository=9,
@@ -323,9 +307,6 @@ def scenario(home, work, env, state, git, cli):
     )
     before = state.read_text()
     daemon("repair_required", db="old.sqlite")
-    (work / "agent.reply").write_text(
-        "example/project issue #1 generation 1 " + env["HEAD_SHA"] + " " + obs["sha256"]
-    )
 
     def verdict(result):
         (work / "readonly.reply").write_text(
@@ -383,13 +364,12 @@ def scenario(home, work, env, state, git, cli):
     (home / "merged").unlink()
     state.write_text(before)
     env["REQUEST"] = json.dumps(request)
-    # Same confirmed Gate 2, no business key on either side.
+    # Explicit Check Runs still require the configured producer.
     service = home / "check-app"
     service.write_text("service")
-    legacy_key = env.pop("DEVLOOP_GATE_KEY")
-    public = env.pop("DEVLOOP_GATE_PUBLIC_KEY")
-    (home / "public.pem").unlink()
     env.update(DEVLOOP_CHECK_APP_ID="77", DEVLOOP_CHECK_TOKEN_FILE=str(service))
+    assert "proof" in cli("action", "transition", ok=False)["error"]
+    assert state.read_text() == before
     daemon("in-review", 0)
     daemon("in-review", 0)
     event = json.loads(json.loads(state.read_text())["history"][-1]["body"].split(marker)[1][:-4])
@@ -412,43 +392,48 @@ def scenario(home, work, env, state, git, cli):
     env.pop("DEVLOOP_CHECK_APP_ID")
     env.pop("DEVLOOP_CHECK_TOKEN_FILE")
     service.unlink()
-    (home / "public.pem").write_text(public)
-    env.update(DEVLOOP_GATE_KEY=legacy_key, REQUEST=json.dumps(request))
-    assert "proof" in cli("action", "transition", ok=False)["error"]
-    env["DEVLOOP_GATE_PUBLIC_KEY"] = ""
-    assert "proof" in cli("action", "transition", ok=False)["error"]
+    # Another repository writer cannot submit a report as the lease owner.
+    env.update(GITHUB_ACTOR="admin", REQUEST=json.dumps(request))
+    assert "owner" in cli("action", "transition", ok=False)["error"]
+    env["GITHUB_ACTOR"] = "worker"
     assert state.read_text() == before
-    env["DEVLOOP_GATE_PUBLIC_KEY"] = public
-    for change in ("unsigned", "tamper", "same"):
+    for change in ("missing", "tamper", "same", "scope", "mixed", "legacy"):
         req = json.loads(json.dumps(request))
         proof = req["data"]["session_proof"]
-        if change == "unsigned":
+        if change == "missing":
             del req["data"]["session_proof"]
         elif change == "tamper":
             proof["turn"] = "0" * 64
-        else:
+        elif change == "same":
             proof["verifier"] = proof["implementer"]
+        elif change == "scope":
+            proof["scope"] = "0" * 64
+        elif change == "mixed":
+            proof["check_run"] = 321
+        else:
+            del proof["scope"]
+            proof["signature"] = "0" * 128
         env["REQUEST"] = json.dumps(req)
         result = cli("action", "transition", ok=False)
         assert "independent" in result["error"] or "proof" in result["error"], result
         assert state.read_text() == before
-    # A changed PR cannot consume the old signed pass.
+    # A changed PR cannot consume the previous verdict.
     env["HEAD_SHA"] = "a" * 40
     daemon("repair_required")
     env["REQUEST"] = json.dumps(request)
     assert "changed PR" in cli("action", "transition", ok=False)["error"]
     env["HEAD_SHA"] = git("rev-parse", "HEAD")
-    env.update(DEVLOOP_LEGACY_SESSION="agent0", DEVLOOP_LEGACY_TURN="turn-agent0")
     verdict("blocked")
-    daemon("blocked", db="old.sqlite")
-    daemon("blocked", db="old.sqlite")
+    daemon("blocked")
+    daemon("blocked")
     assert cli("status", "1")["state"]["phase"] == "verifying"
+    request["id"] = "stale-scope"
     request["revision"] = 6
     env["REQUEST"] = json.dumps(request)
     assert "proof" in cli("action", "transition", ok=False)["error"]
     env["DEVLOOP_RETRY_REVISION"] = "1:6"
     verdict("failed")
-    daemon("repair", 4, db="old.sqlite")
+    daemon("repair", 4)
     snapshot = cli("status", "1")["state"]
     assert (
         snapshot["phase"] == "in-progress"
@@ -473,16 +458,12 @@ def scenario(home, work, env, state, git, cli):
         outcome="app",
         evidence=obs,
     )
-    (work / "agent.reply").write_text(
-        "example/project issue #1 generation 1 " + env["HEAD_SHA"] + " " + obs["sha256"]
-    )
     verdict("passed")
     count = len(list(work.glob("readonly*.prompt")))
     daemon("in-review", 0)
     assert len(list(work.glob("readonly*.prompt"))) == count + 1
 
-    # Replay a pre-upgrade L3 App history with a previous generation, expired
-    # lease and extra renewals, without creating any new implementation.
+    # A new generation needs its own assignment. A historical reply cannot adopt it.
     old = json.loads(before)
     marker = "<!-- unic-devloop: "
     events = [json.loads(row["body"].split(marker)[1][:-4]) for row in old["history"]]
@@ -505,16 +486,19 @@ def scenario(home, work, env, state, git, cli):
     state.write_text(json.dumps(old))
     env["HEAD_SHA"] = check["data"]["head"]
     verdict("passed")
-    env.update(DEVLOOP_LEGACY_SESSION="prior", DEVLOOP_LEGACY_TURN="turn-prior")
-    (work / "prior.prompt").write_text("Implement example/project#1")
-    (work / "agent.reply").write_text("Unrelated receipt")
+    daemon("renew_lease", db="legacy.sqlite")
+    for item in old["history"][-2:]:
+        event = json.loads(item["body"].split(marker)[1][:-4])
+        event["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        item["body"] = marker + json.dumps(event) + " -->"
+    state.write_text(json.dumps(old))
     daemon("repair_required", db="legacy.sqlite")
-    (work / "agent.reply").write_text(
-        "Implemented example/project#1 at "
-        + env["HEAD_SHA"]
-        + " receipt "
-        + check["data"]["evidence"]["sha256"]
-    )
+    daemon("repair_required")
+    state.write_text(json.dumps(dict(
+        old, history=old["history"][:-1], labels=json.loads(claimed)["labels"]
+    )))
+    daemon("implementing", 4, db="legacy.sqlite")
+    state.write_text(json.dumps(old))
     daemon("in-review", 0, db="legacy.sqlite")
     approved = cli("status", "1")["state"]
     assert approved["revision"] == 15 and approved["generation"] == 2
@@ -544,13 +528,15 @@ def scenario(home, work, env, state, git, cli):
             "native-check-run-producer-scope-restart-replay",
             "L2-integration",
             "L2-reject-post-merge",
-            "unsigned",
-            "no-key",
-            "empty-key",
-            "stale-signature",
+            "missing-session-proof",
+            "no-gate-keys",
+            "wrong-actor",
+            "mixed-or-legacy-proof",
+            "check-run-required-when-configured",
+            "stale-scope",
             "tamper",
             "same-session",
-            "legacy",
+            "missing-assignment-after-takeover",
             "blocked",
             "repair",
             "changed-head",
@@ -579,7 +565,7 @@ def check_action_metadata(root):
             expr.strip(),
         )
     workflow = (root / "examples/workflows/devloop.yml").read_text()
-    assert "DEVLOOP_GATE_PUBLIC_KEY: ${{ vars.DEVLOOP_GATE_PUBLIC_KEY }}" in workflow
+    assert "DEVLOOP_GATE_" not in workflow
 
 
 if __name__ == "__main__":

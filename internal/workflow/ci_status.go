@@ -70,7 +70,6 @@ func (c *client) ciStatus(n int) CIStatus {
 		return stop("candidate_changed")
 	}
 	v.CheckRevision = num(check["revision"]) + 1
-	v.Gate2 = str(obj(data["evidence"])["sha256"])
 	if v.Phase == "in-progress" {
 		last := obj(entries[len(entries)-1]["event"])
 		if last["action"] != "repair" || last["actor"] != v.Owner || !equal(last["data"], object{"generation": v.Generation, "problem": CIProblem}) || !one("check", list(r["actions"])...) {
@@ -96,6 +95,9 @@ func (c *client) ciStatus(n int) CIStatus {
 		}
 	}
 	c.verifyConfirmedEvidence(n, "check", data, s)
+	// Expose a binding only after the PR and receipt match. The daemon can
+	// record this assignment even while required jobs are still running.
+	v.Gate2 = str(obj(data["evidence"])["sha256"])
 	v.Failures, v.Reason = c.failedChecks(k)
 	return v
 }

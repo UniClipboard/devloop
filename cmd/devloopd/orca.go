@@ -57,20 +57,49 @@ func (b orcaBackend) validTree(t orcaTree, r Receipt) bool {
 	return (b.checkoutHead == "" || t.Head == b.checkoutHead) && t.HostID == "local" && t.RepoID == b.Workspace && strings.EqualFold(t.ProjectID, "github:"+b.Name) && !t.IsMainWorktree && strings.HasPrefix(t.ID, b.Workspace+"::") && strings.HasPrefix(t.Identity.Key, "wt2:local:") && (filepath.Base(t.Path) == treeName(r) || t.DisplayName == treeName(r))
 }
 
-func (b orcaBackend) matches(ctx context.Context, r Receipt) (int, bool) {
+func (b orcaBackend) catalog(ctx context.Context) ([]orcaTree, bool) {
 	var list struct {
 		Worktrees  []orcaTree
 		Truncated  *bool
 		TotalCount int
 	}
 	if !b.call(ctx, &list, "worktree", "list", "--repo", "id:"+b.Workspace, "--limit", "100") || list.Truncated == nil || *list.Truncated || len(list.Worktrees) == 0 || len(list.Worktrees) != list.TotalCount {
+		return nil, false
+	}
+	for _, t := range list.Worktrees {
+		if t.HostID != "local" || t.RepoID != b.Workspace || !strings.EqualFold(t.ProjectID, "github:"+b.Name) {
+			return nil, false
+		}
+	}
+	return list.Worktrees, true
+}
+
+// The launcher runs in DEVLOOP_HOME. Resolve Git operations against the
+// configured Orca repository without changing the process working directory.
+func (b orcaBackend) repositoryDir(ctx context.Context) string {
+	trees, ok := b.catalog(ctx)
+	if !ok {
+		return ""
+	}
+	var dir string
+	for _, t := range trees {
+		if t.IsMainWorktree {
+			if dir != "" || !filepath.IsAbs(t.Path) {
+				return ""
+			}
+			dir = t.Path
+		}
+	}
+	return dir
+}
+
+func (b orcaBackend) matches(ctx context.Context, r Receipt) (int, bool) {
+	trees, ok := b.catalog(ctx)
+	if !ok {
 		return 0, false
 	}
 	n := 0
-	for _, t := range list.Worktrees {
-		if t.HostID != "local" || t.RepoID != b.Workspace || !strings.EqualFold(t.ProjectID, "github:"+b.Name) {
-			return 0, false
-		}
+	for _, t := range trees {
 		if filepath.Base(t.Path) == treeName(r) || t.DisplayName == treeName(r) {
 			if !b.validTree(t, r) || r.WorktreeID != "" && (t.ID != r.WorktreeID || t.Identity.Key != r.WorktreeIdentity) {
 				return 0, false
@@ -104,9 +133,9 @@ type orcaHistory struct {
 	Entries                                   []struct{ Kind, Role, Text, State string }
 }
 
-func (b orcaBackend) history(ctx context.Context, r Receipt) (orcaHistory, bool) {
+func (b orcaBackend) read(ctx context.Context, r Receipt, limit string) (orcaHistory, bool) {
 	var h orcaHistory
-	ok := b.call(ctx, &h, "agent", "read", "orca_session_id:"+r.SessionID, "--limit", "100") && h.OrcaSessionID == r.SessionID && h.Agent == b.Agent && h.Kind == "chat" && h.Source == "chat" && h.Limited != nil && !*h.Limited && h.Entries != nil
+	ok := b.call(ctx, &h, "agent", "read", "orca_session_id:"+r.SessionID, "--limit", limit) && h.OrcaSessionID == r.SessionID && h.Agent == b.Agent && h.Kind == "chat" && h.Source == "chat" && h.Limited != nil && h.Entries != nil
 	return h, ok
 }
 
@@ -210,10 +239,10 @@ func (b orcaBackend) launch(ctx context.Context, r *Receipt, msg string, repo bo
 			return false
 		}
 	}
-	if r.Reason != "chat_ready" || r.SessionID == "" || r.StartBinding != r.chatBinding() || !b.unique(ctx, *r, true) {
+	if r.Reason != "chat_ready" || r.SessionID == "" || r.SessionID == b.implementationID || r.StartBinding != r.chatBinding() || !b.unique(ctx, *r, true) {
 		return false
 	}
-	if h, ok := b.history(ctx, *r); !ok || len(h.Entries) != 0 || h.State != "" || !b.checkpoint("send_uncertain") {
+	if h, ok := b.read(ctx, *r, "1"); !ok || *h.Limited || len(h.Entries) != 0 || h.State != "" || !b.checkpoint("send_uncertain") {
 		return false
 	}
 	if !b.sendChat(ctx, r, msg) {
@@ -266,51 +295,46 @@ func (r Receipt) resumable() bool {
 }
 
 func (b orcaBackend) completed(ctx context.Context, r *Receipt, expected string, reply *string) (string, string) {
-	if b.Roles != nil {
-		response, err := roleCall(ctx, b.Config, r.Key, expected, false)
-		if err != nil || reply == nil || !sameBinding(response.Receipt, *r) {
-			return "blocked", "role_identity_mismatch"
-		}
-		*reply = response.Reply
-		return response.Result, "role_observation"
-	}
-	if (r.Mode != "gates" && r.Mode != "orca-smoke" && r.Mode != "dispatch" && r.Mode != "dispatch-fixture") || r.SessionID == "" || r.UserTurnID == "" || r.WorktreeID == "" || r.WorktreeIdentity == "" || r.PromptDigest == "" {
+	if (r.Mode != "gates" && r.Mode != "orca-smoke" && r.Mode != "dispatch" && r.Mode != "dispatch-fixture") || r.SessionID == "" || r.UserTurnID == "" || r.WorktreeID == "" || r.WorktreeIdentity == "" || r.PromptDigest == "" || r.StartBinding != r.chatBinding() {
 		return "blocked", "missing_identity"
 	}
-	var w struct{ RequestID, OrcaSessionID, Status, Turn, Outcome string }
-	if !b.call(ctx, &w, "agent", "wait", r.UserTurnID, "--timeout", "2") {
+	w := b.waitFor(ctx, *r, r.UserTurnID, "2")
+	if w.Status == "timed_out" {
 		return "unknown", "wait_unconfirmed"
 	}
-	if w.RequestID != r.UserTurnID || w.OrcaSessionID != r.SessionID || w.Status != "done" || w.Turn != "own" {
+	if w.Status != "done" || w.Turn != "own" {
 		return "blocked", "unproven_turn"
 	}
 	if w.Outcome != "success" {
 		return "failed", "turn_failed"
 	}
-	if !b.unique(ctx, *r, false) {
+	// An archived implementation chat can disappear from the catalog after
+	// its request finishes. Only operations on a live chat need that lookup.
+	if r.Mode != "dispatch" && !b.unique(ctx, *r, false) {
 		return "unknown", "identity_unconfirmed"
 	}
-	h, ok := b.history(ctx, *r)
-	if !ok || h.State != "done" || len(h.Entries) < 2 {
-		return "unknown", "history_unconfirmed"
-	}
-	first, last := h.Entries[0], h.Entries[len(h.Entries)-1]
-	if first.Kind != "message" || first.Role != "user" || fmt.Sprintf("%x", sha256.Sum256([]byte(first.Text))) != r.PromptDigest || last.Kind != "message" || last.Role != "assistant" || strings.TrimSpace(last.Text) == "" {
-		return "blocked", "history_mismatch"
-	}
-	for _, entry := range h.Entries[1:] {
-		if entry.Role == "user" {
-			return "blocked", "different_turn"
+	// The launch and request identify the assignment. Only a verifier or
+	// the visibility pilot consumes an answer. Neither needs earlier turns.
+	if r.Mode == "orca-smoke" || b.checkoutHead != "" {
+		h, ok := b.read(ctx, *r, "1")
+		if !ok || h.State != "done" || len(h.Entries) != 1 {
+			return "unknown", "answer_unavailable"
 		}
-	}
-	if r.Mode == "orca-smoke" && (len(h.Entries) != 2 || r.Marker == "" || first.Text != smokePrompt(r.Marker) || strings.TrimSpace(last.Text) != r.Marker) {
-		return "failed", "wrong_reply"
-	}
-	if r.Mode == "gates" {
-		if reply == nil || expected == "" || first.Text != expected || r.StartBinding != r.chatBinding() || (b.checkoutHead != "" && len(h.Entries) != 2) {
-			return "blocked", "gate_history_mismatch"
+		last := h.Entries[0]
+		answer := strings.TrimSpace(last.Text)
+		if last.Kind != "message" || last.Role != "assistant" || answer == "" {
+			return "blocked", "missing_answer"
 		}
-		*reply = strings.TrimSpace(last.Text)
+		if r.Mode == "orca-smoke" {
+			if r.Marker == "" || fingerprint(smokePrompt(r.Marker)) != r.PromptDigest || answer != r.Marker {
+				return "failed", "wrong_reply"
+			}
+		} else {
+			if reply == nil || expected == "" || fingerprint(expected) != r.PromptDigest {
+				return "blocked", "review_mismatch"
+			}
+			*reply = answer
+		}
 	}
 	r.Reply = true
 	return "passed", ""
@@ -322,15 +346,18 @@ func smokePrompt(marker string) string {
 
 func (b orcaBackend) planningFinished(ctx context.Context, r Receipt) (bool, bool) {
 	result, _ := b.completed(ctx, &r, "", nil)
-	return result == "passed", result == "passed"
+	done := result == "passed" && b.unique(ctx, r, false)
+	return done, done
 }
 
 func (b orcaBackend) idleSession(ctx context.Context, r Receipt) bool {
-	done, _ := b.planningFinished(ctx, r)
-	return done
+	// Withdrawal can release a slot. Preserve the exclusive cancellation
+	// handshake independently from implementation and review attribution.
+	result, _ := b.completed(ctx, &r, "", nil)
+	return result == "passed" && b.stopHistory(ctx, r, "done", false)
 }
 
-// Managed verification is rejected during configuration validation.
+// Managed Orca implementation attempts use separate reservations.
 func (b orcaBackend) resumeImplementation(context.Context, Receipt, *Receipt, string) bool {
 	return false
 }

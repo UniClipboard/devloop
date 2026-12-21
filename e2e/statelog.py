@@ -35,7 +35,6 @@ from urllib.parse import unquote, urlsplit
 
 assert "DEVLOOP_STATE_PRIVATE_KEY" not in os.environ
 assert "DEVLOOP_STATE_PUBLIC_KEY" not in os.environ
-assert "DEVLOOP_GATE_KEY" not in os.environ
 assert "DEVLOOP_CANARY" not in os.environ
 assert "LODY_CANARY" not in os.environ
 assert "REPO_BOT_TOKEN" not in os.environ
@@ -540,7 +539,6 @@ def exercise_state_logs(devloop: Path):
         }
         state_file.write_text(json.dumps(st_cut))
         transition(30, {"v": 1, "id": "l0", "revision": 0, "action": "create", "data": {"level": "L1", "required": ["l1"], "channels": [], "capabilities": []}}, priv_pem="")
-        gen_ed25519(home, "gate")
         profile = dict(Name=repo, Repository=9, Issue=30, Label="devloop",
                        Workspace="workspace", Machine="machine", Agent="agent",
                        Verifier="readonly", CLI=[str(home / "disabled")])
@@ -548,8 +546,7 @@ def exercise_state_logs(devloop: Path):
         phases = {}
 
         def gates(case, key, expected):
-            env = dict(base_env, DEVLOOP_GATE_KEY=str(home / "gate.pem"),
-                       DEVLOOP_CANARY="deny", LODY_CANARY="deny", REPO_BOT_TOKEN="deny")
+            env = dict(base_env, DEVLOOP_CANARY="deny", LODY_CANARY="deny", REPO_BOT_TOKEN="deny")
             if case == "private_only":
                 env["DEVLOOP_STATE_PRIVATE_KEY"] = rsa_priv
             if key:

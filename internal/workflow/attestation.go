@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,8 +9,7 @@ import (
 	"github.com/UniClipboard/devloop/internal/attestation"
 )
 
-// Only the writer checks the current trust root. Replay consumes the immutable
-// App event, so rotating the key does not invalidate a confirmed transition.
+// Only new transitions check the report. Replay uses the original App event.
 func (c *client) verifySession(n int, prior, e object) {
 	d := obj(e["data"])
 	proof := obj(d["session_proof"])
@@ -26,17 +24,19 @@ func (c *client) verifySession(n int, prior, e object) {
 
 	require(prior["phase"] == "verifying" && o["head"] == s.Head && o["base"] == s.Base &&
 		digest(s.Implementer) && digest(s.Verifier) && digest(s.Turn) && s.Implementer != s.Verifier, "invalid Gate 3 session proof")
-	if proof["check_run"] != nil {
+	if proof["check_run"] != nil || os.Getenv("DEVLOOP_CHECK_APP_ID") != "" {
 		app, err := strconv.ParseInt(os.Getenv("DEVLOOP_CHECK_APP_ID"), 10, 64)
 		id := num(proof["check_run"])
-		require(err == nil && app > 0 && app != int64(c.identity().app) && id > 0 && len(proof) == 4, "invalid Gate 3 check authority")
+		require(err == nil && app > 0 && app != int64(c.identity().app) && id > 0 && len(proof) == 4, "invalid Gate 3 check proof")
 		var run attestation.CheckRun
 		raw := gh(nil, "api", fmt.Sprintf("repos/%s/check-runs/%d", c.repo, id))
-		require(json.Unmarshal([]byte(raw), &run) == nil && run.ID == int64(id) && run.Matches(app, attestation.CheckName, s.Head, s.CheckID()), "invalid Gate 3 check proof")
+		require(json.Unmarshal([]byte(raw), &run) == nil && run.ID == int64(id) && run.Matches(app, attestation.CheckName, s.Head, s.Digest()), "invalid Gate 3 check proof")
 		return
 	}
-	sig, err := hex.DecodeString(str(proof["signature"]))
-	require(err == nil && s.Valid(os.Getenv("DEVLOOP_GATE_PUBLIC_KEY"), sig), "invalid Gate 3 session proof")
+	// The local daemon separates contexts. The workflow trusts the existing
+	// authorized GitHub actor only for that actor's own assignment.
+	require(text(prior["owner"]) && e["actor"] == prior["owner"] && k["author"] == prior["owner"], "wrong review owner")
+	require(len(proof) == 4 && proof["scope"] == s.Digest() && num(d["generation"]) == s.Generation, "invalid Gate 3 session proof")
 }
 
 // Derive an attempt from confirmed history. Lease renewals do not create workers.
@@ -83,7 +83,17 @@ func (c *client) gateStatus(n int, r object) object {
 			r["changed"] = true
 			return r
 		}
-		c.verifyConfirmedEvidence(n, "check", object{"evidence": nested(s, "observations", "2")}, s)
+		receipt := c.verifyConfirmedEvidence(n, "check", object{"evidence": nested(s, "observations", "2")}, s)
+		if s["phase"] == "verifying" {
+			r["required_checks"], r["ci_blocker"] = c.requiredCheckStatus(c.checks(k))
+		}
+		results := object{}
+		for _, name := range []string{"result", "environment", "execution", "harness", "checks", "findings", "resources"} {
+			if value := receipt[name]; value != nil {
+				results[name] = value
+			}
+		}
+		r["gate2_results"] = results
 		eval, _ := c.evaluateCandidate(s)
 		r["policy"] = object{
 			"level":                 eval.Level,

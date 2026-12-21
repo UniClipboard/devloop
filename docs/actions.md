@@ -14,12 +14,11 @@ first. Never run the writer from PR code.
    Set DEVLOOP_CUTOVER to a UTC timestamp if historical intake must be
    restricted. Use the same identity and cutoff for local clients.
    The original repository retains its pinned identity and cutoff.
-   To accept [session-signed verification](gate3.md), set the repository
-   variable DEVLOOP_GATE_PUBLIC_KEY to the signer public PEM and pass it in
-   the transition workflow `env` (`DEVLOOP_GATE_PUBLIC_KEY: ${{ vars.DEVLOOP_GATE_PUBLIC_KEY }}`).
-   GitHub composite actions cannot evaluate the `vars` context directly; when
-   the variable is unset, non-Gate-3 transitions continue to work while signed
-   Gate 3 proofs are rejected.
+   For [managed verification](gate3.md), the writer uses the GitHub Actions
+   actor and current repository permissions. It accepts local session reports
+   from the lease owner who submitted Gate 2. Use the workflow's built-in
+   `GITHUB_ACTOR`. Never take the actor from the request payload. No Gate 3
+   secret or public key variable is needed. Retain state signing credentials.
 3. Provide DEVLOOP_APP_PRIVATE_KEY for the writer. Configure REPO_BOT_TOKEN
    separately for the authorized merge executor. Only the integration step
    receives this token. No transition may fall back to the default token.

@@ -34,8 +34,8 @@ func (b orcaBackend) stopHistory(ctx context.Context, r Receipt, state string, a
 	if !b.inState(ctx, r, state) {
 		return false
 	}
-	h, ok := b.history(ctx, r)
-	if !ok || h.State != state || len(h.Entries) == 0 {
+	h, ok := b.read(ctx, r, "100")
+	if !ok || *h.Limited || h.State != state || len(h.Entries) == 0 {
 		return false
 	}
 	first := h.Entries[0]
@@ -88,7 +88,7 @@ func cancelOrca(ctx context.Context, db *sql.DB, c Config, path string, t *intak
 				if r.SessionID == "" || r.StartBinding != r.chatBinding() {
 					return unknown
 				}
-				if h, ok := b.history(ctx, *r); !ok || len(h.Entries) != 0 || h.State != "" {
+				if h, ok := b.read(ctx, *r, "1"); !ok || *h.Limited || len(h.Entries) != 0 || h.State != "" {
 					return unknown
 				}
 			}

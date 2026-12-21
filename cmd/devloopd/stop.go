@@ -18,9 +18,8 @@ func stopIssue(ctx context.Context, db *sql.DB, c Config, path string, issue int
 	if c.Issue != 0 && c.Issue != issue {
 		return errors.New("issue outside dispatch scope")
 	}
-	identity, _ := json.Marshal([]any{mode, c})
 	var raw, phase string
-	if c.Workspace == "" || c.Agent == "" || c.Machine == "" || c.Operator <= 0 || c.Label != "devloop" || len(c.CLI) == 0 || db.QueryRowContext(ctx, `SELECT phase,receipt FROM intake WHERE issue=? AND EXISTS(SELECT 1 FROM profile WHERE id=1 AND identity=?)`, issue, string(identity)).Scan(&phase, &raw) != nil {
+	if c.Workspace == "" || c.Agent == "" || c.Machine == "" || c.Operator <= 0 || c.Label != "devloop" || len(c.CLI) == 0 || db.QueryRowContext(ctx, `SELECT phase,receipt FROM intake WHERE issue=? AND EXISTS(SELECT 1 FROM profile WHERE id=1 AND identity=?)`, issue, c.profileID).Scan(&phase, &raw) != nil {
 		return errors.New("unconfirmed task or profile")
 	}
 	t := intake{issue: issue}
@@ -74,7 +73,7 @@ func stopIssue(ctx context.Context, db *sql.DB, c Config, path string, issue int
 	if err != nil {
 		return err
 	}
-	res, err := db.ExecContext(ctx, `UPDATE intake SET phase='stopped',receipt=? WHERE issue=? AND phase=? AND receipt=? AND EXISTS(SELECT 1 FROM profile WHERE id=1 AND identity=?)`, string(b), issue, phase, raw, string(identity))
+	res, err := db.ExecContext(ctx, `UPDATE intake SET phase='stopped',receipt=? WHERE issue=? AND phase=? AND receipt=? AND EXISTS(SELECT 1 FROM profile WHERE id=1 AND identity=?)`, string(b), issue, phase, raw, c.profileID)
 	if err != nil {
 		return err
 	}

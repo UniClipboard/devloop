@@ -106,13 +106,13 @@ func (c *client) loadReceipt(n int, a string, d, s, o object, enforcePolicy bool
 		return nil
 	}
 }
-func (c *client) verifyConfirmedEvidence(n int, a string, d, s object) {
-	c.verifyEvidenceWithPolicy(n, a, d, s, false)
+func (c *client) verifyConfirmedEvidence(n int, a string, d, s object) object {
+	return c.verifyEvidenceWithPolicy(n, a, d, s, false)
 }
 func (c *client) verifyEvidence(n int, a string, d, s object) {
 	c.verifyEvidenceWithPolicy(n, a, d, s, true)
 }
-func (c *client) verifyEvidenceWithPolicy(n int, a string, d, s object, enforcePolicy bool) {
+func (c *client) verifyEvidenceWithPolicy(n int, a string, d, s object, enforcePolicy bool) object {
 	if a == "publish" {
 		c.publication(s, d)
 	}
@@ -123,7 +123,7 @@ func (c *client) verifyEvidenceWithPolicy(n int, a string, d, s object, enforceP
 		}
 	}
 	if d["evidence"] == nil {
-		return
+		return nil
 	}
 	o := obj(d["evidence"])
 	receipt := c.loadReceipt(n, a, d, s, o, enforcePolicy)
@@ -137,7 +137,7 @@ func (c *client) verifyEvidenceWithPolicy(n int, a string, d, s object, enforceP
 		for _, k := range keys {
 			require(equal(receipt[k], d[k]), "receipt scope mismatch")
 		}
-		return
+		return nil
 	}
 	gate := gates[a]
 	if d["session_proof"] != nil {
@@ -151,6 +151,7 @@ func (c *client) verifyEvidenceWithPolicy(n int, a string, d, s object, enforceP
 	for _, k := range strings.Fields("head result time environment execution harness") {
 		require(equal(receipt[k], o[k]), "gate receipt mismatch")
 	}
+	return receipt
 }
 func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 	pol := c.policy()
@@ -215,7 +216,10 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 	if d["session_proof"] != nil {
 		require(a == "verify" || a == "repair" || a == "evidence" && num(d["gate"]) == 3 && obj(d["evidence"])["result"] == "blocked", "invalid proof action")
 		c.verifySession(n, prior, e)
-		if a != "verify" {
+		require(prior["takeover_at"] == nil && stamp(prior["until"]).After(time.Now()), "lease expired")
+		if a == "verify" {
+			c.required(c.checks(obj(prior["candidate"])))
+		} else {
 			c.validatePR(n, obj(prior["candidate"]), "verify", nil)
 		}
 	}
