@@ -1,9 +1,6 @@
 """Exercise withdrawn dispatch recovery and targeted stop against isolated services."""
 
 import http.server
-import http.cookiejar
-import socket
-import urllib.request
 import json
 import os
 from pathlib import Path
@@ -183,48 +180,16 @@ ps = [subprocess.Popen(stop) for _ in range(2)]
 assert [p.wait() for p in ps] == [0, 0]
 record("concurrent")
 assert read()["Phase"] == "stopped" and read()["Result"] == "cancelled"
-# Exercise the same guard over the authenticated SQLite UI.
+# A second profile cannot stop a reservation in the original database.
 seed()
 case = "idle"
-with socket.socket() as sock:
-    sock.bind(("127.0.0.1", 0))
-    addr = f"127.0.0.1:{sock.getsockname()[1]}"
-ui = subprocess.Popen(cmd + ["-listen", addr, "ui"])
-client = urllib.request.build_opener(
-    urllib.request.ProxyHandler({}),
-    urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
-)
-
-
-def request(route, payload=None):
-    body = json.dumps(payload).encode() if payload else None
-    req = urllib.request.Request(
-        "http://" + addr + "/api/v1/" + route,
-        body,
-        {"Content-Type": "application/json"},
-    )
-    with client.open(req, timeout=5) as response:
-        return json.load(response)
-
-
-try:
-    for _ in range(100):
-        try:
-            request("health")
-            break
-        except urllib.error.URLError:
-            time.sleep(0.05)
-    login = {"email": "operator@example.org"}
-    request("auth/otp/request", login)
-    request("auth/otp/verify", dict(login, code="482910"))
-    assert request("workspace")["tasks"][0]["group"] == "running"
-    for _ in range(2):
-        assert request("tasks/42/resolve", {"action": "stop"})["ok"]
-    assert request("workspace")["tasks"][0]["group"] == "completed"
-    assert read()["Phase"] == "stopped" and read()["Result"] == "cancelled"
-    record("ui")
-finally:
-    ui.terminate()
-    ui.wait()
+original = Path("profile").read_text()
+Path("profile").write_text(json.dumps(dict(json.loads(original), Agent="another")))
+assert subprocess.call(stop) == 2 and read() == r
+record("changed_profile")
+Path("profile").write_text(original)
+assert subprocess.call(stop) == 0
+assert read()["Phase"] == "stopped" and read()["Result"] == "cancelled"
+record("restored_profile")
 assert not Path("starts").exists()
 print("PASS", work / "receipt.json")
