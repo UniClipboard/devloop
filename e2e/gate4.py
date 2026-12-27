@@ -194,6 +194,15 @@ def replay(home, work, env, state, cli):
     (home / "merged").touch()
     assert cli("scan") == [] and cli("next", "1") == []
     assert cli("summary", "1")["external_merge"]["Matches"]
+    default_branch = env.pop("DEFAULT_BRANCH")
+    for case, matches in (("trunk", True), ("wrong-target", False)):
+        env["CASE"] = case
+        for command in ("status", "summary"):
+            observed = cli(command, "1")
+            assert observed["external_merge"]["Matches"] is matches
+            assert observed["actions"] == []
+        trace.append([case, matches])
+    env.update(CASE="green", DEFAULT_BRANCH=default_branch)
     (home / "merged").unlink()
     assert state.read_text() == original
     # Fork at Gate 2 so the daemon drives both CI-only verification and

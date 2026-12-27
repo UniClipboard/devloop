@@ -97,11 +97,17 @@ def gh(a):
         v.update(locked=True)
     if path == f"repos/{repo}":
         v.update(archived=False)
+        if case in ("trunk", "wrong-target"):
+            v["default_branch"] = "trunk"
         if case == "wrong-repository":
             v["id"] = 10
     if path.endswith("/pulls/2"):
         v.update(number=2, state="closed" if case == "closed" else "open", merged=False)
         v["base"].update(sha=os.environ["BASE"], repo=dict(id=9))
+        if case == "trunk":
+            v["base"]["ref"] = "trunk"
+        if case == "wrong-target":
+            v["base"]["repo"]["default_branch"] = "trunk"
         v["head"]["repo"]["id"] = 9
         if (root / "merged").exists():
             v.update(merged=True, state="closed", merge_commit_sha="d" * 40)

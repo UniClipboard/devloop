@@ -25,7 +25,16 @@ func (c *client) externalMerge(s, pr object) *ExternalMerge {
 	k := obj(s["candidate"])
 	m := &ExternalMerge{PR: num(pr["number"]), Commit: str(pr["merge_commit_sha"]), Head: str(obj(pr["head"])["sha"]), Base: str(obj(pr["base"])["sha"])}
 	require(m.PR == num(k["pr"]) && pr["state"] == "closed" && sha(m.Commit) && sha(m.Head) && sha(m.Base), "incomplete merged PR")
-	m.Matches = m.Head == k["head"] && m.Base == k["base"] && str(obj(pr["base"])["ref"]) == c.branch()
+	// Status and scan may reach this comparison without a repository lookup.
+	// Use the repository's default branch, never infer it from the target ref.
+	if c.defaultBranch == "" {
+		c.defaultBranch = str(nested(pr, "base", "repo")["default_branch"])
+		if !text(c.defaultBranch) {
+			c.defaultBranch = str(api("repos/" + c.repo)["default_branch"])
+			require(text(c.defaultBranch), "missing repository default branch")
+		}
+	}
+	m.Matches = m.Head == k["head"] && m.Base == k["base"] && str(obj(pr["base"])["ref"]) == c.defaultBranch
 	return m
 }
 
