@@ -30,8 +30,9 @@ Run `python3 e2e/independent.py` for same-workspace Orca dispatch and
 single-issue gates. Check the receipt for child identity, all four outcomes,
 delivery after restart, lost responses, CI changes and human review.
 Run `python3 e2e/gates.py` for Lody, repair, blocked retry and Check Runs.
-Run `python3 e2e/orca_ci.py` and `python3 e2e/gate4.py` for CI repair and
-human decisions. Inspect the JSON receipts under `artifacts/e2e`.
+Run `python3 e2e/orca_ci.py` and `python3 e2e/gate4.py` for CI repair,
+human decisions, external merge detection and automatic integration after
+CI-only verification. Inspect the JSON receipts under `artifacts/e2e`.
 These scenarios use simulated transports. The next live step requires an
 [explicit test repository and workspace](orca.md#single-issue-verification-rehearsal).
 Upgrade the trusted writer and both local binaries together. Confirm the

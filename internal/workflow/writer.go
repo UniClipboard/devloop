@@ -157,6 +157,14 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 	pol := c.policy()
 	n := num(i["number"])
 	a, d := str(e["action"]), obj(e["data"])
+	if token, ok := d["automatic_token"]; ok {
+		require(a == "approve" && digest(str(token)) && !postMergeApproval(e) && d["human_approval"] == nil && d["gate4_token"] == nil, "invalid automatic approval")
+		repo := api("repos/" + c.repo)
+		require(repo["archived"] == false && repo["default_branch"] == c.branch(), "repository changed")
+		review := c.reviewGate4(i, int64(num(repo["id"])))
+		require(review.Status == "automatic" && review.automaticToken == token && review.Owner == e["actor"] && review.Until.After(time.Now()), "stale automatic approval")
+		require((len(review.skips) == 0 && d["skips"] == nil) || equal(review.skips, d["skips"]), "changed skip policy")
+	}
 	if token, ok := d["gate4_token"]; ok {
 		require(admin && one(a, "approve", "repair") && digest(str(token)), "administrator decision required")
 		repo := api("repos/" + c.repo)
@@ -167,6 +175,9 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 	if a == "ready" && prior["phase"] == "triage" {
 		spec := pol.LevelSpecFor(str(prior["level"]))
 		require(spec.Policy.Gates.Gate1 != "required_human", str(prior["level"])+" requires an approved plan")
+	}
+	if (one(a, "warn", "takeover") || a == "unblock" && d["automatic"] == true) && pendingCandidate(prior) {
+		require(c.externalMerge(prior, c.pull(prior)) == nil, "merged externally: audit required")
 	}
 	if one(a, "warn", "takeover") {
 		since := time.Now().UTC().Truncate(time.Second).Add(-time.Duration(pol.Lifecycle.LeaseMinutes) * time.Minute)

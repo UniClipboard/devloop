@@ -31,7 +31,7 @@ func TestValidateConfigDispatchAndRelayModes(t *testing.T) {
 		Workspace: "workspace",
 		Machine:   "machine",
 		Agent:     "agent",
-		CLI:       []string{"/opt/bin/lody"},
+		CLI:       []string{filepath.Join(t.TempDir(), "lody")},
 	}
 
 	// Direct GitHub-bus dispatch requires neither Relay, HookID nor DEVLOOP_CONSUMER.
@@ -42,7 +42,7 @@ func TestValidateConfigDispatchAndRelayModes(t *testing.T) {
 	// Fixture direct dispatch also works without Relay, HookID or DEVLOOP_CONSUMER.
 	directFixture := baseDirect
 	directFixture.FixtureAPI = "http://127.0.0.1:18080"
-	directFixture.CLI = []string{"/opt/bin/fake-lody"}
+	directFixture.CLI = []string{filepath.Join(t.TempDir(), "fake-lody")}
 	if reason := validateConfig("dispatch-fixture", directFixture, "intake.sqlite", "status.json", time.Hour, time.Minute, 4, "127.0.0.1:8765"); reason != "" {
 		t.Fatalf("expected direct dispatch-fixture config to pass, got %q", reason)
 	}

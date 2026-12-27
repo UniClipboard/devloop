@@ -225,13 +225,12 @@ def scenario(home, work, env, state, git, cli):
                     and time.monotonic() < deadline
                 ):
                     time.sleep(0.05)
-                if (
-                    report.exists()
-                    and json.loads(report.read_text())["Phase"] == expected
-                ):
-                    p.terminate()
+                assert report.exists() and json.loads(report.read_text())["Phase"] == expected
+                assert p.poll() is None
+                p.terminate()
             _, error = p.communicate(timeout=40)
-            assert p.returncode == (-15 if code == 4 else code), (
+            terminated = 1 if os.name == "nt" else -15
+            assert p.returncode == (terminated if code == 4 else code), (
                 p.returncode,
                 error,
                 report.read_text() if report.exists() else "",
@@ -289,7 +288,7 @@ def scenario(home, work, env, state, git, cli):
     initial = (work / "agent0.prompt").read_text()
     assert initial == "Build example/project#1."
     template.write_text("Repair {{issue}}.")
-    (home / "verifier.md").write_text("Review {{issue}}.\n{{default}}")
+    (home / "verifier.md").write_bytes(b"Review {{issue}}.\n{{default}}")
     daemon("implementing", 4)
     assert len(list(work.glob("*.prompt"))) == 1
     git("commit", "--allow-empty", "-qm", "candidate")

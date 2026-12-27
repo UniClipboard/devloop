@@ -96,8 +96,8 @@ or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
    For signed issue histories, configure the repository in `~/.config/devloop/config.toml`
    or set `DEVLOOP_STATE_PUBLIC_KEY` to the trusted
    public PEM or an absolute path readable by the service. The dispatcher
-   forwards it to the sibling CLI for scans and gate checks. A missing or
-   incorrect key prevents admission when the shared scan sees signed history.
+   forwards it to the sibling CLI for scans and gate checks. Single-comment
+   intake requires a public key. Each signed history read must verify with it.
    Keep state signing keys, App keys and merge credentials out of the service.
    [Deploy signed state readers](artifacts.md#deploy-signed-state-readers)
    before enabling compact writes.
@@ -105,9 +105,10 @@ or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
    On macOS use a user LaunchAgent with a private working directory,
    RunAtLoad, KeepAlive and a restart throttle. Supply the standalone CLI
    endpoints from the signed-in account. Never pass a parent session.
-   The daemon runs its sibling CLI with `--repo OWNER/NAME scan`. Diagnostics
-   from this shared scan stop the round. A failed targeted check defers only
-   that issue. The daemon never executes a target checkout for admission.
+   The daemon runs its sibling CLI with `--repo OWNER/NAME scan --intake NUMBER`.
+   Each attempt reads the selected issue and its prerequisites. A diagnostic
+   defers that issue and releases the slot for the next candidate. The daemon
+   never executes a target checkout for admission.
 
    ```sh
    go build -o devloop ./cmd/devloop
@@ -119,8 +120,8 @@ or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
    Match the delivery GUID, Acknowledged flag, issue key and session ID.
    Inspect the issue receipt and the coordinator's worktree, enrollment,
    confirmed lease and child receipt. The coordinator reads AGENTS.md, follows
-   devloop --help and obtains any required human approval. The daemon never supplies
-   approval or starts a coding worker directly.
+   devloop --help and obtains any required human approval. See
+   [Gate 4](gate4.md) for automatic integration and human decisions.
 6. Audit the App history, exact PR head, checks and merge independently.
    Inspect `status-<number>.json` for each issue. The shared report shows
    the latest change. SQLite remains authoritative.
@@ -189,8 +190,8 @@ automatically in place to `devloop` when all other profile fields match.
 
 ### Selecting work before session creation
 
-One repository scan returns multiple offers. Only a revision-zero `create`
-offer qualifies for a new coordinator. Each free slot takes the oldest remaining
+The GitHub discovery queue supplies candidates. Only a revision-zero `create`
+offer for the selected issue qualifies for a new coordinator. Each free slot takes the oldest remaining
 candidate by receipt time, then issue number. Slots run concurrently. If a
 candidate fails preflight, its slot takes the next candidate in the same round
 without waiting for other launches. Completion order may differ from queue order.
@@ -199,7 +200,8 @@ without waiting for other launches. Completion order may differ from queue order
 2. Run `devloop --repo OWNER/NAME scan --intake NUMBER` in a fresh process.
    This checks the selected issue, App history, holds, dependencies, linked
    pull requests and legacy ownership. An empty array or any diagnostic
-   prevents creation. Check the Lody catalog for both the legacy execution-key
+   prevents creation. Recheck the latest label actor after preflight.
+   Check the Lody catalog for both the legacy execution-key
    title and the new `#42 [Issue title]` display name. An exact collision in
    the same workspace pauses creation for inspection, even across repositories.
    Recheck the repository identity, issue state, labels,
@@ -210,6 +212,10 @@ without waiting for other launches. Completion order may differ from queue order
 
 Unconfirmed, changed or blocked offers stay pending. The daemon retries when
 capacity exists, normally after five minutes. No relabeling is required.
+For `preflight_unavailable`, replay the targeted command above with the same
+trusted settings. For `offer_changed`, inspect the issue and linked PRs.
+The ordinary `devloop scan` remains a repository-wide diagnostic. Check its
+stderr before interpreting an empty result.
 A successful preflight is a snapshot. It cannot lock GitHub. The App rechecks
 the transition at write time. A coordinator starts with permission to prepare
 enrollment only. Scope, required capabilities and approval rules may still
@@ -245,7 +251,7 @@ acceptance suite exercises:
   `Relay`, `HookID` or `DEVLOOP_CONSUMER`, verifying operator event filtering,
   PR rejection, ETag 304 conditional polling, admission and restart idempotency.
   With one active session and a limit of three, reject a newly linked PR,
-  unresolved legacy ownership and a changed operator. Two fake create calls
+  unresolved legacy ownership, a damaged signed history and a changed operator. Two fake create calls
   must overlap while a third eligible issue stays queued. Inspect
   `simultaneous_creates` and `batch` in the JSON receipt.
 - `dispatch_go_relay`: self-hosted Go `devloopd relay` in dispatch mode

@@ -117,6 +117,12 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 				if c.FixtureAPI == "" {
 					return "review"
 				}
+			case "status:verifying", "status:in-progress":
+				// Without managed gates there is no CI watcher to notice
+				// an external merge before the review phase.
+				if c.FixtureAPI == "" && c.Verifier == "" {
+					return "review"
+				}
 			case "status:planning":
 				planning = true
 			}

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/UniClipboard/devloop/internal/policy"
@@ -78,7 +79,7 @@ func inMatchingGitRepo(repo string) bool {
 		return false
 	}
 	raw := strings.TrimSpace(string(remote))
-	slug := strings.TrimSuffix(raw, ".git")
+	slug := strings.TrimSuffix(filepath.ToSlash(raw), ".git")
 	return strings.HasSuffix(strings.ToLower(slug), "/"+strings.ToLower(repo)) ||
 		strings.HasSuffix(strings.ToLower(slug), ":"+strings.ToLower(repo))
 }

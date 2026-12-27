@@ -129,7 +129,7 @@ func run(args []string) (any, error) {
 	switch cmd {
 	case "gate4":
 		if help || len(args) == 0 {
-			return "Usage: devloop gate4 NUMBER [approve|repair HEAD TOKEN]\nReview the signed candidate first. Approval may squash immediately. Use the displayed token and full head as a GitHub administrator.", nil
+			return "Usage: devloop gate4 NUMBER [approve|repair HEAD TOKEN]\nA number alone reads the signed candidate. Automatic integration is handled by dispatch. For pending human review, use the displayed token and full head as a GitHub administrator. Approval may squash immediately. For external merges, inspect the observed commit and original gates.", nil
 		}
 		return workflow.Run(repo, fixture, cmd, args)
 	case "l1":

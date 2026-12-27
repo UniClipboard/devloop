@@ -14,9 +14,11 @@ import (
 	"time"
 
 	pol "github.com/UniClipboard/devloop/internal/policy"
+	"github.com/UniClipboard/devloop/internal/workflow"
 )
 
 type snapshot struct {
+	ExternalMerge       *workflow.ExternalMerge `json:"external_merge"`
 	Number              int
 	Title, Body         string
 	Gate2Results        json.RawMessage `json:"gate2_results"`
@@ -166,6 +168,9 @@ func gateStep(ctx context.Context, db *sql.DB, c Config, queue *reviewQueue) (st
 		return "review_unavailable", err
 	}
 	s := view.State
+	if view.ExternalMerge != nil {
+		return "external_merge", nil
+	}
 	if view.Changed {
 		return "repair_required", nil
 	}

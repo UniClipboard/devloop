@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -117,7 +118,20 @@ func api(path string) object {
 }
 func pages(path string) []object {
 	out := []object{}
-	for _, page := range array(decode([]byte(gh(nil, "api", "--paginate", "--slurp", path)))) {
+	args := []string{"api", "--paginate", "--slurp"}
+	// A Windows gh.cmd launcher treats '&' as a command separator. Pass
+	// pagination filters as GET fields instead of building a shell command.
+	if runtime.GOOS == "windows" && strings.Contains(path, "&") {
+		if bin, _ := exec.LookPath("gh"); strings.HasSuffix(strings.ToLower(bin), ".cmd") || strings.HasSuffix(strings.ToLower(bin), ".bat") {
+			endpoint, query, _ := strings.Cut(path, "?")
+			args = append(args, "--method", "GET")
+			for _, field := range strings.Split(query, "&") {
+				args = append(args, "--raw-field", must(url.QueryUnescape(field)))
+			}
+			path = endpoint
+		}
+	}
+	for _, page := range array(decode([]byte(gh(nil, append(args, path)...)))) {
 		out = append(out, rows(page)...)
 	}
 	return out
@@ -216,6 +230,9 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 			return object{"number": n, "withdrawn": !one("devloop", labels(issue)...) && len(c.events(issue)) == 0}
 		}
 		r := c.inspectPaths(issue, paths)
+		if one(cmd, "status", "summary", "next") {
+			c.observeCandidate(r)
+		}
 		switch cmd {
 		case "gate-status":
 			require(!c.offline, "live repository required")

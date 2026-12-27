@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/UniClipboard/devloop/internal/workflow"
 	"os"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/UniClipboard/devloop/internal/workflow"
 )
 
 var errReservationChanged = errors.New("reservation changed")
@@ -143,6 +144,11 @@ func (t *intake) reviewQueue(db *sql.DB, path string) *reviewQueue {
 	return &reviewQueue{&t.Receipt, func() error { return t.save(db, path, t.Phase, 0) }}
 }
 
+func (r Receipt) hasDispatchSession(c Config) bool {
+	return r.Mode == "dispatch" && r.Cancellation == nil && r.Delivery != "" &&
+		r.Key == fmt.Sprintf("%d:%d:intake", c.Repository, c.Issue) && r.SessionID != "" && r.UserTurnID != ""
+}
+
 func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake) error {
 	prev, prevReason := t.Phase, t.Reason
 	profile := c
@@ -163,13 +169,25 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 	state := checkIssue(ctx, c, true)
 	if state == "review" || t.Gate4 != nil && (state == "closed" || state == "open" || state == "waiting") {
 		var review workflow.Gate4Review
-		err := policy(ctx, c, &review, "gate4", fmt.Sprint(c.Issue), "notify", fmt.Sprint(c.Repository))
+		command := "notify"
+		// Check local scheduling state before requesting automatic approval.
+		// The App authorizes the GitHub actor against the signed candidate.
+		if state == "review" && t.hasDispatchSession(c) && (c.Backend != "orca" || t.assignedTo(c)) &&
+			!slices.ContainsFunc(t.Gate3, reviewDelivery.needsDelivery) {
+			command = "advance"
+		}
+		err := policy(ctx, c, &review, "gate4", fmt.Sprint(c.Issue), command, fmt.Sprint(c.Repository))
 		if err != nil || review.Repository != c.Repository || review.Issue != c.Issue {
 			if t.Gate4 != nil {
 				t.Gate4.Token = ""
 				t.Gate4.Blocker = "Cannot refresh signed state. Review unavailable."
 				return t.save(db, path, prev, 0)
 			}
+		} else if state == "review" && c.Backend == "orca" && t.hasDispatchSession(c) &&
+			(review.Status == "automatic" && !t.Reply || review.Checks == "FAIL" && t.assignedTo(c)) {
+			// A worker can finish Gate 3 before the first completion poll.
+			// Observe that turn or send a required CI failure to its repair loop.
+			t.Gate4 = nil
 		} else if review.Status != "" {
 			t.Gate4 = &review
 			t.Phase, t.Reason = "waiting", "gate4_"+review.Status
@@ -241,7 +259,7 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 				return nil
 			}
 			t.Phase = "bound"
-			if reason == "in-review" || reason == "blocked" || reason == "repair_required" || reason == "renew_lease" || reason == "capability_unavailable" {
+			if reason == "external_merge" || reason == "in-review" || reason == "blocked" || reason == "repair_required" || reason == "renew_lease" || reason == "capability_unavailable" {
 				t.Phase = "waiting"
 			}
 			if reason != t.Reason || prev != t.Phase {
@@ -260,25 +278,28 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 	return t.save(db, path, prev, 0)
 }
 
-func preflight(ctx context.Context, c Config) (intakeOffer, string) {
+func confirmOperator(ctx context.Context, c Config) string {
 	api := c.FixtureAPI
 	if api == "" {
 		api = "https://api.github.com"
 	}
 	_, _, ok, transient := verifyOperatorLabel(ctx, api, api+"/repos/"+c.Name, os.Getenv("DEVLOOP_GITHUB"), c, c.Issue)
 	if transient {
-		return intakeOffer{}, "github_unavailable"
+		return "github_unavailable"
 	}
 	if !ok {
-		return intakeOffer{}, "operator_unconfirmed"
+		return "operator_unconfirmed"
 	}
-	offers, err := scan(ctx, c)
-	if err != nil {
-		return intakeOffer{}, "preflight_unavailable"
+	return ""
+}
+
+func preflight(ctx context.Context, c Config) (intakeOffer, string) {
+	if reason := confirmOperator(ctx, c); reason != "" {
+		return intakeOffer{}, reason
 	}
-	offer, offered := offers[c.Issue]
-	if !offered {
-		return intakeOffer{}, "offer_changed"
+	offer, reason := scanIntake(ctx, c)
+	if reason != "" {
+		return intakeOffer{}, reason
 	}
 	if offer.RequiresVerifier && c.Verifier == "" {
 		return intakeOffer{}, "verifier_unavailable"
@@ -288,7 +309,8 @@ func preflight(ctx context.Context, c Config) (intakeOffer, string) {
 			return intakeOffer{}, reason
 		}
 	}
-	return offer, ""
+	// A label can be withdrawn and reapplied during preflight.
+	return offer, confirmOperator(ctx, c)
 }
 
 func (c Config) dispatchPrompt(ctx context.Context, offer intakeOffer) (string, error) {
@@ -304,6 +326,9 @@ func (c Config) dispatchPrompt(ctx context.Context, offer intakeOffer) (string, 
 func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, limit int) error {
 	c.Issue = t.issue
 	offer, reason := preflight(ctx, c)
+	if ctx.Err() != nil {
+		return nil
+	}
 	if reason != "" {
 		t.Reason = reason
 		return t.save(db, path, "pending", limit)
@@ -341,20 +366,12 @@ func admit(ctx context.Context, db *sql.DB, c Config, path string, t *intake, li
 	return t.save(db, path, "pending", limit)
 }
 
-// Each free slot takes candidates in queue order until it reserves one.
-// A failed preflight frees that slot immediately, even during a slow create.
-// SQLite still enforces the live limit when the operator changes it mid-scan.
-func admitQueue(ctx context.Context, db *sql.DB, c Config, path string, queue []intake, offers map[int]intakeOffer, free, limit int) error {
+// Discovery already queued operator-selected issues. Check each candidate and
+// its dependencies in isolation. Unrelated histories must not gate admission.
+func admitQueue(ctx context.Context, db *sql.DB, c Config, path string, queue []intake, free, limit int) error {
 	candidates := make(chan intake, len(queue))
 	for _, t := range queue {
-		if _, ok := offers[t.issue]; ok {
-			candidates <- t
-		} else if t.Reason != "not_offered" {
-			t.Reason = "not_offered"
-			if err := t.save(db, path, "pending", limit); err != nil {
-				return err
-			}
-		}
+		candidates <- t
 	}
 	close(candidates)
 	slots := min(len(candidates), free)
@@ -502,10 +519,7 @@ func dispatchLoop(db *sql.DB, c Config, path string, budget, poll time.Duration,
 			}
 		}
 		if len(queue) > 0 && active < limit && (added || time.Now().After(scanAt)) {
-			offers, err := scan(ctx, c)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "policy scan failed", err)
-			} else if err = admitQueue(ctx, db, c, path, queue, offers, limit-active, limit); err != nil {
+			if err = admitQueue(ctx, db, c, path, queue, limit-active, limit); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				return 2
 			}

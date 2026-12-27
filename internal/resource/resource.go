@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 )
 
 //go:embed controller.py worker.py example.toml
@@ -35,7 +37,16 @@ func RunAt(ctx context.Context, home, checkout string, args []string, plan []byt
 			return err
 		}
 	}
-	cmd := exec.CommandContext(ctx, "python3", append([]string{"-I", filepath.Join(dir, "controller.py")}, args...)...)
+	python := "python3"
+	if runtime.GOOS == "windows" {
+		// The Store alias often resolves even when Python isn't installed.
+		if p, err := exec.LookPath(python); err != nil || strings.EqualFold(filepath.Base(filepath.Dir(p)), "WindowsApps") {
+			if exe, err := exec.LookPath("python.exe"); err == nil {
+				python = exe
+			}
+		}
+	}
+	cmd := exec.CommandContext(ctx, python, append([]string{"-I", filepath.Join(dir, "controller.py")}, args...)...)
 	cmd.Dir = checkout
 	cmd.Env = append(os.Environ(), "DEVLOOP_HOME="+home, "DEVLOOP_RESOURCE_PLAN="+string(plan))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

@@ -23,9 +23,7 @@ type gate2Binding struct {
 }
 
 func (r Receipt) assignedTo(c Config) bool {
-	return r.Mode == "dispatch" && r.Phase == "bound" && r.Reply && r.Cancellation == nil &&
-		r.Key == fmt.Sprintf("%d:%d:intake", c.Repository, c.Issue) && r.Delivery != "" &&
-		r.SessionID != "" && r.UserTurnID != "" && r.WorktreeID != "" && r.WorktreeIdentity != "" &&
+	return r.hasDispatchSession(c) && r.Reply && r.WorktreeID != "" && r.WorktreeIdentity != "" &&
 		r.PromptDigest != "" && r.StartBinding == r.chatBinding()
 }
 
@@ -108,7 +106,7 @@ func (t *intake) watchCI(ctx context.Context, db *sql.DB, c Config, path string)
 		return save(reason)
 	}
 	b := orcaBackend{c}
-	if !t.assignedTo(c) {
+	if t.Phase != "bound" || !t.assignedTo(c) {
 		return stop("binding_mismatch")
 	}
 	// A pending repair has no attributable implementation turn yet. Never
@@ -134,6 +132,13 @@ func (t *intake) watchCI(ctx context.Context, db *sql.DB, c Config, path string)
 		}
 	}
 	v, reason := readCI(ctx, c)
+	if reason == "external_merge" && v.ExternalMerge != nil {
+		t.Phase, t.Reason = "waiting", "gate4_external"
+		t.Gate4 = &workflow.Gate4Review{Issue: c.Issue, Repository: c.Repository, Repo: c.Name, PR: v.PR, Revision: v.Revision, Generation: v.Generation,
+			Base: v.Base, Head: v.Head, Status: "external", Commit: v.ExternalMerge.Commit, ExternalMerge: v.ExternalMerge,
+			Blocker: "Audit the actual merge and original gates. Do not replay approval or merge."}
+		return t.save(db, path, "bound", 0)
+	}
 	if reason == "repair_unconfirmed" && v.Phase == "in-progress" && t.Gate2 != nil &&
 		t.Gate2.Owner == v.Owner && t.Gate2.Generation == v.Generation && t.Gate2.PR == v.PR &&
 		t.Gate2.Base == v.Base && t.Gate2.Head == v.Head && t.Gate2.CheckRevision == v.CheckRevision {

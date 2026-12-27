@@ -31,11 +31,15 @@ func TestAgentForTierFallbackAndOverride(t *testing.T) {
 
 func TestLiveCapabilitiesAndOfflineProbe(t *testing.T) {
 	t.Setenv("DEVLOOP_CONSUMER", "super-secret-token")
+	check := `test -z "$DEVLOOP_CONSUMER"`
+	if currentPlatform() == "win32" {
+		check = "if defined DEVLOOP_CONSUMER exit 1"
+	}
 	c := Config{
 		Provides: []string{"desktop-gui", "arm64"},
 		Probes: map[string]ProbeConfig{
 			"ios-simulator": {
-				Check:        `test -z "$DEVLOOP_CONSUMER"`,
+				Check:        check,
 				OfflineReady: true,
 				TimeoutSec:   3,
 			},

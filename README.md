@@ -60,7 +60,8 @@ execution error to the original implementation chat and tracks delivery.
 
 Run `python3 e2e/independent.py` and `python3 e2e/gates.py` offline.
 
-See [Human Gate 4 decisions](docs/gate4.md) for review, repair and external merge recovery.
+See [Gate 4](docs/gate4.md) for automatic integration, human review and
+external merge recovery. Replay these paths offline with `python3 e2e/gate4.py`.
 
 ## Repository policy (`.github/devloop.yml`)
 

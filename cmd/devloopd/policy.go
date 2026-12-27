@@ -23,39 +23,34 @@ type intakeOffer struct {
 }
 
 // Use the CLI installed beside this daemon. Never execute a target checkout.
-func scan(ctx context.Context, c Config) (map[int]intakeOffer, error) {
+func scanIntake(ctx context.Context, c Config) (intakeOffer, string) {
+	if c.Issue <= 0 {
+		return intakeOffer{}, "invalid_intake"
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	args := []string{"scan"}
-	if c.Issue > 0 {
-		args = append(args, "--intake", strconv.Itoa(c.Issue))
-	}
 	var rows []struct {
 		intakeOffer
 		Number   int
 		Revision *int
 		Actions  []string
 	}
-	if err := issuePolicy(ctx, c, &rows, args...); err != nil || rows == nil {
-		return nil, fmt.Errorf("invalid scan result")
+	if err := issuePolicy(ctx, c, &rows, "scan", "--intake", strconv.Itoa(c.Issue)); err != nil || rows == nil || len(rows) > 1 {
+		return intakeOffer{}, "preflight_unavailable"
 	}
-	offers := map[int]intakeOffer{}
-	seen := map[int]bool{}
-	for _, r := range rows {
-		if seen[r.Number] || r.Number <= 0 || c.Issue > 0 && r.Number != c.Issue {
-			return nil, fmt.Errorf("ambiguous scan result")
-		}
-		seen[r.Number] = true
-		if r.Revision != nil && *r.Revision == 0 && len(r.Actions) == 1 && r.Actions[0] == "create" {
-			for _, dep := range r.Dependencies {
-				if dep <= 0 || dep == r.Number {
-					return nil, fmt.Errorf("invalid prerequisite")
-				}
-			}
-			offers[r.Number] = r.intakeOffer
+	if len(rows) == 0 {
+		return intakeOffer{}, "offer_changed"
+	}
+	r := rows[0]
+	if r.Number != c.Issue || r.Revision == nil || *r.Revision != 0 || len(r.Actions) != 1 || r.Actions[0] != "create" {
+		return intakeOffer{}, "invalid_offer"
+	}
+	for _, dep := range r.Dependencies {
+		if dep <= 0 || dep == r.Number {
+			return intakeOffer{}, "invalid_dependency"
 		}
 	}
-	return offers, nil
+	return r.intakeOffer, ""
 }
 
 func issuePolicy(ctx context.Context, c Config, result any, args ...string) error {
