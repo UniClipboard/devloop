@@ -81,6 +81,13 @@ func (c *client) integrate(n int, p object, actor, token string) object {
 	if eval.Policy.Gates.Gate4.Merge == "manual" {
 		return object{"level": eval.Level, "status": "manual integration required"}
 	}
+	// Integration can resume under stricter PR guards than the writer saw.
+	// A human approval may be required even when squash is still automatic.
+	if eval.Policy.Gates.Gate4.Approve == "human" {
+		data := obj(matched["data"])
+		require(data["automatic_token"] == nil && data["human_approval"] == k["head"], "maintainer must confirm approved head")
+		c.requireAdministrator(actor)
+	}
 	pr := num(k["pr"])
 	current := func() object { return c.pr(pr, "state,mergeCommit") }
 	if current()["state"] == "OPEN" {

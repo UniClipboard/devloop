@@ -204,6 +204,11 @@ func (c *client) readFresh(n int) object {
 	return c.inspect(c.read(n))
 }
 
+func (c *client) requireAdministrator(login string) {
+	perm := api("repos/" + c.repo + "/collaborators/" + url.PathEscape(login) + "/permission")
+	require(perm["permission"] == "admin" && obj(perm["user"])["type"] == "User", "GitHub administrator required")
+}
+
 func (c *client) submitGate4(v Gate4Review, action string) object {
 	login := gh(nil, "api", "user", "--jq", ".login")
 	data := object{"generation": v.Generation}
@@ -215,8 +220,7 @@ func (c *client) submitGate4(v Gate4Review, action string) object {
 		data["automatic_token"] = v.automaticToken
 		harness = "Repository automatic approval"
 	} else {
-		perm := api("repos/" + c.repo + "/collaborators/" + url.PathEscape(login) + "/permission")
-		require(perm["permission"] == "admin" && obj(perm["user"])["type"] == "User", "GitHub administrator required")
+		c.requireAdministrator(login)
 		data["gate4_token"] = v.Token
 	}
 	id := "gate4-" + action + "-" + key

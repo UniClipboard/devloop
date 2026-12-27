@@ -210,8 +210,22 @@ def replay(home, work, env, state, cli):
     assert len(requests) == 5 and requests[-2].startswith("gate3-ci-"), requests
     assert requests[-1].startswith("gate4-approve-auto-"), requests
 
-    # With no matching signed event, a second poll must not submit again.
+    # Resume integration after the default branch adds a human PR guard.
+    # The signed automatic approval still matches and squash is still enabled.
     (home / "merged").unlink()
+    (home / "merge-called").unlink()
+    state.write_bytes((home / "approved.json").read_bytes())
+    env["REQUEST"] = (home / "approval.json").read_text()
+    policy.write_text(config)
+    assert cli("summary", "1")["phase"] == "verified"
+    rejected = cli("action", "integrate", ok=False)
+    assert "maintainer must confirm approved head" in rejected["error"], rejected
+    assert not (home / "merge-called").exists()
+    assert state.read_bytes() == (home / "approved.json").read_bytes()
+    trace.append(["new human guard", "integration blocked"])
+
+    # With no matching signed event, a second poll must not submit again.
+    policy.write_text(config.split("pr_guards:")[0])
     state.write_text(original)
     env.update(DEVLOOP_HOME=str(home / "uncertain"), DROP_REQUEST="1")
     env.pop("REPO_BOT_TOKEN", None)

@@ -17,9 +17,11 @@ to the original assignment. A takeover changes the generation and requires
 a new assignment. The dispatcher waits for
 outstanding verifier deliveries. The CLI checks the current owner, active
 lease, holds, dependencies, PR head and base, evidence, checks and media.
-The App repeats validation before recording approval. A human PR guard
-always takes precedence. The daemon sends a review notification only when
-the decision is ready for a human.
+The App repeats validation before recording approval. The integration job
+checks the current policy again on each attempt. If a guard now requires a
+human decision, the job requires administrator confirmation of the exact head
+even when automatic squash remains enabled. The daemon sends a review
+notification only when the decision is ready for a human.
 
 Use `devloop --repo OWNER/NAME gate4 NUMBER` for a read-only observation.
 `automatic` indicates the policy path. Inspect `Blocker` and `Checks` for

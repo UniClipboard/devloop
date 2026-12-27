@@ -38,6 +38,10 @@ def transport(a):
             )
 
         if action("transition")["integrate"]:
+            if req["action"] == "approve" and "automatic_token" in req["data"]:
+                # Keep the signed state at the boundary between the two Actions steps.
+                (directory / "approved.json").write_bytes(state.read_bytes())
+                (directory / "approval.json").write_text(env["REQUEST"])
             action("integrate")
         return f"https://github.com/{repo}/actions/runs/8"
     if a[:2] == ["run", "watch"]:
