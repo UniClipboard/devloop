@@ -196,6 +196,16 @@ func validateConfig(mode string, c Config, state, report string, budget, poll ti
 	return ""
 }
 
+// A drive letter in a file URI belongs in the path. Otherwise SQLite
+// interprets the drive and backslashes as a remote authority.
+func stateURI(path string) string {
+	path = filepath.ToSlash(path)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
+}
+
 func main() {
 	workflow.TakeStateKeys(false)
 	config := flag.String("config", "", "JSON profile")
@@ -249,8 +259,7 @@ func main() {
 		}
 	}
 	if *stop > 0 {
-		uri := url.URL{Scheme: "file", Path: path}
-		db, err := sql.Open("sqlite", uri.String()+"?mode=rw&_pragma=busy_timeout(5000)")
+		db, err := sql.Open("sqlite", stateURI(path)+"?mode=rw&_pragma=busy_timeout(5000)")
 		if err != nil {
 			fail("storage unavailable")
 		}
@@ -267,8 +276,7 @@ func main() {
 		fail("cannot open state")
 	}
 	f.Close()
-	uri := url.URL{Scheme: "file", Path: path}
-	db, err := sql.Open("sqlite", uri.String()+"?_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", stateURI(path)+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		fail("storage unavailable")
 	}

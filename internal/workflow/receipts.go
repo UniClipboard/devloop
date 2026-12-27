@@ -31,7 +31,7 @@ func (c *client) origin() {
 	require(!strings.Contains(url, "\n") && url == git("remote", "get-url", "--push", "--all", "origin"), "ambiguous origin")
 	dest := strings.TrimSuffix(strings.TrimRight(strings.ToLower(url), "/"), ".git")
 	repo := strings.ToLower(c.repo)
-	require(one(dest, "https://github.com/"+repo, "git@github.com:"+repo, "ssh://git@github.com/"+repo) || filepath.IsAbs(url) && strings.HasSuffix(dest, "/"+repo), "origin does not match repository")
+	require(one(dest, "https://github.com/"+repo, "git@github.com:"+repo, "ssh://git@github.com/"+repo) || filepath.IsAbs(url) && strings.HasSuffix(filepath.ToSlash(dest), "/"+repo), "origin does not match repository")
 }
 func observation(n int, b []byte) object {
 	v := obj(decode(b))

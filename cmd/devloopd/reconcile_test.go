@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -14,8 +15,8 @@ import (
 
 func openTestIntakeDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "intake.sqlite")
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
+	dbPath := filepath.Join(t.TempDir(), "intake #1.sqlite")
+	db, err := sql.Open("sqlite", stateURI(dbPath)+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,6 +24,9 @@ func openTestIntakeDB(t *testing.T) *sql.DB {
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(`CREATE TABLE intake(issue INTEGER PRIMARY KEY, phase TEXT NOT NULL, receipt TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("SQLite opened a different path: %v", err)
 	}
 	return db
 }

@@ -17,7 +17,12 @@ func TestOrcaDispatchPrompt(t *testing.T) {
 [ "$*" = "api repos/example-org/demo/contents/.devloop/prompts/coordinator.md" ] || exit 1
 echo '{"type":"file","encoding":"base64","content":"` + template + `"}'
 `
-	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(gh), 0700); err != nil {
+	name := "gh"
+	if currentPlatform() == "win32" {
+		name = "gh.cmd"
+		gh = "@echo off\r\nif not \"%*\"==\"api repos/example-org/demo/contents/.devloop/prompts/coordinator.md\" exit /b 1\r\necho " + `{"type":"file","encoding":"base64","content":"` + template + `"}`
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(gh), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
