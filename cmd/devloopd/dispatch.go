@@ -170,8 +170,8 @@ func reconcile(ctx context.Context, db *sql.DB, c Config, path string, t intake)
 	if state == "review" || t.Gate4 != nil && (state == "closed" || state == "open" || state == "waiting") {
 		var review workflow.Gate4Review
 		command := "notify"
-		// Only the bound dispatcher may ask the App to apply automatic
-		// policy. A read, a notification, or a smoke run never submits it.
+		// Check local scheduling state before requesting automatic approval.
+		// The App authorizes the GitHub actor against the signed candidate.
 		if state == "review" && t.hasDispatchSession(c) && (c.Backend != "orca" || t.assignedTo(c)) &&
 			!slices.ContainsFunc(t.Gate3, reviewDelivery.needsDelivery) {
 			command = "advance"

@@ -14,9 +14,14 @@ After Gate 3, a bound dispatcher requests integration when the effective
 default-branch policy specifies `approve: auto` and `merge: auto_squash`.
 This includes candidates verified through `ci_only`. Automatic dispatch applies
 to the original assignment. A takeover changes the generation and requires
-a new assignment. The dispatcher waits for
-outstanding verifier deliveries. The CLI checks the current owner, active
-lease, holds, dependencies, PR head and base, evidence, checks and media.
+a new assignment. Before calling `advance`, the dispatcher checks the local
+session binding and waits for outstanding verifier deliveries. These are
+local scheduling checks. The App cannot attest to a local process or its
+delivery queue. The lease owner can also submit an eligible approval directly
+under the same repository policy.
+
+The CLI checks the current owner, active lease, holds, dependencies,
+PR head and base, evidence, checks and media.
 The App repeats validation before recording approval. The integration job
 checks the current policy again on each attempt. If a guard now requires a
 human decision, the job requires administrator confirmation of the exact head
@@ -25,8 +30,8 @@ notification only when the decision is ready for a human.
 
 Use `devloop --repo OWNER/NAME gate4 NUMBER` for a read-only observation.
 `automatic` indicates the policy path. Inspect `Blocker` and `Checks` for
-pending prerequisites. Only the dispatcher's `advance` operation submits an
-automatic decision. `integrating` still needs confirmation. The dispatcher
+pending prerequisites. A status read or notification never submits an
+approval. `integrating` still needs confirmation. The dispatcher
 marks completion after observing the signed merge, matching commit and
 issue closure. Waiting for a decision or integration releases the worker slot.
 
