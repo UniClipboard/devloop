@@ -13,6 +13,9 @@ import (
 
 // Gate4Review contains no PR prose or executable instructions.
 type Gate4Review struct {
+	automaticToken                                                string
+	skips                                                         object
+	ExternalMerge                                                 *ExternalMerge `json:",omitempty"`
 	BranchEvidence                                                [2]bool
 	Repository                                                    int64
 	Repo, Owner, Head, Base, Gate2, Gate3, Key, Token             string
@@ -24,7 +27,7 @@ type Gate4Review struct {
 }
 
 func (c *client) gate4(args []string) any {
-	require(!c.offline && validRepo(c.repo) && (len(args) == 1 || len(args) == 3 && args[1] == "notify" || len(args) == 4 && one(args[1], "approve", "repair")), "expected NUMBER [approve|repair HEAD TOKEN]")
+	require(!c.offline && validRepo(c.repo) && (len(args) == 1 || len(args) == 3 && one(args[1], "notify", "advance") || len(args) == 4 && one(args[1], "approve", "repair")), "expected NUMBER [approve|repair HEAD TOKEN]")
 	n := number(args[0])
 	repo := api("repos/" + c.repo)
 	c.defaultBranch = str(repo["default_branch"])
@@ -41,7 +44,16 @@ func (c *client) gate4(args []string) any {
 		require(v.Status == "pending" && v.Token != "" && args[2] == v.Head && args[3] == v.Token, "stale or blocked decision: "+v.Blocker)
 		return c.submitGate4(v, args[1])
 	}
-	if len(args) == 3 && v.Status == "pending" && v.Merge != "" {
+	if len(args) == 3 && args[1] == "advance" && v.Status == "automatic" && v.automaticToken != "" {
+		result, err := attempt(func() any { return c.submitGate4(v, "approve") })
+		if err != nil {
+			v.Blocker = err.Error()
+		} else {
+			v.Status = "integrating"
+			v.Delivery = str(obj(result)["status"])
+		}
+	}
+	if len(args) == 3 && v.Status == "pending" && v.Token != "" {
 		v.Delivery = c.notifyGate4(i, v)
 	}
 	return v
@@ -55,7 +67,17 @@ func (c *client) reviewGate4(i object, repository int64) Gate4Review {
 	s := obj(r["state"])
 	k := obj(s["candidate"])
 	v := Gate4Review{Repo: c.repo, Repository: repository, Issue: n, PR: num(k["pr"]), Generation: num(s["generation"]), Revision: num(s["revision"]), Head: str(k["head"]), Base: str(k["base"]), Owner: str(s["owner"]), Until: stamp(s["until"]), Checks: "NOT_RUN"}
-	if !one(str(s["phase"]), "in-review", "verified", "merged", "released") {
+	if !pendingCandidate(s) && !one(str(s["phase"]), "verified", "merged", "released") {
+		return v
+	}
+	pr := c.pull(s)
+	require(num(pr["number"]) == v.PR && num(nested(pr, "base", "repo")["id"]) == int(v.Repository), "wrong PR")
+	if m := c.externalMerge(s, pr); m != nil {
+		v.Status, v.Commit, v.ExternalMerge = "external", m.Commit, m
+		v.Blocker = "Merged externally. Audit the actual commit and original gates. Do not replay approval or merge."
+		return v
+	}
+	if one(str(s["phase"]), "in-progress", "verifying") {
 		return v
 	}
 	var check, verify object
@@ -79,8 +101,6 @@ func (c *client) reviewGate4(i object, repository int64) Gate4Review {
 	v.Gate3 = str(obj(vd["evidence"])["sha256"])
 	require(num(d["generation"]) == v.Generation && num(vd["generation"]) == v.Generation && num(d["pr"]) == v.PR && d["head"] == v.Head && d["base"] == v.Base && digest(v.Gate3) && digest(v.Gate2), "signed candidate missing")
 	v.Key = sha256Hex(encode([]any{v.Repository, v.Repo, n, v.Generation, v.PR, v.Head, v.Base, v.Gate3}))
-	pr := api(fmt.Sprintf("repos/%s/pulls/%d", c.repo, v.PR))
-	require(num(pr["number"]) == v.PR && num(nested(pr, "base", "repo")["id"]) == int(v.Repository), "wrong PR")
 	if pr["merged"] == true {
 		v.Commit = str(pr["merge_commit_sha"])
 		v.Status = "external"
@@ -98,11 +118,8 @@ func (c *client) reviewGate4(i object, repository int64) Gate4Review {
 	if s["phase"] == "verified" {
 		v.Status = "integrating"
 		v.Blocker = "Approval recorded. Inspect the original integration run."
-		eval, _ := c.decisionWithPR(s, str(verify["actor"]))
-		if eval.Policy.Gates.Gate4.Approve != "human" {
-			v.Status = ""
-			return v
-		}
+		eval := c.evaluatePR(s, pr)
+		c.requireVerifier(s, pr, eval, str(verify["actor"]))
 		v.Merge = eval.Policy.Gates.Gate4.Merge
 		if v.Merge == "manual" {
 			v.Blocker = "Approval recorded. Manual integration required."
@@ -115,9 +132,10 @@ func (c *client) reviewGate4(i object, repository int64) Gate4Review {
 		require(pr["state"] == "open" && pr["merged"] == false && obj(pr["head"])["sha"] == v.Head && obj(pr["base"])["sha"] == v.Base && num(nested(pr, "head", "repo")["id"]) == int(v.Repository), "PR closed or head/base changed")
 		eval := c.evaluatePR(s, pr)
 		g := eval.Policy.Gates.Gate4
-		if g.Approve != "human" {
-			v.Status = ""
-			return nil
+		if g.Approve == "auto" {
+			v.Status = "automatic"
+			require(g.Merge == "auto_squash", "manual integration required")
+			require(v.Generation == 1, "assignment changed after initial dispatch")
 		}
 		v.Level, v.Merge, v.Mode, v.Guards, v.MediaRequired = eval.Level, g.Merge, eval.Policy.Gates.Gate3.Mode, eval.PRGuards, g.RequirePRMedia
 		require(clean(r) && i["locked"] == false && one("approve", list(r["actions"])...) && len(r["pending_dependencies"].([]int)) == 0 && len(list(r["missing_capabilities"])) == 0, "issue held or inconsistent")
@@ -130,11 +148,19 @@ func (c *client) reviewGate4(i object, repository int64) Gate4Review {
 		c.requireVerifier(s, pr, eval, str(verify["actor"]))
 		c.verifyConfirmedEvidence(n, "check", d, s)
 		c.verifyConfirmedEvidence(n, "verify", vd, s)
-		view := c.validatePR(n, k, "approve", nil)
+		checks := c.checks(k)
+		v.skips = c.conditional(checks)
+		k["skips"] = v.skips
+		view := c.validatePRWithChecks(n, k, "approve", nil, checks)
 		c.ci(k, view, false)
 		v.Checks = "PASS"
 		validatePRMedia(view, pr, eval)
-		v.Token = sha256Hex(encode([]any{v.Key, v.Revision, v.Owner, eval, pr["body"], view["body"]}))
+		token := sha256Hex(encode([]any{v.Key, v.Revision, v.Owner, eval, pr["body"], view["body"], v.skips}))
+		if g.Approve == "auto" {
+			v.automaticToken = token
+		} else {
+			v.Token = token
+		}
 		return nil
 	})
 	if err != nil {
@@ -180,29 +206,46 @@ func (c *client) readFresh(n int) object {
 
 func (c *client) submitGate4(v Gate4Review, action string) object {
 	login := gh(nil, "api", "user", "--jq", ".login")
-	perm := api("repos/" + c.repo + "/collaborators/" + url.PathEscape(login) + "/permission")
-	require(perm["permission"] == "admin" && obj(perm["user"])["type"] == "User", "GitHub administrator required")
-	data := object{"generation": v.Generation, "gate4_token": v.Token}
-	id := "gate4-" + action + "-" + v.Token
+	data := object{"generation": v.Generation}
+	key := v.Token
+	harness := "Human review"
+	if v.Status == "automatic" {
+		require(action == "approve" && v.automaticToken != "" && v.Owner == login, "only the lease owner can submit automatic approval")
+		key = "auto-" + sha256Hex(encode([]any{v.Key, v.Revision}))
+		data["automatic_token"] = v.automaticToken
+		harness = "Repository automatic approval"
+	} else {
+		perm := api("repos/" + c.repo + "/collaborators/" + url.PathEscape(login) + "/permission")
+		require(perm["permission"] == "admin" && obj(perm["user"])["type"] == "User", "GitHub administrator required")
+		data["gate4_token"] = v.Token
+	}
+	id := "gate4-" + action + "-" + key
+	dir := filepath.Join(must(devhome.Resolve("")), "gate4")
+	require(os.MkdirAll(dir, 0700) == nil, "cannot save decision")
+	path := filepath.Join(dir, key)
+	_, statErr := os.Stat(path)
+	require(os.IsNotExist(statErr), "decision already submitted or unavailable. Inspect original workflow and signed history")
 	if action == "repair" {
 		data["problem"] = "human-review"
 	} else {
 		dir := must(os.MkdirTemp("", "gate4-*"))
 		defer os.RemoveAll(dir)
 		file := filepath.Join(dir, "review.json")
-		receipt := object{"issue": v.Issue, "pr": v.PR, "gate": 4, "head": v.Head, "base": v.Base, "result": "passed", "environment": "GitHub", "execution": id, "harness": "Human review", "time": iso(time.Now()), "reviewer": login, "gate3": v.Gate3}
+		receipt := object{"issue": v.Issue, "pr": v.PR, "gate": 4, "head": v.Head, "base": v.Base, "result": "passed", "environment": "GitHub", "execution": id, "harness": harness, "time": iso(time.Now()), "reviewer": login, "gate3": v.Gate3}
 		require(os.WriteFile(file, encode(receipt), 0600) == nil, "cannot save approval")
 		data["evidence"] = c.publish(v.Issue, []string{file})[0]
-		data["human_approval"] = v.Head
+		if v.Status != "automatic" {
+			data["human_approval"] = v.Head
+		}
+		if len(v.skips) > 0 {
+			data["skips"] = v.skips
+		}
 	}
 	fresh := c.readFresh(v.Issue)
 	require(clean(fresh) && num(obj(fresh["state"])["revision"]) == v.Revision && v.Until.After(time.Now()), "stale decision")
 	p := object{"v": 1, "id": id, "revision": v.Revision, "action": action, "data": data}
 	// Serialize submissions from this installation. After a lost response only
 	// a signed event can establish the outcome. Never dispatch on a retry.
-	dir := filepath.Join(must(devhome.Resolve("")), "gate4")
-	require(os.MkdirAll(dir, 0700) == nil, "cannot save decision")
-	path := filepath.Join(dir, v.Token)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	require(err == nil, "decision already submitted or unavailable. Inspect original workflow and signed history")
 	_, err = f.WriteString(id)

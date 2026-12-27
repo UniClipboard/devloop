@@ -111,6 +111,13 @@ func (c *client) offer(i object) object {
 	require(one("devloop", labels(i)...), "missing enrollment label")
 	r := c.inspect(i)
 	s := obj(r["state"])
+	actions := list(r["actions"])
+	if one("warn", actions...) || one("takeover", actions...) || one("unblock", actions...) {
+		c.observeCandidate(r)
+		if r["external_merge"] != nil {
+			return nil
+		}
+	}
 	if len(list(s["blockers"])) > 0 {
 		reason := c.proof(i, r)
 		if reason == "" {
@@ -172,6 +179,10 @@ func (c *client) recover(n int) object {
 // Re-read only the selected issue and its prerequisites in a fresh CLI process.
 // A create offer authorizes enrollment only. The App still owns the lease.
 func (c *client) preflight(n int) []object {
+	if !c.offline && c.policy().Repository.StateLog.Store == "single_comment" {
+		// Enrollment would create a history this installation cannot replay.
+		stateVerifyPublicKey(c.repo)
+	}
 	i := c.read(n)
 	if i["pull_request"] != nil || !one(c.policy().Repository.DispatchLabel, labels(i)...) || len(c.events(i)) != 0 {
 		return []object{}

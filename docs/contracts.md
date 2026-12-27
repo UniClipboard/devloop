@@ -20,6 +20,19 @@ intake key is repository ID, issue number and intake. Coding generations and
 gates remain inside the target repository. Only the smoke variants use a fixed
 reply.
 
+Each available slot runs a separate `scan --intake NUMBER` before reservation.
+Only one exact revision-zero `create` offer with no diagnostics allows a start.
+A failed read blocks that candidate, including any issue that depends on it.
+Unrelated candidates can proceed in the same round. The App still authorizes
+ownership and every transition.
+
+**Integration.** [Gate 4](gate4.md) distinguishes a human decision, automatic
+policy, a submitted request, a confirmed merge and an external merge. The
+automatic request has a separate `automatic_token` and no human confirmation.
+The serialized App writer recomputes the decision against the current signed
+revision and checks the actor, policy and candidate. GitHub merge observations
+alone cannot change signed history.
+
 **Implemented relay and smoke subset.** See the [runbook](v1.md) for smoke
 acceptance and [dispatch](dispatch.md) for dispatch relay acceptance.
 The Go relay (`devloopd relay`) accepts signed `issues.labeled` payloads up to

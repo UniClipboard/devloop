@@ -55,7 +55,8 @@ func (c *client) gateStatus(n int, r object) object {
 	if len(requests) > 0 {
 		r["gate3_requests"] = requests
 	}
-	if !one(str(s["phase"]), "in-progress", "verifying", "in-review") {
+	observed := c.observeCandidate(r)
+	if r["external_merge"] != nil || !one(str(s["phase"]), "in-progress", "verifying", "in-review") {
 		return r
 	}
 	require(clean(r) && len(list(r["holds"])) == 0 && len(list(s["blockers"])) == 0 && len(r["pending_dependencies"].([]int)) == 0, "held or inconsistent task")
@@ -107,7 +108,7 @@ func (c *client) gateStatus(n int, r object) object {
 			}
 		}
 		r["gate2_results"] = results
-		eval, _ := c.evaluateCandidate(s)
+		eval := c.evaluatePR(s, observed)
 		r["policy"] = object{
 			"level":                 eval.Level,
 			"agent_tier":            eval.Policy.AgentTier,

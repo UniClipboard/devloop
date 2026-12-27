@@ -15,6 +15,7 @@ const CIProblem = "required-pr-ci"
 // CIStatus contains only the fields needed to bind a repair to signed App
 // history. Never pass a PR description, a log or an arbitrary URL to an agent.
 type CIStatus struct {
+	ExternalMerge                                     *ExternalMerge `json:",omitempty"`
 	Number, PR, Generation, Revision, CheckRevision   int
 	Repository                                        int64
 	Owner, Phase, Base, Head, Gate2, RepairID, Reason string
@@ -49,6 +50,15 @@ func (c *client) ciStatus(n int) CIStatus {
 	if v.Phase == "planning" {
 		return stop("planning")
 	}
+	var pr object
+	if pendingCandidate(s) {
+		pr = c.pull(s)
+		if m := c.externalMerge(s, pr); m != nil {
+			require(num(nested(pr, "base", "repo")["id"]) == int(v.Repository), "wrong PR")
+			v.ExternalMerge = m
+			return stop("external_merge")
+		}
+	}
 	if !clean(r) || i["state"] != "open" || i["locked"] != false || len(list(r["holds"])) != 0 || len(list(s["blockers"])) != 0 || len(r["pending_dependencies"].([]int)) != 0 || len(list(r["missing_capabilities"])) != 0 {
 		return stop("held_or_inconsistent")
 	}
@@ -79,7 +89,9 @@ func (c *client) ciStatus(n int) CIStatus {
 	} else if !one(v.Phase, "verifying", "in-review", "verified") || !one("repair", list(r["actions"])...) || nested(s, "observations", "2")["result"] != "passed" {
 		return stop("repair_unavailable")
 	}
-	pr := api(fmt.Sprintf("repos/%s/pulls/%d", c.repo, v.PR))
+	if pr == nil {
+		pr = c.pull(s)
+	}
 	if pr["state"] != "open" || pr["merged"] != false || num(pr["number"]) != v.PR {
 		return stop("pr_closed")
 	}

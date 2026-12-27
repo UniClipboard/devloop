@@ -29,9 +29,21 @@ def gh(a):
     os.chdir(root / "source")
     path = a[-1]
     case = os.getenv("CASE")
+    if "/issues?state=open" in path:
+        return [[json.loads((root / "issue.json").read_text())]]
     if a[:2] == ["workflow", "run"]:
+        request = json.loads(path.removeprefix("request="))
+        if request["id"].startswith("gate4-approve-auto-"):
+            assert request["data"]["automatic_token"]
+            assert "human_approval" not in request["data"]
+            assert "gate4_token" not in request["data"]
+            # The merge credential belongs only to the simulated Actions job.
+            assert "REPO_BOT_TOKEN" not in os.environ
+            os.environ["REPO_BOT_TOKEN"] = "executor"
         with (root / "requests").open("a") as f:
-            print(json.loads(path.removeprefix("request="))["id"], file=f)
+            print(request["id"], file=f)
+        if os.getenv("DROP_REQUEST"):
+            sys.exit(1)
         if (root / "key.pem").exists():
             os.environ["DEVLOOP_STATE_PRIVATE_KEY"] = str(root / "key.pem")
         os.environ["DEVLOOP_POLICY_FILE"] = str(root / "policy")
@@ -41,6 +53,9 @@ def gh(a):
         sys.exit(1)
     if a[1] == "user" and case == "owner":
         return "other"
+    if case in ("notify-error", "owner"):
+        # Isolate the actor/notification failure from check readiness.
+        case = "green"
     if path.endswith("devloop.yml?ref=main"):
         policy = (root / "policy").read_text()
         if case == "expired":
@@ -145,6 +160,11 @@ def orca(a):
         (root / "history-read").touch()
         raise AssertionError("CI must use the saved assignment")
     if a[0] == "worktree":
+        if case == "automatic":
+            return dict(totalCount=1, truncated=False, worktrees=[dict(
+                id="main", repoId="workspace", hostId="local", projectId="github:" + repo,
+                path=str(root / "source"), isMainWorktree=True,
+            )])
         return dict(
             totalCount=1,
             truncated=False,
@@ -378,6 +398,21 @@ ci:
         )
         if review:
             assert not cli("gate4", "1")["Status"]
+            if not independent:
+                before = state.read_text()
+                (home / "checked.json").write_text(before)
+                (home / "merged").touch()
+                v = cli("gate-status", "1")
+                assert v["state"]["phase"] == "verifying" and v["actions"] == []
+                assert v["external_merge"]["Matches"] and v["external_merge"]["Commit"] == "d" * 40
+                assert cli("ci-status", "1")["Reason"] == "external_merge"
+                env["CASE"] = "stale"
+                v = cli("gate4", "1", "advance", "9")
+                assert v["Status"] == "external" and not v["ExternalMerge"]["Matches"]
+                assert not v["Token"] and not (home / "requests").exists()
+                assert state.read_text() == before
+                (home / "merged").unlink()
+                env["CASE"] = "green"
         if independent:
             env["REQUEST"] = json.dumps(
                 dict(
@@ -580,6 +615,7 @@ ci:
         assert current["CIRepairs"][0]["Candidate"]["Level"] == level
         assert trace[-1]["phase"] == "in-progress"
         poll("restart", "already_sent", 1, 1)
+        db.close()
         return
     for case, reason in dict(
         advisory="no_required_failure",
@@ -623,6 +659,7 @@ ci:
     poll("expired", "lease_expired", 3, 2)
     poll("uncertain", "send_uncertain", 4, 3)
     poll("restart-uncertain", "send_uncertain", 4, 3)
+    db.close()
 
 
 def build_daemon(tmp, daemon):

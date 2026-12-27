@@ -1,6 +1,7 @@
 """Exercise the compiled relay and worker using loopback services only."""
 
 import base64
+from contextlib import closing
 import hashlib
 import hmac
 import http.server
@@ -117,7 +118,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
                 obj.append(json.loads(Path("signed.json").read_text()))
             if case == "dispatch_direct" and 64 in offered:
                 for row in obj:
-                    if row["number"] == 64 and Path("scanned").exists():
+                    if row["number"] == 64:
                         row["prs"] = [dict(title="Fixes #64")]
                     if row["number"] == 65:
                         row["history"] = [dict(body="<!-- unic-bus: old owner -->")]
@@ -340,7 +341,7 @@ def check(name, exit_code, starts, phase, reason):
                     assert deliver(installation={"id": 101}) == 403
                 assert deliver() == 202
                 assert deliver() == 202
-                with sqlite3.connect("relay.db") as db:
+                with closing(sqlite3.connect("relay.db")) as db, db:
                     assert db.execute("select count(*) from inbox").fetchone() == (1,)
                 relay.terminate()
                 relay.wait()
@@ -444,17 +445,18 @@ def check_dispatch():
             )
             Path("worker.json").write_text(json.dumps(profile))
             for i in range(2):
-                assert worker("1s").wait(timeout=6) == 4
+                # Allow a cold start of the daemon, sibling CLI and catalog.
+                assert worker().wait(timeout=6) == 4
                 r = json.loads(Path("report.json").read_text())
                 assert (
                     r["Mode"] == "dispatch-fixture"
                     and r["Phase"] == "bound"
                     and r["Acknowledged"]
-                )
+                ), r
                 assert r["Result"] == "unknown" and Path(
                     "starts"
                 ).read_text().splitlines() == ["#42 [Export [CSV] $HOME]"]
-            with sqlite3.connect("worker.db") as db:
+            with closing(sqlite3.connect("worker.db")) as db, db:
                 db.execute(
                     "CREATE UNIQUE INDEX active ON intake((1)) WHERE phase IN ('pending','starting','bound')"
                 )
@@ -471,7 +473,7 @@ def check_dispatch():
                 if process is None:
                     process = worker("2s", flags=flags)
                 assert process.wait(timeout=8) == 4
-                with sqlite3.connect("worker.db") as db:
+                with closing(sqlite3.connect("worker.db")) as db, db:
                     rows = {
                         n: json.loads(raw)
                         for n, raw in db.execute("SELECT issue, receipt FROM intake")
@@ -555,7 +557,7 @@ def check_dispatch():
             deliveries.append(48)
             verify(phases)
             assert not deliveries
-            assert all(s[40]["Reason"] == "not_offered" for s in snapshots)
+            assert all(s[40]["Reason"] == "offer_changed" for s in snapshots)
             missed_issues.clear()
             missed_events.clear()
             missed_etag = ""
@@ -573,7 +575,7 @@ def check_dispatch():
 
 
 def signed_scan_issue(home):
-    """Add a signed neighbor to the shared scan using the real transition writer."""
+    """Use the real transition writer for a selected issue's signed history."""
     private, public = gen_ed25519(home, "state")
     write_fake_gh(home / "gh")
     db = home / "github.json"
@@ -669,7 +671,7 @@ def check_dispatch_direct():
             offered.update([61, 62, 63])
             missed_issues.extend(
                 [
-                    dict(number=61),
+                    dict(number=81),
                     dict(number=62),
                     dict(number=63, pr=True),
                 ]
@@ -697,22 +699,31 @@ def check_dispatch_direct():
                 }
             )
             private, public = signed_scan_issue(Path(tmp))
+            # The damaged row must be tried before the two healthy starts.
+            missed_events[81] = [
+                dict(missed_events[61][0], id=99081, created_at="2026-12-16T07:59:00Z")
+            ]
             _, wrong = gen_ed25519(Path(tmp), "wrong")
             # A leaked private key would let the scanner derive a missing public key.
             for invalid in (dict(DEVLOOP_STATE_PRIVATE_KEY=private),
                             dict(DEVLOOP_STATE_PUBLIC_KEY=wrong)):
                 assert worker("1s", worker_env=dict(direct_env, **invalid)).wait(timeout=6) == 4
                 assert not Path("starts").exists()
+                invalid_row = json.loads(Path("report-81.json").read_text())
+                assert invalid_row["Reason"] == "preflight_unavailable", invalid_row
+            missed_issues.append(dict(number=61))
+            missed_etag = '"direct-etag-healthy"'
             # Run twice (simulating restart) and verify single start, ETag 304, no relay calls.
             for key in (public, str(Path(tmp) / "state.pub.pem")):
                 direct_env["DEVLOOP_STATE_PUBLIC_KEY"] = key
                 assert worker("1s", worker_env=direct_env).wait(timeout=6) == 4
-                with sqlite3.connect("worker.db") as db:
+                with closing(sqlite3.connect("worker.db")) as db, db:
                     rows = {
                         n: json.loads(raw)
                         for n, raw in db.execute("SELECT issue, receipt FROM intake")
                     }
-                assert list(rows.keys()) == [61], rows
+                assert set(rows) == {61, 81}, rows
+                assert rows[81]["Reason"] == "offer_changed", rows[81]
                 assert (
                     rows[61]["Phase"] == "bound"
                     and rows[61]["Delivery"] == "github-event-99061"
@@ -725,6 +736,10 @@ def check_dispatch_direct():
             assert missed_not_modified[0] >= 1
             # One existing session, two free slots. A changed PR, legacy
             # ownership and a changed operator must not consume those slots.
+            # A damaged history on the old pending issue must not stop 67/68.
+            broken = json.loads(Path("signed.json").read_text())
+            broken["history"][0]["body"] += "invalid"
+            Path("signed.json").write_text(json.dumps(broken))
             for n in range(64, 70):
                 offered.add(n)
                 missed_issues.append(dict(number=n))
@@ -736,7 +751,7 @@ def check_dispatch_direct():
                 )
                 == 4
             )
-            with sqlite3.connect("worker.db") as db:
+            with closing(sqlite3.connect("worker.db")) as db, db:
                 batch = {
                     n: json.loads(raw)
                     for n, raw in db.execute("SELECT issue,receipt FROM intake")
@@ -747,6 +762,7 @@ def check_dispatch_direct():
                 68,
             }, batch
             assert all(batch[n]["Phase"] == "pending" for n in (64, 65, 66, 69))
+            assert batch[81]["Reason"] == "preflight_unavailable", batch[81]
             assert batch[64]["Reason"] == "offer_changed"
             assert batch[65]["Reason"] == "preflight_unavailable"
             assert batch[66]["Reason"] == "operator_unconfirmed"
@@ -839,7 +855,7 @@ def check_dispatch_go_relay():
             assert deliver_dispatch("closed-issue", state="closed") == 204
             assert deliver_dispatch("d-71a", issue=71) == 202
             assert deliver_dispatch("d-71b", issue=71) == 204
-            with sqlite3.connect("relay.db") as db:
+            with closing(sqlite3.connect("relay.db")) as db, db:
                 assert db.execute("select count(*) from slot").fetchone() == (1,)
 
             # Restart Go relay to verify durable slot persistence across restart.
@@ -850,7 +866,7 @@ def check_dispatch_go_relay():
             offered.add(71)
             for _ in range(2):
                 assert worker("1s").wait(timeout=6) == 4
-                with sqlite3.connect("worker.db") as db:
+                with closing(sqlite3.connect("worker.db")) as db, db:
                     rows = {
                         n: json.loads(raw)
                         for n, raw in db.execute("SELECT issue, receipt FROM intake")

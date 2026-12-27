@@ -12,6 +12,11 @@ on:
       - 'internal/devhome/**'
       - 'e2e/resources*.sh'
       - 'e2e/policy.py'
+      - 'e2e/gate4.py'
+      - 'e2e/orca_ci.py'
+      - 'e2e/delivery.py'
+      - 'e2e/run.py'
+      - 'e2e/gates.py'
       - 'e2e/artifacts.py'
       - 'e2e/statelog.py'
       - 'internal/attestation/**/*.go'
@@ -52,6 +57,7 @@ jobs:
       - run: go vet ./...
       - run: python3 e2e/run.py
       - run: python3 e2e/gates.py
+      - run: python3 e2e/gate4.py
       - run: python3 e2e/independent.py
       - run: python3 e2e/policy.py
       - run: sh e2e/resources.sh

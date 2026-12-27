@@ -169,9 +169,7 @@ func (c *client) requiredCheckStatus(checks []object) ([]string, string) {
 	return sorted(names), ""
 }
 func (c *client) evaluateCandidate(s object) (policy.EvalResult, object) {
-	k := obj(s["candidate"])
-	path := fmt.Sprintf("repos/%s/pulls/%d", c.repo, num(k["pr"]))
-	pr := api(path)
+	pr := c.pull(s)
 	return c.evaluatePR(s, pr), pr
 }
 func (c *client) evaluatePR(s, pr object) policy.EvalResult {
@@ -239,6 +237,10 @@ func validatePRMedia(p, prREST object, eval policy.EvalResult) {
 }
 
 func (c *client) validatePR(n int, k object, a string, d object) object {
+	return c.validatePRWithChecks(n, k, a, d, nil)
+}
+
+func (c *client) validatePRWithChecks(n int, k object, a string, d object, checks []object) object {
 	fields := "baseRefName,headRefOid,baseRefOid,reviewDecision,statusCheckRollup,state,mergeCommit,isDraft,closingIssuesReferences,body"
 	if a == "approve" {
 		fields += ",mergeStateStatus"
@@ -273,7 +275,9 @@ func (c *client) validatePR(n int, k object, a string, d object) object {
 			skips[name] = v
 		}
 	}
-	checks := c.checks(k)
+	if checks == nil {
+		checks = c.checks(k)
+	}
 	success, optional := false, false
 	for _, v := range checks {
 		if passed(v) {
