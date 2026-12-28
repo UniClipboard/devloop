@@ -160,6 +160,13 @@ func reconcileMissed(ctx context.Context, db *sql.DB, c Config, path string, eta
 	if c.Operator <= 0 || c.Label == "" {
 		return false, false
 	}
+	// A pinned issue has one durable intake slot, even after closure.
+	if c.Issue != 0 {
+		var exists bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM intake WHERE issue=?)", c.Issue).Scan(&exists); err != nil || exists {
+			return false, false
+		}
+	}
 	api := c.FixtureAPI
 	if api == "" {
 		api = "https://api.github.com"

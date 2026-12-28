@@ -76,6 +76,12 @@ func (c *client) gateStatus(n int, r object) object {
 	if s["phase"] == "in-progress" {
 		delete(r, "changed")
 		require(one("check", list(r["actions"])...) && gh(nil, "api", "user", "--jq", ".login") == s["owner"], "wrong implementation owner")
+		// Only the original begin command can reuse the intake turn. A
+		// takeover, handoff or repair has its own attempt and reservation.
+		if r["attempt"] == 3 && events[2]["id"] == fmt.Sprintf("begin-%d-2-claim", n) &&
+			events[0]["actor"] == s["owner"] && events[1]["actor"] == s["owner"] {
+			r["started"] = true
+		}
 		spec := c.policy().LevelSpecFor(str(s["level"]))
 		r["policy"] = object{
 			"level":            str(s["level"]),

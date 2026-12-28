@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -164,6 +165,81 @@ def post_merge(home, work, env, state, cli, prior, receipt):
         confirmed=["open-issue", "closed-issue", "interrupted", "duplicate"],
         merge_calls=0,
     )
+
+
+def simple_start(home, work, env, state, git, cli):
+    from statelog import make_policy
+
+    initial = state.read_bytes()
+    log = home / "dispatches"
+    args = ["begin", "1", "--plan", "Check the documented outcome", "--paths"]
+    for path in (".github/devloop.yml", "go.mod", "../wrong"):
+        cli(*args, path, ok=False)
+    state.write_text(json.dumps(dict(json.loads(initial), body="<!-- devloop-dependencies: [2] -->")))
+    cli(*args, "fix.go", ok=False)
+    assert not log.exists()
+    state.write_bytes(initial)
+    first = cli(*args, "fix.go")
+    assert first["level"] == "L1" and first["owner"] == "worker", first
+    assert first["generation"] == 1 and first["revision"] == 3
+    assert cli(*args, "fix.go")["status"] == "confirmed"
+    cli(*args, "different.go", ok=False)
+    assert log.read_text().splitlines() == ["batch"]
+
+    # Same user command on a repository that prohibits batching at L2.
+    state.write_bytes(initial)
+    policy = make_policy("comment_log", "silent").replace(
+        "  L3:", "  L2:\n    policy:\n      gates:\n        gate3: {mode: ci_only}\n  L3:"
+    )
+    (home / "policy").write_text(policy)
+    env["DEVLOOP_POLICY_FILE"] = str(home / "policy")
+    begin = ["begin", "1", "--level", "L2", *args[2:], "docs/overview.md"]
+    env["LOSE_READY_DETAILS"] = "1"
+    assert "pending request" in cli(*begin, ok=False)["error"]
+    assert log.read_text().splitlines() == ["batch", "create", "ready"]
+    del env["LOSE_READY_DETAILS"]
+    lease = cli(*begin)
+    assert lease["level"] == "L2" and lease["revision"] == 3, lease
+    assert log.read_text().splitlines() == ["batch", "create", "ready", "claim"]
+    view = cli("gate-status", "1")
+    assert view["started"] and view["state"]["plan"] == args[3], view
+
+    # Managed Lody dispatch should resume the original agent on the same
+    # worktree once. No duplicate create or chat after a daemon restart.
+    config = dict(Name="example/project", Repository=9, Issue=1, Operator=1,
+                  Label="devloop", Workspace="workspace", Machine="machine",
+                  Agent="agent", Verifier="readonly", CLI=[sys.executable, str(Path(__file__).resolve())])
+    (work / "profile").write_text(json.dumps(config))
+    intake = dict(Mode="dispatch", Phase="bound", SessionID="agent0",
+                  UserTurnID="turn-agent0", Delivery="synthetic", Key="9:1:intake")
+    db = sqlite3.connect(work / "db")
+    try:
+        db.execute("create table intake(issue integer primary key,phase text,receipt text)")
+        db.execute("insert into intake values(1,'bound',?)", (json.dumps(intake),))
+        db.commit()
+        for _ in range(2):
+            db.execute("update intake set receipt=?", (json.dumps(intake),))
+            db.commit()
+            with subprocess.Popen([binary, "-config", "profile", "-state", "db",
+                                  "-budget", "40s", "-poll", "40s", "-report", "report.json",
+                                  "dispatch"], cwd=work, env=env) as process:
+                try:
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline and process.poll() is None:
+                        row = json.loads(db.execute("select receipt from intake").fetchone()[0])
+                        if row.get("Reason") == "implementing":
+                            break
+                        time.sleep(0.05)
+                    else:
+                        raise AssertionError("managed implementation did not resume")
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+        assert db.execute("select session,turn from gate_sessions").fetchall() == [("agent0", "resumed-agent0")]
+        assert not list(work.glob("*.prompt"))
+        assert "revision 3" in (work / "resumed").read_text()
+    finally:
+        db.close()
 
 
 def scenario(home, work, env, state, git, cli):
@@ -583,6 +659,8 @@ if __name__ == "__main__":
                 ["go", "build", "-o", run / name, "./cmd/" + name], cwd=root, check=True
             )
         record = delivery.exercise(run / "devloop", scenario)
+        delivery.exercise(run / "devloop", simple_start)
+        record["scenarios"].append("automatic-start-and-single-session-restart")
         record["scenarios"].append("action-metadata")
         for level, filename in (("L0", "README.md"), ("L1", "fix.go")):
             delivery.exercise(run / "devloop", filename=filename)

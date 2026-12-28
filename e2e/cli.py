@@ -92,6 +92,8 @@ print(json.dumps({"number":7,"html_url":f"https://github.com/{repo}/issues/7",
         return result
 
     assert "issue" in run("--help")
+    assert "devloop start [options]" in run("start", "--help")
+    assert "devloop begin NUMBER" in run("begin", "--help")
     assert "create" in run("issue", "--help")
     assert "--dry-run" in run("issue", "create", "--help")
     assert run("doctor")["tools"]["gh"]
@@ -103,9 +105,12 @@ print(json.dumps({"number":7,"html_url":f"https://github.com/{repo}/issues/7",
         b"# Local\r\n\r\n" + block.replace(b"devloop --help", b"stale") + b"footer\n"
     )
     agents.chmod(0o640)
+    # Windows exposes only the read-only bit. Check preservation of the
+    # actual mode there and keep the exact POSIX permission check elsewhere.
+    mode = agents.stat().st_mode & 0o777 if os.name == "nt" else 0o640
     assert run("init")["changed"]
     assert agents.read_bytes() == b"# Local\r\n\r\n" + block + b"footer\n"
-    assert agents.stat().st_mode & 0o777 == 0o640
+    assert agents.stat().st_mode & 0o777 == mode
     assert not run("init")["changed"]
     for broken in (block + block, block.splitlines()[0] + b"\n"):
         agents.write_bytes(broken)

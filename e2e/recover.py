@@ -11,9 +11,11 @@ def recover(binary, work):
 import sys,json
 from pathlib import Path
 args=sys.argv[1:]
-if args[:2]==["workflow","run"]:
+if args[:3]==["api","-X","POST"] and args[3].endswith("/dispatches"):
+    body=json.load(sys.stdin)
+    assert body["ref"]=="trunk" and body["return_run_details"] is True
     with open("requests","a") as f:
-        print(args[-1].removeprefix("request="),file=f)
+        print(body["inputs"]["request"],file=f)
     sys.exit()
 path=args[-1]
 if path=="repos/sample/project":

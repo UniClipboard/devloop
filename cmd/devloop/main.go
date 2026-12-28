@@ -20,6 +20,7 @@ GitHub workflow bus:
   summary   Show compact handoff state
   next      List possible transitions for an enrolled issue
   reconcile Compare labels and closure without writing
+  begin     Plan and claim one eligible issue in a clean checkout
   request   Submit a revision-bound App transition
   receipts  Publish gate evidence to GitHub Artifacts or an issue branch
   l1        Start or finish a small single-worker change
@@ -130,6 +131,21 @@ func run(args []string) (any, error) {
 	case "gate4":
 		if help || len(args) == 0 {
 			return "Usage: devloop gate4 NUMBER [approve|repair HEAD TOKEN]\nA number alone reads the signed candidate. Automatic integration is handled by dispatch. For pending human review, use the displayed token and full head as a GitHub administrator. Approval may squash immediately. For external merges, inspect the observed commit and original gates.", nil
+		}
+		return workflow.Run(repo, fixture, cmd, args)
+	case "begin":
+		if help || len(args) == 0 {
+			return `Usage: devloop begin NUMBER [--level MINIMUM] --plan TEXT --paths FILE...
+
+After a revision-zero offer, start one outcome with no dependencies or release.
+Use a clean checkout of the current default branch commit. Give a public-safe
+plan and acceptance check in at most 500 characters. Policy sets the minimum
+level from the files and any higher declared level. Only automatic CI-only
+work is eligible. For other work use devloop request --help.
+
+Wait for status confirmed with owner, generation and revision. Never repeat
+a claim in an assigned worker. After interruption inspect signed history
+before resuming with identical arguments. This command stops at the lease.`, nil
 		}
 		return workflow.Run(repo, fixture, cmd, args)
 	case "l1":

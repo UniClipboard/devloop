@@ -22,6 +22,22 @@ Each eligible issue gets its own repository coordinator. Repository instructions
 ownership, human decisions, coding workers and delivery. A bound session
 does not establish that an issue has shipped.
 
+## One small change
+
+With dispatch running, apply the configured label once. DevLoop selects the
+issue and asks the assigned session to plan it. For an automatic, single
+outcome the session runs one command from a clean default branch checkout.
+
+```sh
+devloop begin 42 --plan "Fix the example and run the documentation check" --paths README.md
+```
+
+The command confirms the lease and returns the owner, generation, revision,
+level and outcome. A managed worker submits Gate 2 after publishing its PR.
+The daemon checks CI and requests integration under the current policy.
+Human decisions and independent reviews still apply when required.
+See [dispatch](docs/dispatch.md#one-command-intake) for eligibility and recovery.
+
 Customize [role prompts](docs/dispatch.md#repository-prompts) with optional
 Markdown files in `.devloop/prompts/` on the target repository's default branch.
 

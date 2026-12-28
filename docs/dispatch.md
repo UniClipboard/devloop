@@ -28,8 +28,8 @@ combined limits for the host. See [managed Gate 3](gate3.md) for setup.
 Orca dispatch keeps implementation in the assigned session and launches a
 new reviewer when Gate 3 requires an independent review. The reviewer
 inherits the local Orca profile. The writer authenticates the lease owner's
-GitHub login. In managed Lody dispatch, the coordinator stops
-after claim and the daemon schedules both sessions. The repository owns
+GitHub login. In managed Lody dispatch, the coordinator ends its turn
+after claim. The daemon assigns implementation and any independent review. The repository owns
 planning, implementation, verification, merge and release policy.
 
 **GitHub is the workflow bus; a webhook relay (and Cloudflare) is optional.**
@@ -43,8 +43,9 @@ Choose one intake transport in `worker.json`:
   `If-None-Match` (`ETag`) requests (`max(poll, 60s)` with an ETag, `max(poll, 2m)`
   without) and verifies each candidate's full `/issues/{n}/events` timeline to
   confirm the pinned numeric `Operator` applied the latest `devloop` label.
-  Public repositories need no GitHub token; private repositories or higher rate
-  limits can set `DEVLOOP_GITHUB`.
+  Public discovery can use anonymous requests. Set `DEVLOOP_GITHUB` for
+  private discovery or higher limits. Without that override, active issue
+  reads use the signed-in GitHub CLI account.
 - **Path B — Optional webhook relay (for immediate delivery).**
   Set both `HookID` and `Relay` (`https://...`) in `worker.json` and supply a
   shared `DEVLOOP_CONSUMER` (>= 32 characters). You can self-host the built-in
@@ -119,7 +120,7 @@ or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
 5. Apply the label to each selected issue as the configured operator.
    Match the delivery GUID, Acknowledged flag, issue key and session ID.
    Inspect the issue receipt and the coordinator's worktree, enrollment,
-   confirmed lease and child receipt. The coordinator reads AGENTS.md, follows
+   confirmed lease and implementation receipt. The coordinator reads AGENTS.md, follows
    devloop --help and obtains any required human approval. See
    [Gate 4](gate4.md) for automatic integration and human decisions.
 6. Audit the App history, exact PR head, checks and merge independently.
@@ -130,11 +131,38 @@ or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
 
 For direct GitHub polling with Lody or Orca, set `"Issue": 42` in the
 worker profile to admit only issue 42. Use a fresh database for that
-profile. Restarting it keeps the same scope even when the issue closes
+profile. Once its intake is saved, discovery stops scanning the queue.
+Restarting it keeps the same scope even when the issue closes
 or waits for a decision. All label, ownership and approval checks apply.
 Omit `Issue` or set it to zero for repository-wide intake. Relay dispatch
 requires repository-wide intake. The parallel limit controls concurrency
 and does not restrict which issues may start.
+
+### One-command intake
+
+After a revision-zero offer, use `devloop begin NUMBER [--level MINIMUM]
+--plan TEXT --paths FILE...` on the clean default branch commit. Include a
+short acceptance check in the plan. Pass a higher minimum level when the
+issue requires one. The effective level comes from repository policy and
+the planned files. Check the actual diff again before delivery.
+
+Use this path for one outcome without dependencies or releases. It requires
+daemon intake, `on_plan`, CI-only Gate 3 and automatic approval and squash.
+If the scope needs human approval, independent review, media or additional
+capabilities outside the plan, use standard requests from the outset.
+
+The App records `create → ready → claim`. The ready event carries the plan.
+Batching uses one workflow run when policy allows it. Otherwise each step
+waits for its own confirmation. A confirmed result includes the owner,
+generation, revision and outcome (`fix`). If interrupted, inspect the original
+run and signed history. Identical arguments reuse matching confirmed steps.
+Resolve holds or changed scope before continuing. Never claim twice.
+
+For the first managed Lody implementation with the same agent profile,
+the daemon waits for the intake turn to finish, confirms the lease and
+continues in the same session and worktree. A separate agent profile still
+gets a separate assignment. The worker submits `check` with Gate 2 evidence
+and stops. The dispatcher owns verification and integration.
 
 ## Repository prompts
 
@@ -245,7 +273,11 @@ proving delivery. Decision, visual and manual test holds also release capacity.
 Planning requires a finished coordinator turn before releasing capacity.
 An externally resumed issue keeps its session and counts again on observation.
 This can temporarily exceed the admission limit. Never terminate existing work.
-Recheck every five minutes or 90 seconds per tracked issue, whichever is longer.
+New admissions get a check on the next poll. Managed work and automatic
+integration refresh at the poll interval with a 30-second minimum. A newly
+confirmed Gate 3 triggers an immediate review check. With only idle or human
+waits, refresh every five minutes or 90 seconds per tracked issue, whichever
+is longer.
 The process budget defaults to eight hours per supervised start.
 
 ## Recovery and acceptance

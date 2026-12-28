@@ -153,7 +153,7 @@ func (c *client) verifyEvidenceWithPolicy(n int, a string, d, s object, enforceP
 	}
 	return receipt
 }
-func (c *client) validateTransition(i, prior, s, e object, admin bool) {
+func (c *client) validateTransition(i, prior, s, e object, admin bool, checks []object) {
 	pol := c.policy()
 	n := num(i["number"])
 	a, d := str(e["action"]), obj(e["data"])
@@ -255,7 +255,8 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 		if a == "requeue" {
 			k = obj(prior["candidate"])
 		}
-		p := c.validatePR(n, k, a, d)
+		// Integration must validate the snapshot that produced the skip reasons.
+		p := c.validatePRWithChecks(n, k, a, d, checks)
 		if a == "check" && pol.MayRequirePRMedia() {
 			res, prREST := c.evaluateCandidate(s)
 			validatePRMedia(p, prREST, res)
@@ -291,7 +292,7 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 	}
 	c.verifyEvidence(n, a, d, s)
 }
-func (c *client) process(i, p object, actor string, admin bool) {
+func (c *client) process(i, p object, actor string, admin bool, checks []object) {
 	pol := c.policy()
 	n := num(i["number"])
 	a := str(p["action"])
@@ -338,7 +339,7 @@ func (c *client) process(i, p object, actor string, admin bool) {
 	e["at"] = iso(time.Now())
 	allEvents := append(slices.Clone(events), e)
 	s := replayWithPolicy(allEvents, pol)
-	c.validateTransition(i, prior, s, e, admin)
+	c.validateTransition(i, prior, s, e, admin, checks)
 	switch store := pol.Repository.StateLog.Store; store {
 	case "", "comment_log":
 		raw := strings.ReplaceAll(string(encode(e)), "-", `\u002d`)
@@ -456,7 +457,7 @@ func (c *client) writer(n int, p object, actor string) object {
 			}
 			require(pol.LevelSpecFor(lvl).Policy.Batch && len(list(scope["required"])) == 1 && len(list(scope["channels"])) == 0 && (scope["dependencies"] == nil || equal(scope["dependencies"], []int{})) && scope["independent"] != true, "batch requires L1 scope")
 		}
-		c.process(i, item, actor, admin)
+		c.process(i, item, actor, admin, nil)
 	}
 	integrate := batch[len(batch)-1]["action"] == "approve"
 	if file := os.Getenv("GITHUB_OUTPUT"); integrate && file != "" {

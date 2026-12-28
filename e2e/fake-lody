@@ -44,6 +44,7 @@ elif op == "create":
         else:
             assert message.startswith(f"Begin enrollment for {repo} issue #{number} ")
             assert "devloop --help" in message and "data.dependencies=[]" in message
+            assert f"devloop begin {number} --plan" in message
             assert "status not_applicable" in message and "no resource receipt" in message
             assert "missing placement for either gate" in message
             assert "Reuse valid same-scope grants" in message
@@ -64,8 +65,13 @@ elif op == "create":
         assert args[args.index("--prompt") + 1] == prompt
     assert args[args.index("--machine") + 1] == "machine"
     assert args[args.index("--agent-config") + 1] == "agent"
-    with starts.open("a") as f:
-        f.write(args[args.index("--title") + 1] + "\n")
+    # Windows append can race between simultaneous fixture processes.
+    with Path("catalog.lock").open("a") as lock:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        with starts.open("a") as f:
+            f.write(args[args.index("--title") + 1] + "\n")
     if mode == "lost":
         sys.exit(1)
     data.update(userTurnId="turn", **identity)

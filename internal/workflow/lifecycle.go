@@ -187,6 +187,8 @@ func advanceWithPolicy(s, e object, pol *policy.Config) {
 	case "ready":
 		if p == "planning" {
 			require(text(d["plan"]), "missing accepted plan")
+		}
+		if text(d["plan"]) {
 			s["plan"] = d["plan"]
 		}
 	case "claim", "resume":

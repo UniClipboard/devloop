@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/UniClipboard/devloop/internal/policy"
 )
 
 func event(n, rev int, a string, d object) object {
@@ -25,11 +27,15 @@ func (c *client) send(n int, items ...object) object {
 	require(result["status"] == "confirmed", "pending request, inspect history")
 	return result
 }
-func (c *client) lane(args []string) object {
-	require(len(args) >= 2 && !c.offline, "expected start or finish with issue number")
-	n := number(args[1])
-	stage := args[0]
-	args = args[2:]
+func (c *client) lane(cmd string, args []string) object {
+	stage := "start"
+	if cmd == "l1" {
+		require(len(args) >= 2, "expected start or finish with issue number")
+		stage, args = args[0], args[1:]
+	}
+	require(len(args) > 0 && !c.offline, "expected live issue number")
+	n := number(args[0])
+	args = args[1:]
 	c.origin()
 	c.defaultBranch = str(api("repos/" + c.repo)["default_branch"])
 	require(text(c.defaultBranch), "missing repository default branch")
@@ -38,17 +44,9 @@ func (c *client) lane(args []string) object {
 	usage := budget(i, samples(nil))
 	head := git("rev-parse", "HEAD")
 	if stage == "start" {
-		require(len(args) >= 4 && args[0] == "--plan" && args[2] == "--paths", "expected --plan TEXT --paths FILE...")
-		plan := strings.TrimSpace(args[1])
-		pol := c.policy()
-		files := scopeWithPolicy(pol, args[3:])
-		require(text(plan) && utf8.RuneCountInString(plan) <= 500 && len(missingCapsWithPolicy([]string{"git", "gh"}, pol)) == 0, "invalid plan or tools")
-		require(len(events) <= 3, "inspect existing work")
-		require(gh(nil, "api", "repos/"+c.repo+"/commits/"+c.branch(), "--jq", ".sha") == head && git("status", "--porcelain") == "", "start on clean default branch revision")
-		caps := []string{"git", "gh"}
-		r := c.send(n, event(n, 0, "create", object{"required": []string{"l1"}, "channels": []string{}, "capabilities": caps}), event(n, 1, "ready", object{"plan": plan, "paths": files, "base": head}), event(n, 2, "claim", object{"capabilities": caps}))
-		require(r["phase"] == "in-progress" && text(r["owner"]) && num(r["revision"]) == 3, "unconfirmed L1 lease")
-		return object{"number": n, "revision": r["revision"], "owner": r["owner"], "base": head, "plan": plan, "paths": files, "budget": usage}
+		r := c.begin(n, i, events, head, args, cmd == "l1")
+		r["budget"] = usage
+		return r
 	}
 	require(stage == "finish" && len(args) >= 2 && args[0] == "--pr" && (len(args) == 2 || args[2] == "--test"), "expected finish NUMBER --pr PR [--test COMMAND...]")
 	pr := number(args[1])
@@ -106,6 +104,77 @@ func (c *client) lane(args []string) object {
 	require(s["phase"] == "merged" && num(nested(s, "prs", "l1")["pr"]) == pr, "inspect integration or manual approval")
 	return object{"number": n, "phase": "merged", "budget": usage}
 }
+
+func (c *client) begin(n int, issue object, events []object, head string, args []string, l1 bool) object {
+	pol := c.policy()
+	floor := pol.LowestLevel()
+	if !l1 && len(args) >= 2 && args[0] == "--level" {
+		floor, args = args[1], args[2:]
+		require(pol.HasLevel(floor), "invalid minimum level")
+	}
+	require(len(args) >= 4 && args[0] == "--plan" && args[2] == "--paths", "expected --plan TEXT --paths FILE...")
+	plan, files := strings.TrimSpace(args[1]), sorted(args[3:])
+	require(text(plan) && utf8.RuneCountInString(plan) <= 500, "invalid plan")
+	for _, file := range files {
+		require(policy.ValidPlannedPath(file), "expected concrete repository-relative planned files")
+	}
+	eval := levelWithPolicy(pol, files, floor, "", false, false, false)
+	g := eval.Policy.Gates
+	require(eval.Policy.Intake == "daemon" && g.Gate1 == "on_plan" && g.Gate3.Mode == "ci_only" && g.Gate4.Approve == "auto" &&
+		g.Gate4.Merge == "auto_squash" && !g.Gate4.RequirePRMedia && len(eval.InvariantViolations) == 0 &&
+		len(c.intakeDependencies(issue)) == 0, "scope needs standard review")
+	if l1 {
+		scopeWithPolicy(pol, files)
+	}
+	require(len(events) <= 3 && issue["state"] == "open", "inspect existing work")
+	require(gh(nil, "api", "repos/"+c.repo+"/commits/"+c.branch(), "--jq", ".sha") == head && git("status", "--porcelain") == "", "start on clean default branch revision")
+	login := gh(nil, "api", "user", "--jq", ".login")
+	require(text(login), "unconfirmed GitHub account")
+	// Preserve the original L1 event data so a partial batch can resume.
+	caps, outcome := []string{"git", "gh"}, "l1"
+	create, claim := object{"channels": []string{}}, object{}
+	if !l1 {
+		caps = sorted(append(caps, eval.RequiredCapabilities...))
+		outcome, create["level"], claim["paths"] = "fix", eval.Level, files
+	}
+	create["required"], create["capabilities"], claim["capabilities"] = []string{outcome}, caps, caps
+	items := []object{
+		event(n, 0, "create", create),
+		event(n, 1, "ready", object{"plan": plan, "paths": files, "base": head}),
+		event(n, 2, "claim", claim),
+	}
+	for j, item := range items {
+		if !l1 {
+			item["id"] = fmt.Sprintf("begin-%d-%d-%s", n, j, item["action"])
+		}
+		if j < len(events) {
+			e := events[j]
+			require(e["actor"] == login && sameRequest(e, item), "inspect existing work")
+		}
+	}
+	var r object
+	if len(events) > 0 {
+		r = compact(c.inspect(issue))
+		require(clean(r) && len(list(r["holds"])) == 0, "resolve holds or drift")
+	}
+	if len(events) == 0 && eval.Policy.Batch {
+		r = c.send(n, items...)
+	} else {
+		// Separate runs can be minutes apart. Catch missing capabilities
+		// before enrollment and repeat the check at actual acquisition.
+		if len(events) < 2 {
+			c.preflightClaim(files, caps)
+		}
+		for _, item := range items[len(events):] {
+			r = c.send(n, item)
+		}
+	}
+	require(r["phase"] == "in-progress" && r["owner"] == login && num(r["generation"]) == 1 &&
+		num(r["revision"]) == 3 && stamp(r["until"]).After(time.Now()) && len(list(r["holds"])) == 0, "unconfirmed lease")
+	return object{"status": "confirmed", "number": n, "revision": r["revision"], "generation": r["generation"], "owner": login,
+		"level": eval.Level, "outcome": outcome, "base": head, "plan": plan, "paths": files}
+}
+
 func (c *client) laneReceipts(n int, k object, test []string, run string, failed bool) []object {
 	dir := must(os.MkdirTemp("", "devloop-gates-"))
 	defer os.RemoveAll(dir)
