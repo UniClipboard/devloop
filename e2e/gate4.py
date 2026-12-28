@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -15,6 +16,7 @@ import orca_ci
 folder = Path("artifacts/e2e") / f"gate4-{time.time_ns()}"
 folder.mkdir(parents=True)
 trace = []
+worker_platform = "darwin" if sys.platform == "win32" else "win32"
 
 
 def restart(work, env, automatic=False):
@@ -28,6 +30,7 @@ def restart(work, env, automatic=False):
         Machine="local",
         Workspace="workspace",
         Agent="codex",
+        Provides=[worker_platform],
         CLI=[str(work.parent / "fake-orca")],
     )
     (work / "profile").write_text(json.dumps(profile))
@@ -134,6 +137,12 @@ def replay(home, work, env, state, cli):
     assert not read()["Token"]
     env["TEST_PR_BODY"] = media
     policy.write_text(config.split("pr_guards:")[0])
+    declared = env.pop("DEVLOOP_CAPABILITIES")
+    missing = cli("gate4", "1", "advance", "9")
+    assert missing["Blocker"] == "local implementation capabilities missing", missing
+    assert not (home / "requests").exists()
+    trace.append(["missing local platform", missing["Blocker"]])
+    env["DEVLOOP_CAPABILITIES"] = declared
     auto = read()
     assert auto["Status"] == "automatic" and auto["Checks"] == "PASS" and not auto["Token"], auto
     for case in ["stale", "base", "pending", "hold", "owner"]:
@@ -254,7 +263,9 @@ try:
         subprocess.run(["go", "build", "-o", binary, "./cmd/devloop"], check=True)
         daemon = Path(tmp) / "devloopd"
         orca_ci.build_daemon(tmp, daemon)
-        delivery.exercise(binary, lambda *a: orca_ci.exercise(*a, review=replay))
+        delivery.exercise(binary, lambda *a: orca_ci.exercise(
+            *a, review=replay, worker_capabilities=[worker_platform]
+        ))
         passed = True
 finally:
     (folder / "receipt.json").write_text(

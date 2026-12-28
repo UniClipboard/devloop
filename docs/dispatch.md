@@ -126,6 +126,16 @@ or `Relay` without `DEVLOOP_CONSUMER`) is rejected at startup.
    Inspect `status-<number>.json` for each issue. The shared report shows
    the latest change. SQLite remains authoritative.
 
+### Dispatch one issue
+
+For direct GitHub polling with Lody or Orca, set `"Issue": 42` in the
+worker profile to admit only issue 42. Use a fresh database for that
+profile. Restarting it keeps the same scope even when the issue closes
+or waits for a decision. All label, ownership and approval checks apply.
+Omit `Issue` or set it to zero for repository-wide intake. Relay dispatch
+requires repository-wide intake. The parallel limit controls concurrency
+and does not restrict which issues may start.
+
 ## Repository prompts
 
 Commit any of these optional files to the target repository's default branch.

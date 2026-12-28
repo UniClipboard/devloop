@@ -33,6 +33,8 @@ def gh(a):
         return [[json.loads((root / "issue.json").read_text())]]
     if a[:2] == ["workflow", "run"]:
         request = json.loads(path.removeprefix("request="))
+        # The hosted writer does not inherit the developer machine's tools.
+        os.environ.pop("DEVLOOP_CAPABILITIES", None)
         if request["id"].startswith("gate4-approve-auto-"):
             assert request["data"]["automatic_token"]
             assert "human_approval" not in request["data"]
@@ -251,7 +253,7 @@ def orca(a):
 
 def exercise(
     home, work, env, state, git, cli, *, level="L2", independent=False, review=None,
-    profile_match=True,
+    profile_match=True, worker_capabilities=(),
 ):
     from statelog import gen_rsa_pkcs1, make_policy
 
@@ -371,10 +373,21 @@ ci:
         return cli("receipts", "1", "receipt")[0]
 
     rev = 0
-    event("create", required=["app"], channels=[], level=level, independent=independent)
+    if worker_capabilities:
+        env["DEVLOOP_CAPABILITIES"] = ",".join(worker_capabilities)
+    event("create", required=["app"], channels=[], level=level, independent=independent,
+          capabilities=worker_capabilities)
     event("plan")
     event("ready", plan="Sample", evidence=evidence(1))
-    event("claim")
+    if worker_capabilities:
+        before = state.read_bytes()
+        env["REQUEST"] = json.dumps(
+            dict(v=1, id="missing-platform", revision=rev, action="claim", data={})
+        )
+        denied = cli("action", "transition", ok=False)
+        assert "required capability unavailable" in denied["error"], denied
+        assert state.read_bytes() == before
+    event("claim", capabilities=worker_capabilities)
     key = "9:1:intake"
     sid, tree, identity = "original", "workspace::tree", "wt2:local:fixture"
     chat = dict(

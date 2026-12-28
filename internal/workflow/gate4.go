@@ -26,6 +26,13 @@ type Gate4Review struct {
 	Until                                                         time.Time
 }
 
+type gate4Reviewer int
+
+const (
+	localReviewer gate4Reviewer = iota
+	appReviewer
+)
+
 func (c *client) gate4(args []string) any {
 	require(!c.offline && validRepo(c.repo) && (len(args) == 1 || len(args) == 3 && one(args[1], "notify", "advance") || len(args) == 4 && one(args[1], "approve", "repair")), "expected NUMBER [approve|repair HEAD TOKEN]")
 	n := number(args[0])
@@ -36,7 +43,7 @@ func (c *client) gate4(args []string) any {
 	require(err == nil && found, "unconfirmed default branch policy")
 	c.pol = cfg
 	i := c.read(n)
-	v := c.reviewGate4(i, int64(num(repo["id"])))
+	v := c.reviewGate4(i, int64(num(repo["id"])), localReviewer)
 	if len(args) == 3 {
 		require(number(args[2]) == int(v.Repository), "repository changed")
 	}
@@ -59,7 +66,7 @@ func (c *client) gate4(args []string) any {
 	return v
 }
 
-func (c *client) reviewGate4(i object, repository int64) Gate4Review {
+func (c *client) reviewGate4(i object, repository int64, reviewer gate4Reviewer) Gate4Review {
 	n := num(i["number"])
 	_, _, _, _, entries := c.findCompactStateLog(i)
 	require(len(entries) > 0, "signed history required")
@@ -138,7 +145,12 @@ func (c *client) reviewGate4(i object, repository int64) Gate4Review {
 			require(v.Generation == 1, "assignment changed after initial dispatch")
 		}
 		v.Level, v.Merge, v.Mode, v.Guards, v.MediaRequired = eval.Level, g.Merge, eval.Policy.Gates.Gate3.Mode, eval.PRGuards, g.RequirePRMedia
-		require(clean(r) && i["locked"] == false && one("approve", list(r["actions"])...) && len(r["pending_dependencies"].([]int)) == 0 && len(list(r["missing_capabilities"])) == 0, "issue held or inconsistent")
+		require(clean(r) && i["locked"] == false && one("approve", list(r["actions"])...) && len(r["pending_dependencies"].([]int)) == 0, "issue held or inconsistent")
+		// inspect replays the signed lease and validates its capabilities in
+		// leaseWithPolicy. The Actions writer can run on a different platform.
+		if reviewer != appReviewer {
+			require(len(list(r["missing_capabilities"])) == 0, "local implementation capabilities missing")
+		}
 		require(v.Owner != "" && v.Owner == check["actor"] && s["takeover_at"] == nil, "owner changed")
 		require(v.Until.After(time.Now()), "lease expired")
 		for _, violation := range eval.InvariantViolations {

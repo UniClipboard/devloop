@@ -20,9 +20,11 @@ local scheduling checks. The App cannot attest to a local process or its
 delivery queue. The lease owner can also submit an eligible approval directly
 under the same repository policy.
 
-The CLI checks the current owner, active lease, holds, dependencies,
-PR head and base, evidence, checks and media.
-The App repeats validation before recording approval. The integration job
+The CLI checks local implementation capabilities, the current owner, active
+lease, holds, dependencies, PR head and base, evidence, checks and media.
+The App replays the signed lease to verify the worker's declared capabilities.
+Its Actions runner can use a different operating system and toolchain.
+The App repeats the candidate checks before recording approval. The integration job
 checks the current policy again on each attempt. If a guard now requires a
 human decision, the job requires administrator confirmation of the exact head
 even when automatic squash remains enabled. The daemon sends a review

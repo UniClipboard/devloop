@@ -201,6 +201,20 @@ func TestReconcileMissedOperatorVerificationAndETag(t *testing.T) {
 	if added || !hasETag || notModifiedHit.Load() != 1 {
 		t.Fatalf("expected 304 Not Modified short-circuit, got added=%v hasETag=%v 304s=%d", added, hasETag, notModifiedHit.Load())
 	}
+
+	// In a fresh database issue 40 is untracked. A pinned direct dispatcher
+	// must ignore it even after the selected issue has already been admitted.
+	pinned := openTestIntakeDB(t)
+	cfg.HookID, cfg.Issue = 0, 48
+	for _, want := range []bool{true, false} {
+		added, _ := reconcileMissed(context.Background(), pinned, cfg, report, nil)
+		if added != want || issue40Events.Load() != 0 {
+			t.Fatalf("pinned discovery added=%v, other issue probes=%d", added, issue40Events.Load())
+		}
+	}
+	if err := pinned.QueryRow("SELECT count(*) FROM intake WHERE issue=48").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("selected issue count=%d, err=%v", count, err)
+	}
 }
 
 func TestReconcileMissedRejectsArchivedRepoAndCrossOriginNextLink(t *testing.T) {

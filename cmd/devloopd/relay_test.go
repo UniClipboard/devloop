@@ -39,6 +39,12 @@ func TestValidateConfigDispatchAndRelayModes(t *testing.T) {
 		t.Fatalf("expected direct dispatch config to pass without relay or consumer, got %q", reason)
 	}
 
+	pinned := baseDirect
+	pinned.Issue = 48
+	if reason := validateConfig("dispatch", pinned, "intake.sqlite", "status.json", time.Hour, time.Minute, 1, ""); reason != "" {
+		t.Fatalf("single-issue Lody dispatch rejected: %s", reason)
+	}
+
 	// Fixture direct dispatch also works without Relay, HookID or DEVLOOP_CONSUMER.
 	directFixture := baseDirect
 	directFixture.FixtureAPI = "http://127.0.0.1:18080"
@@ -80,6 +86,11 @@ func TestValidateConfigDispatchAndRelayModes(t *testing.T) {
 	// Valid HTTPS relay + HookID + DEVLOOP_CONSUMER passes.
 	if reason := validateConfig("dispatch", withRelay, "intake.sqlite", "status.json", time.Hour, time.Minute, 4, "127.0.0.1:8765"); reason != "" {
 		t.Fatalf("expected valid relay dispatch config to pass, got %q", reason)
+	}
+
+	pinned.Relay, pinned.HookID = withRelay.Relay, withRelay.HookID
+	if reason := validateConfig("dispatch", pinned, "intake.sqlite", "status.json", time.Hour, time.Minute, 1, ""); reason == "" {
+		t.Fatal("relay leases cannot be limited to one issue")
 	}
 
 	// Go relay in dispatch mode passes when DEVLOOP_WEBHOOK and DEVLOOP_CONSUMER are set.
