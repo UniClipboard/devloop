@@ -217,8 +217,9 @@ def simple_start(home, work, env, state, git, cli):
         db.execute("create table intake(issue integer primary key,phase text,receipt text)")
         db.execute("insert into intake values(1,'bound',?)", (json.dumps(intake),))
         db.commit()
-        for _ in range(2):
-            db.execute("update intake set receipt=?", (json.dumps(intake),))
+        for expected in ("repair_required", "implementing", "implementing"):
+            parked = intake if expected == "implementing" else dict(intake, UserTurnID="stale-turn")
+            db.execute("update intake set phase='bound',receipt=?", (json.dumps(parked),))
             db.commit()
             with subprocess.Popen([binary, "-config", "profile", "-state", "db",
                                   "-budget", "40s", "-poll", "40s", "-report", "report.json",
@@ -227,7 +228,7 @@ def simple_start(home, work, env, state, git, cli):
                     deadline = time.monotonic() + 30
                     while time.monotonic() < deadline and process.poll() is None:
                         row = json.loads(db.execute("select receipt from intake").fetchone()[0])
-                        if row.get("Reason") == "implementing":
+                        if row.get("Reason") == expected:
                             break
                         time.sleep(0.05)
                     else:
@@ -235,6 +236,9 @@ def simple_start(home, work, env, state, git, cli):
                 finally:
                     if process.poll() is None:
                         process.terminate()
+            if expected == "repair_required":
+                assert not (work / "resumed").exists()
+                assert not db.execute("select job from gate_sessions").fetchall()
         assert db.execute("select session,turn from gate_sessions").fetchall() == [("agent0", "resumed-agent0")]
         assert not list(work.glob("*.prompt"))
         assert "revision 3" in (work / "resumed").read_text()

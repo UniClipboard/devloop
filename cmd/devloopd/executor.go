@@ -7,7 +7,6 @@ import "context"
 type executionBackend interface {
 	matches(context.Context, Receipt) (int, bool)
 	launch(context.Context, *Receipt, string, bool) bool
-	resumeImplementation(context.Context, Receipt, *Receipt, string) bool
 	completed(context.Context, *Receipt, string, *string) (result, reason string)
 	planningFinished(context.Context, Receipt) (finished, known bool)
 	idleSession(context.Context, Receipt) bool

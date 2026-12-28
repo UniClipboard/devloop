@@ -121,7 +121,10 @@ func gateLoop(db *sql.DB, c Config, path string, budget, poll time.Duration) int
 	return 4
 }
 
-// Reserve before launch. An uncertain create cannot be retried automatically.
+var errTurnChanged = errors.New("assigned implementation turn changed")
+
+// Reserve immediately before launch. An uncertain create or chat cannot
+// be retried automatically.
 func gateSession(ctx context.Context, db *sql.DB, c Config, key, subject, msg, role string, previous Receipt) (Receipt, error) {
 	if c.Backend == "orca" {
 		return managedOrca(ctx, db, c, key, subject, msg, role != "")
@@ -129,32 +132,40 @@ func gateSession(ctx context.Context, db *sql.DB, c Config, key, subject, msg, r
 	r := Receipt{Key: key, sessionTitle: issueSessionTitle(c.Issue, subject)}
 	err := db.QueryRow("SELECT session,turn FROM gate_sessions WHERE job=?", key).Scan(&r.SessionID, &r.UserTurnID)
 	if err == sql.ErrNoRows && role != "" {
-		if previous.SessionID != "" {
-			// Do not reserve a follow-up until the assigned intake turn ends.
-			if done, ok := c.executor().planningFinished(ctx, previous); !ok || !done {
-				return r, nil
-			}
-		}
-		var rendered string
-		rendered, err = repositoryPrompt(ctx, c, role, msg)
+		msg, err = repositoryPrompt(ctx, c, role, msg)
 		if err != nil {
 			return r, err
+		}
+		if prefix, _, ok := strings.Cut(key, ":implement:"); ok && previous.SessionID == "" {
+			err = db.QueryRow("SELECT session,turn FROM gate_sessions WHERE job LIKE ? ORDER BY rowid DESC LIMIT 1", prefix+":implement:%").Scan(&previous.SessionID, &previous.UserTurnID)
+			if err != nil && err != sql.ErrNoRows {
+				return r, err
+			}
+			if err == nil && (previous.SessionID == "" || previous.UserTurnID == "") {
+				return r, errors.New("inspect reserved session")
+			}
+		}
+		b := lodyBackend{c}
+		if previous.SessionID != "" {
+			status, ok := b.status(ctx, previous)
+			if !ok {
+				return r, errors.New("cannot confirm implementation session")
+			}
+			if status.LatestUserMsgID != previous.UserTurnID || status.LastFailedUserMsgID == previous.UserTurnID {
+				return r, errTurnChanged
+			}
+			if !status.finished() {
+				return r, nil
+			}
 		}
 		if _, err = db.Exec("INSERT INTO gate_sessions VALUES(?,'','')", key); err != nil {
 			return r, err
 		}
-		msg = rendered
-		if prefix, _, ok := strings.Cut(key, ":implement:"); ok && previous.SessionID == "" {
-			err = db.QueryRow("SELECT session,turn FROM gate_sessions WHERE job LIKE ? AND job<>? ORDER BY rowid DESC LIMIT 1", prefix+":implement:%", key).Scan(&previous.SessionID, &previous.UserTurnID)
-			if err != nil && err != sql.ErrNoRows {
-				return r, err
-			}
-		}
 		if previous.SessionID != "" {
-			if !c.executor().resumeImplementation(ctx, previous, &r, msg) {
+			if !b.resumeImplementation(ctx, previous, &r, msg) {
 				return r, errors.New("inspect implementation turn")
 			}
-		} else if !c.executor().launch(ctx, &r, msg, true) {
+		} else if !b.launch(ctx, &r, msg, true) {
 			return r, errors.New("uncertain session creation")
 		}
 		_, err = db.Exec("UPDATE gate_sessions SET session=?,turn=? WHERE job=?", r.SessionID, r.UserTurnID, key)
@@ -235,6 +246,9 @@ func gateStep(ctx context.Context, db *sql.DB, c Config, queue *reviewQueue) (st
 		}
 		c.Agent = agent
 		impl, err := gateSession(ctx, db, c, key, view.Title, msg, "implementer", previous)
+		if errors.Is(err, errTurnChanged) {
+			return "repair_required", nil
+		}
 		if err == nil && impl.SessionID == "" {
 			return "awaiting_intake", nil
 		}

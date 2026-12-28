@@ -421,8 +421,3 @@ func (b orcaBackend) idleSession(ctx context.Context, r Receipt) bool {
 	result, _ := b.completed(ctx, &r, "", nil)
 	return result == "passed" && b.stopHistory(ctx, r, "done", false)
 }
-
-// Managed Orca implementation attempts use separate reservations.
-func (b orcaBackend) resumeImplementation(context.Context, Receipt, *Receipt, string) bool {
-	return false
-}
