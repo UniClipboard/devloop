@@ -161,7 +161,7 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 		require(a == "approve" && digest(str(token)) && !postMergeApproval(e) && d["human_approval"] == nil && d["gate4_token"] == nil, "invalid automatic approval")
 		repo := api("repos/" + c.repo)
 		require(repo["archived"] == false && repo["default_branch"] == c.branch(), "repository changed")
-		review := c.reviewGate4(i, int64(num(repo["id"])))
+		review := c.reviewGate4(i, int64(num(repo["id"])), appReviewer)
 		require(review.Status == "automatic" && review.automaticToken == token && review.Owner == e["actor"] && review.Until.After(time.Now()), "stale automatic approval")
 		require((len(review.skips) == 0 && d["skips"] == nil) || equal(review.skips, d["skips"]), "changed skip policy")
 	}
@@ -169,7 +169,7 @@ func (c *client) validateTransition(i, prior, s, e object, admin bool) {
 		require(admin && one(a, "approve", "repair") && digest(str(token)), "administrator decision required")
 		repo := api("repos/" + c.repo)
 		require(repo["archived"] == false && repo["default_branch"] == c.branch(), "repository changed")
-		review := c.reviewGate4(i, int64(num(repo["id"])))
+		review := c.reviewGate4(i, int64(num(repo["id"])), appReviewer)
 		require(review.Status == "pending" && review.Token == token && review.Until.After(time.Now()), "stale Gate 4 decision")
 	}
 	if a == "ready" && prior["phase"] == "triage" {
