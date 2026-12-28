@@ -16,10 +16,17 @@ git init -q -b main
 git remote add origin https://example.invalid/example/project.git
 cat > ../bin/gh <<'SH'
 #!/bin/sh
-case "$1" in
-    repo) echo example/project ;;
-    api) echo '{"default_branch":"main"}' ;;
-    workflow) echo sent >> ../dispatches ;;
+set -e
+case "$*" in
+    repo\ *) echo example/project ;;
+    "api -X POST repos/example/project/actions/workflows/devloop.yml/dispatches --input -")
+        python3 -c 'import json, sys
+body = json.load(sys.stdin)
+assert body["return_run_details"] is True and body["ref"] == "main"
+assert body["inputs"]["issue"] == "42"
+assert json.loads(body["inputs"]["request"]) == json.load(open("../claim"))'
+        echo sent >> ../dispatches ;;
+    api\ *) echo '{"default_branch":"main"}' ;;
     *) exit 1 ;;
 esac
 SH
