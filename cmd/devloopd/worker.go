@@ -26,6 +26,7 @@ func readActiveIssue(ctx context.Context, c Config, out any) bool {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", "api", "--hostname", "github.com", fmt.Sprintf("repos/%s/issues/%d", c.Name, c.Issue))
+	cmd.WaitDelay = time.Second
 	cmd.Env = policyEnv()
 	var response limited
 	cmd.Stdout = &response
