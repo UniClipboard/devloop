@@ -59,12 +59,12 @@ def observe_starts(work, env, name, db, automatic):
     ))
     db.execute("insert into intake values(1,'bound',?)", (json.dumps(initial),))
     db.commit()
-    stages = ("in-review", "gate4_integrating", "gate4_merged") if automatic else ("gate4_pending",) * 2
+    stages = ("gate4_integrating", "gate4_merged") if automatic else ("gate4_pending",) * 2
     for i, expected in enumerate(stages):
         before = db.execute("select receipt from intake").fetchone()[0]
         settings = dict(env, REVIEW_LABEL="1")
-        if expected == "in-review":
-            del settings["REVIEW_LABEL"], settings["LOSE_RESPONSE"]
+        if expected == "gate4_integrating":
+            del settings["REVIEW_LABEL"]
         if expected == "gate4_merged":
             settings["CLOSED_ISSUE"] = "1"
         with subprocess.Popen(
@@ -86,20 +86,19 @@ def observe_starts(work, env, name, db, automatic):
             env=settings,
         ) as process:
             try:
-                deadline = time.monotonic() + 30
+                deadline = time.monotonic() + 45
                 while time.monotonic() < deadline and process.poll() is None:
                     row = db.execute("select receipt from intake").fetchone()[0]
                     if before != row:
                         current = json.loads(row)
-                        if expected == "in-review" and not current.get("Reason"):
-                            # The initial binding is persisted before the CI-only transition.
+                        if expected == "gate4_integrating" and current.get("Reason") in (None, "", "in-review"):
+                            # The daemon must continue from CI to approval before its next poll.
                             time.sleep(0.1)
                             continue
                         assert current["Reason"] == expected, current
-                        if expected == "in-review":
+                        if expected == "gate4_integrating":
                             assert current["Gate2"]["SessionID"] == "original" and not current.get("Gate3")
-                            trace.append(["CI-only", current["Reason"], current["Gate2"]["SHA256"]])
-                            break
+                            trace.append(["CI-only to approval in one poll", current["Gate2"]["SHA256"]])
                         if automatic:
                             assert current["Phase"] == ("closed" if expected == "gate4_merged" else "waiting"), current
                             assert not current["Gate4"]["Token"]
@@ -215,13 +214,17 @@ def replay(home, work, env, state, cli):
     (home / "merged").unlink()
     assert state.read_text() == original
     # Fork at Gate 2 so the daemon drives both CI-only verification and
-    # integration. Lose the approval response and restart after each transition.
+    # integration. Lose the approval response and restart before observing closure.
     state.write_text((home / "checked.json").read_text())
     (home / "case").write_text("automatic")
     policy.write_text(config.split("pr_guards:")[0])
     env.pop("REVIEW_ADMIN")
     env.update(CASE="green", GITHUB_ACTOR="worker", DEVLOOP_HOME=str(home / "automatic"))
+    (home / "release-jobs").touch()
     restart(work, env, automatic=True)
+    assert (home / "release-queued").exists()
+    assert all(name in state.read_text() for name in ("release", "publish"))
+    trace.append(["post-merge checks", "queued then skipped", "one squash"])
     assert cli("summary", "1")["phase"] == "merged"
     assert read()["Status"] == "merged"
     requests = (home / "requests").read_text().splitlines()

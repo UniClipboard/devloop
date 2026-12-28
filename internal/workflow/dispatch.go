@@ -2,10 +2,11 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -57,6 +58,43 @@ func (c *client) placement(paths, missing []string) ([]string, bool) {
 	return []string{}, true
 }
 
+// Ask GitHub for the run created by this POST. Older gh workflow run
+// versions print no URL when stdout is a pipe.
+func dispatchRun(repo, workflow, branch string, n int, p object) string {
+	body := object{
+		"ref": branch, "return_run_details": true,
+		"inputs": object{"issue": strconv.Itoa(n), "request": string(encode(p))},
+	}
+	path := "repos/" + repo + "/actions/workflows/" + url.PathEscape(workflow) + "/dispatches"
+	response := gh(body, "api", "-X", "POST", path, "--input", "-")
+	return runID(repo, response)
+}
+
+func runID(repo, response string) string {
+	var details struct {
+		ID  int64  `json:"workflow_run_id"`
+		URL string `json:"html_url"`
+	}
+	if json.Unmarshal([]byte(response), &details) != nil || details.ID <= 0 {
+		return ""
+	}
+	id := strconv.FormatInt(details.ID, 10)
+	if !strings.EqualFold(details.URL, "https://github.com/"+repo+"/actions/runs/"+id) {
+		return ""
+	}
+	return id
+}
+
+func sameRequest(e, item object) bool {
+	return e["id"] == item["id"] && e["action"] == item["action"] && equal(e["revision"], item["revision"]) && equal(e["data"], item["data"])
+}
+
+func (c *client) preflightClaim(paths, caps []string) {
+	missing, ready := c.placement(paths, missingCapsWithPolicy(caps, c.policy()))
+	require(ready, "Gate 2 or 3 resource preflight failed before claim")
+	require(len(missing) == 0, "local capability unavailable")
+}
+
 func (c *client) dispatch(n int, p object, wait bool) object {
 	require(!c.offline, "offline inputs are read only")
 	require(text(p["action"]), "missing action")
@@ -68,21 +106,16 @@ func (c *client) dispatch(n int, p object, wait bool) object {
 		}
 		if acquire(str(p["action"])) {
 			data := obj(p["data"])
-			missing := missingCapsWithPolicy(list(data["capabilities"]), pol)
-			missing, ready := c.placement(append(planned, list(data["paths"])...), missing)
-			require(ready, "Gate 2 or 3 resource preflight failed before claim")
-			require(len(missing) == 0, "local capability unavailable")
+			c.preflightClaim(sorted(append(planned, list(data["paths"])...)), list(data["capabilities"]))
 		}
 	}
 	branch := str(api("repos/" + c.repo)["default_branch"])
 	require(branch != "", "missing default branch")
-	response := gh(nil, "workflow", "run", pol.Repository.TransitionWorkflow, "--repo", c.repo, "--ref", branch, "-f", "issue="+strconv.Itoa(n), "-f", "request="+string(encode(p)))
-	match := regexp.MustCompile(`(?i)^https://github\.com/` + regexp.QuoteMeta(c.repo) + `/actions/runs/([0-9]+)$`).FindStringSubmatch(response)
+	run := dispatchRun(c.repo, pol.Repository.TransitionWorkflow, branch, n, p)
 	result := object{"status": "pending", "number": n, "id": p["id"], "run": nil}
-	if match == nil {
+	if run == "" {
 		return result
 	}
-	run := match[1]
 	result["run"] = run
 	if !wait {
 		return result
@@ -101,7 +134,7 @@ func (c *client) dispatch(n int, p object, wait bool) object {
 		}
 		found := false
 		for _, e := range events {
-			if e["id"] == item["id"] && e["action"] == item["action"] && equal(e["revision"], item["revision"]) && equal(e["data"], item["data"]) {
+			if sameRequest(e, item) {
 				found = true
 				break
 			}

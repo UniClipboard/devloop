@@ -29,10 +29,17 @@ def gh(a):
     os.chdir(root / "source")
     path = a[-1]
     case = os.getenv("CASE")
+    if a[:3] == ["api", "--hostname", "github.com"]:
+        assert path == f"repos/{repo}/issues/1"
+        labels = [dict(name="devloop")]
+        if os.getenv("REVIEW_LABEL") or (root / "verified").exists():
+            labels.append(dict(name="status:in-review"))
+        return dict(repository_url=f"https://api.github.com/repos/{repo}", number=1,
+                    labels=labels, state="closed" if os.getenv("CLOSED_ISSUE") else "open")
     if "/issues?state=open" in path:
         return [[json.loads((root / "issue.json").read_text())]]
-    if a[:2] == ["workflow", "run"]:
-        request = json.loads(path.removeprefix("request="))
+    request = delivery.dispatch_request(a)
+    if request is not None:
         # The hosted writer does not inherit the developer machine's tools.
         os.environ.pop("DEVLOOP_CAPABILITIES", None)
         if request["id"].startswith("gate4-approve-auto-"):
@@ -90,8 +97,11 @@ def gh(a):
             status="completed",
             conclusion="failure",
         )
-    v = delivery.transport(a)
-    if a[:2] == ["workflow", "run"] and os.getenv("LOSE_RESPONSE"):
+    v = delivery.transport(a, request)
+    if request and request["action"] == "verify" and (root / "release-jobs").exists():
+        (root / "verified").touch()
+        return v
+    if request is not None and os.getenv("LOSE_RESPONSE"):
         sys.exit(1)
     if path.endswith("/issues/1") and (
         case == "hold" or case == "hold-after" and (root / "requests").exists()
@@ -144,6 +154,18 @@ def gh(a):
         if case in ("green", "absent-green", "duplicate-green"):
             for job in jobs:
                 job["conclusion"] = "SUCCESS"
+        if (root / "merged").exists() and (root / "release-jobs").exists():
+            # Only after squash do the release conditions get evaluated.
+            observed = root / "release-queued"
+            waiting = not observed.exists()
+            observed.touch()
+            for name in ("release", "publish"):
+                jobs.append(dict(
+                    name=name, isRequired=False,
+                    status="QUEUED" if waiting else "COMPLETED",
+                    conclusion=None if waiting else "SKIPPED",
+                    checkSuite=dict(app=dict(slug="github-actions")),
+                ))
         if case == "pending" or (root / "ci-regression").exists():
             jobs[1].update(status="QUEUED", conclusion=None)
         if case == "cancelled":
@@ -685,15 +707,13 @@ def build_daemon(tmp, daemon):
     # Only replace the HTTP transport. The sibling CLI uses fake gh.
     stub = Path(tmp) / "http.go"
     stub.write_text("""package main
-import ("net/http";"os";"strings";"io")
+import ("net/http";"strings";"io")
 type fakeGitHub struct{}
 func(fakeGitHub) RoundTrip(r *http.Request)(*http.Response,error){
  body:="[]"
  if strings.HasSuffix(r.URL.Path,"/repos/example/project"){body=`{"id":9,"full_name":"example/project","archived":false}`}
  if strings.HasSuffix(r.URL.Path,"/issues/1"){body=`{"repository_url":"https://api.github.com/repos/example/project","number":1,"state":"open","labels":[{"name":"devloop"}]}`}
  if strings.HasSuffix(r.URL.Path,"/issues/1/events"){body=`[{"id":3,"event":"labeled","label":{"name":"devloop"},"actor":{"type":"User","id":1},"created_at":"2026-12-16T02:00:00Z"}]`}
- if os.Getenv("REVIEW_LABEL")!=""{body=strings.ReplaceAll(body,`"name":"devloop"}`,`"name":"devloop"},{"name":"status:in-review"}`)}
- if os.Getenv("CLOSED_ISSUE")!=""{body=strings.ReplaceAll(body,`"state":"open"`,`"state":"closed"`)}
  return &http.Response{StatusCode:200,Body:io.NopCloser(strings.NewReader(body)),Header:http.Header{}},nil
 }
 func init(){client.Transport=fakeGitHub{}}

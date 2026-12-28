@@ -119,16 +119,31 @@ func (c *client) integrate(n int, p object, actor, token string) object {
 	}
 	merged := current()
 	require(merged["state"] == "MERGED", "integration pending")
-	skips := c.conditional(c.checks(k))
+	// GitHub may enqueue conditional jobs as a side effect of the merge.
+	// Only poll reads. Never repeat squash or a signed write.
+	checks := c.checks(k)
+	for delay := time.Second; delay <= 8*time.Second && c.pendingConditional(checks); delay *= 2 {
+		time.Sleep(delay)
+		checks = c.checks(k)
+	}
+	skips := c.conditional(checks)
 	for name := range obj(k["skips"]) {
 		delete(skips, name)
 	}
 	c.issues = map[int]object{}
 	c.pulls = nil
 	data := object{"generation": s["generation"], "commit": obj(merged["mergeCommit"])["oid"], "skips": skips}
-	c.process(c.read(n), object{"v": 1, "action": "merge", "data": data, "id": fmt.Sprintf("integration-%d", s["revision"]), "revision": s["revision"]}, actor, false)
+	c.process(c.read(n), object{"v": 1, "action": "merge", "data": data, "id": fmt.Sprintf("integration-%d", s["revision"]), "revision": s["revision"]}, actor, false, checks)
 	return object{"status": "merged", "commit": data["commit"]}
 }
+
+func (c *client) pendingConditional(checks []object) bool {
+	return c.policy().AllowConditionalSkips() && slices.ContainsFunc(checks, func(r object) bool {
+		return r["isRequired"] == false && nested(r, "checkSuite", "app")["slug"] == "github-actions" &&
+			one(str(r["status"]), "QUEUED", "REQUESTED", "WAITING", "PENDING", "IN_PROGRESS") && !c.advisory(r)
+	})
+}
+
 func action(args []string) any {
 	require(len(args) > 0, "missing action")
 	repo := os.Getenv("GITHUB_REPOSITORY")

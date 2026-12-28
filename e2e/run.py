@@ -766,9 +766,8 @@ def check_dispatch_direct():
             assert batch[64]["Reason"] == "offer_changed"
             assert batch[65]["Reason"] == "preflight_unavailable"
             assert batch[66]["Reason"] == "operator_unconfirmed"
-            assert sorted(Path("starts").read_text().splitlines()) == [
-                f"#{n} [Export [CSV] $HOME]" for n in (61, 67, 68)
-            ]
+            titles = sorted(Path("starts").read_text().splitlines())
+            assert titles == [f"#{n} [Export [CSV] $HOME]" for n in (61, 67, 68)], titles
             results.append(
                 dict(
                     case=case,
@@ -776,7 +775,7 @@ def check_dispatch_direct():
                     starts=3,
                     signed_scan="verified; wrong key and private-only rejected",
                     simultaneous_creates=[67, 68],
-                    titles=sorted(Path("starts").read_text().splitlines()),
+                    titles=titles,
                     batch=batch,
                     after_restart=rows[61],
                 )

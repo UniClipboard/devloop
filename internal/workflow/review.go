@@ -126,6 +126,6 @@ func (c *client) collect(pr int) {
 		if len(events) > 0 && (len(events) > 1 || events[0]["id"] != key || clean(c.inspect(i))) {
 			continue
 		}
-		c.process(i, object{"id": key, "revision": 0, "action": "create", "v": 1, "data": object{"required": []string{"review-fix"}, "channels": []string{}}}, app.login, false)
+		c.process(i, object{"id": key, "revision": 0, "action": "create", "v": 1, "data": object{"required": []string{"review-fix"}, "channels": []string{}}}, app.login, false, nil)
 	}
 }

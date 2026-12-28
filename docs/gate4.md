@@ -37,6 +37,14 @@ approval. `integrating` still needs confirmation. The dispatcher
 marks completion after observing the signed merge, matching commit and
 issue closure. Waiting for a decision or integration releases the worker slot.
 
+After squash, GitHub may enqueue conditional jobs. When policy allows
+conditional skips, integration rechecks pending optional GitHub Actions jobs
+after 1, 2, 4 and 8 seconds as needed. It excludes configured advisory checks
+from polling. Those checks can remain pending or fail without blocking the
+record. The final snapshot supplies both the skip reasons and the validation
+checks. Required checks must pass. These reads never repeat the squash or
+the signed write.
+
 ## Review a candidate
 
 1. Run `devloop --repo OWNER/NAME gate4 NUMBER` to inspect the signed

@@ -214,9 +214,6 @@ func (b lodyBackend) completed(ctx context.Context, r *Receipt, expected string,
 }
 
 func (b lodyBackend) resumeImplementation(ctx context.Context, previous Receipt, r *Receipt, msg string) bool {
-	if status, ok := b.status(ctx, previous); !ok || !status.finished() || status.LatestUserMsgID != previous.UserTurnID {
-		return false
-	}
 	var next struct {
 		OK                    bool
 		SessionID, UserTurnID string

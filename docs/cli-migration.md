@@ -40,6 +40,7 @@ Local means synthetic CLI acceptance only. See the end of this ledger for the li
 | next N | Return actions only. Revalidate at write time. | devloop | Local |
 | reconcile N | Read label additions, removals and closure drift. Repair requires a separate request. | authority | Local |
 | recover N | One revision-bound automatic unblock for a proven condition | recovery | Local |
+| begin N [--level MINIMUM] --plan TEXT --paths FILE... | Confirm enrollment, plan and lease. Respect batch policy and resume matching work. | gates | Local |
 | request N FILE [--wait] | Dispatch to default branch, watch only returned run ID, confirm exact events and projection, include metrics | workflow, authority | Local |
 | receipts N FILE... | Ordered observations, one commit/push to evidence/N, reuse identical blobs | receipts | Local |
 | l1 start N --plan TEXT --paths FILE... | Validate fresh base, short plan and path scope. Resume identical partial batch. | workflow, escalation | Local |
@@ -70,7 +71,9 @@ including decision, visual and overlapping manual holds.
 devloop.yml serializes workflow_dispatch by issue on the default branch.
 authority.py validates actor, App identity, history, request version, ID,
 revision and data. Only unedited trusted events count. Repair projection
-separately with reconcile. A missing run URL means pending even with --wait.
+separately with reconcile. Dispatch uses `gh api` with `return_run_details`.
+The returned run ID must match the repository and run URL. Missing or
+inconsistent details mean pending even with --wait.
 Never infer ownership from a label, dispatch or successful workflow alone.
 Use identical IDs and data on recovery. Batch accepts only three distinct
 consecutive requests in the two sequences shown below.

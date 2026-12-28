@@ -6,34 +6,31 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/UniClipboard/devloop/internal/workflow"
-	"io"
-	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/UniClipboard/devloop/internal/workflow"
 )
 
 func request(ctx context.Context, method, endpoint, token string, out any) int {
-	r, e := http.NewRequestWithContext(ctx, method, endpoint, nil)
-	if e != nil {
-		return 0
-	}
-	if token != "" {
-		r.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, e := client.Do(r)
-	if e != nil {
-		return 0
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == 200 && out != nil {
-		b, e := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-		if e != nil || len(b) >= 2<<20 || json.Unmarshal(b, out) != nil {
-			return 0
-		}
-	}
-	return resp.StatusCode
+	status, _, _ := requestMeta(ctx, method, endpoint, token, "", out)
+	return status
+}
+
+// The signed workflow already requires an authenticated gh. Use its account
+// for active dispatches without extracting credentials or spending the public
+// discovery quota on each poll.
+func readActiveIssue(ctx context.Context, c Config, out any) bool {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", "api", "--hostname", "github.com", fmt.Sprintf("repos/%s/issues/%d", c.Name, c.Issue))
+	cmd.WaitDelay = time.Second
+	cmd.Env = policyEnv()
+	var response limited
+	cmd.Stdout = &response
+	return cmd.Run() == nil && !response.overflow && json.Unmarshal(response.data.Bytes(), out) == nil
 }
 
 func readLabelEvent(ctx context.Context, c Config) string {
@@ -89,7 +86,11 @@ func checkIssue(ctx context.Context, c Config, bound bool) string {
 		Assignees     []json.RawMessage
 		Labels        []struct{ Name string }
 	}
-	if request(ctx, "GET", fmt.Sprintf("%s/issues/%d", repo, c.Issue), token, &issue) != 200 {
+	if bound && c.Operator > 0 && c.FixtureAPI == "" && token == "" {
+		if !readActiveIssue(ctx, c, &issue) {
+			return "github_unavailable"
+		}
+	} else if request(ctx, "GET", fmt.Sprintf("%s/issues/%d", repo, c.Issue), token, &issue) != 200 {
 		return "github_unavailable"
 	}
 	if bound {

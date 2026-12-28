@@ -177,8 +177,8 @@ func Run(repo, fixture, cmd string, args []string) (any, error) {
 		if cmd == "gate4" {
 			return c.gate4(args)
 		}
-		if cmd == "l1" {
-			return c.lane(args)
+		if cmd == "l1" || cmd == "begin" {
+			return c.lane(cmd, args)
 		}
 		if cmd == "scan" {
 			if len(args) == 2 && args[0] == "--intake" {

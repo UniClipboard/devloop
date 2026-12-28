@@ -12,7 +12,18 @@ import sys
 import tempfile
 
 
-def transport(a):
+def dispatch_request(a):
+    if a[:3] != ["api", "-X", "POST"] or not a[3].endswith("/dispatches"):
+        return None
+    repo = os.environ["GITHUB_REPOSITORY"]
+    assert a[3:] == [f"repos/{repo}/actions/workflows/devloop.yml/dispatches", "--input", "-"]
+    body = json.load(sys.stdin)
+    assert body["return_run_details"] is True and body["ref"] == "main"
+    assert body["inputs"]["issue"] == "1"
+    return json.loads(body["inputs"]["request"])
+
+
+def transport(a, req=None):
     repo = os.environ["GITHUB_REPOSITORY"]
     directory = Path(__file__).parent
     state = directory / "issue.json"
@@ -25,8 +36,11 @@ def transport(a):
     head = os.environ["HEAD_SHA"]
     bot = dict(login="sample[bot]", id=5, type="Bot")
     branch = "release/desktop-alpha-v1.0.1-build.2"
-    if a[:2] == ["workflow", "run"]:
-        req = json.loads(a[-1].removeprefix("request="))
+    if req is None:
+        req = dispatch_request(a)
+    if req is not None:
+        with (directory / "dispatches").open("a") as log:
+            print(req["action"], file=log)
         env = dict(os.environ, REQUEST=json.dumps(req), ISSUE="1")
 
         if (directory / "check-app").exists():
@@ -43,7 +57,9 @@ def transport(a):
                 (directory / "approved.json").write_bytes(state.read_bytes())
                 (directory / "approval.json").write_text(env["REQUEST"])
             action("integrate")
-        return f"https://github.com/{repo}/actions/runs/8"
+        if req["action"] == "ready" and os.getenv("LOSE_READY_DETAILS"):
+            return None
+        return dict(workflow_run_id=8, html_url=f"https://github.com/{repo}/actions/runs/8")
     if a[:2] == ["run", "watch"]:
         assert a[2] == "8"
         return
@@ -234,7 +250,7 @@ def transport(a):
     if path.endswith("/permission"):
         return dict(permission="write", user=dict(type="User"))
     if path.endswith("/issues/1"):
-        return dict(issue, comments=len(issue["history"]))
+        return dict(issue, comments=len(issue["history"]), repository_url=f"https://api.github.com/repos/{repo}")
     if "/comments?" in path:
         return [issue["history"]]
     if "/reviews?" in path or "/pulls?" in path:
@@ -360,7 +376,15 @@ def exercise(binary, gates=None, *, filename="fix.go", repo="example/project"):
         start = ["l1", "start", "1", "--plan", "Test a small fix", "--paths"]
         cli(*start, "go.mod", ok=False)
         assert cli(*start, filename)["revision"] == 3
+        # Resume from the signed ready event. The legacy claim relies on
+        # ready.paths for resource preflight and must stay in that batch.
+        partial = json.loads(state.read_text())
+        partial["history"].pop()
+        partial["labels"] = [dict(name="devloop"), dict(name="status:ready")]
+        state.write_text(json.dumps(partial))
         assert cli(*start, filename)["revision"] == 3
+        assert cli(*start, filename)["revision"] == 3
+        assert (home / "dispatches").read_text().splitlines() == ["batch", "batch"]
         (work / filename).write_text(
             "Sample\n" if filename == "README.md" else "package sample\n"
         )
