@@ -157,7 +157,9 @@ func (c *client) begin(n int, issue object, events []object, head string, args [
 		r = compact(c.inspect(issue))
 		require(clean(r) && len(list(r["holds"])) == 0, "resolve holds or drift")
 	}
-	if len(events) == 0 && eval.Policy.Batch {
+	// A legacy L1 claim has no paths of its own. Replay an incomplete
+	// batch with its identical ready event to preserve resource preflight.
+	if eval.Policy.Batch && (len(events) == 0 || l1 && len(events) < len(items)) {
 		r = c.send(n, items...)
 	} else {
 		// Separate runs can be minutes apart. Catch missing capabilities

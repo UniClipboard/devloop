@@ -376,7 +376,15 @@ def exercise(binary, gates=None, *, filename="fix.go", repo="example/project"):
         start = ["l1", "start", "1", "--plan", "Test a small fix", "--paths"]
         cli(*start, "go.mod", ok=False)
         assert cli(*start, filename)["revision"] == 3
+        # Resume from the signed ready event. The legacy claim relies on
+        # ready.paths for resource preflight and must stay in that batch.
+        partial = json.loads(state.read_text())
+        partial["history"].pop()
+        partial["labels"] = [dict(name="devloop"), dict(name="status:ready")]
+        state.write_text(json.dumps(partial))
         assert cli(*start, filename)["revision"] == 3
+        assert cli(*start, filename)["revision"] == 3
+        assert (home / "dispatches").read_text().splitlines() == ["batch", "batch"]
         (work / filename).write_text(
             "Sample\n" if filename == "README.md" else "package sample\n"
         )
